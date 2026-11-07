@@ -183,6 +183,8 @@ Tags: **C**=Clamshell, **L**=LidRun, **A**=Amphetamine, **I**=Insomnia, **S**=Sl
 
 ## 6. Decisions for the grilling session
 
+> **Resolved 2026-11-06.** The grilling session settled every branch below. Outcomes are in [`CONTEXT.md`](../../CONTEXT.md) (glossary), [`docs/adr/0001–0006`](../adr/) (decisions) and the v1 spec (GitHub issue #1). The list is kept as the original question set.
+
 These are the branches the grill needs to resolve (roughly in dependency order):
 
 1. **Who is it for?** AI-agent runners (lid-closed, in a bag) vs. general "don't sleep during my download/presentation" users vs. both.

@@ -1,0 +1,37 @@
+# who-needs-sleep — agent guide
+
+A personal, open-source (MIT) macOS menu-bar app that keeps a lid-closed MacBook awake while a coding agent is busy. It lets the Mac sleep normally otherwise.
+
+## Read first
+
+- **`CONTEXT.md`:** the domain glossary. Use its terms (armed, watched agent, busy, lid-closed session, battery cap, hot bag, watchdog, switch-back…) in code, tests, UI text and commits.
+- **`docs/adr/`:** settled decisions. Don't re-litigate them; propose a new ADR if one must change.
+- **Spec: GitHub issue #1.** Slices are #2–#21; each names its `## Parent`, `## Blocked by` and `## Seams under test`.
+- **`docs/research/`:** competitor and mechanism research (start with `README.md`).
+
+## Hard constraints
+
+- **No root, ever, in v1.** Lid-close sleep is suppressed via the unprivileged clamshell flag (`IOPMrootDomain` selector `kPMSetClamshellSleepState`) — ADR-0001. Never use `pmset disablesleep`, `sudo`, a sudoers rule or a privileged helper.
+- **Fail closed.** If a condition can't be read, or arming can't be confirmed, disarm.
+- **Platform:** macOS 15+, Apple Silicon only. `swift-tools-version` **6.2**: don't use Swift features newer than 6.2.4 (the M1 Max dev machine is on Xcode 26.3). Gate macOS 26 APIs with `#available`.
+- **Never run the app's arm path in a way that leaves the flag set.** Always disarm on exit, signal or test teardown. Tests use fakes at the protocol boundary and never touch the real kernel flag.
+- **Never change power settings with `pmset` writes on the dev machine.**
+
+## Architecture (ADR-0004)
+
+- **Thin Xcode project:** app, watchdog and `wns` CLI targets, plus entitlements, assets and embedding.
+- **All logic lives in the local package `WhoNeedsSleepCore`,** tested with `swift test`.
+- **Pure cores, the test seams:**
+  - Policy decision function
+  - AgentDetector
+  - Watchdog state machine
+  - NetworkFailover state machine
+  - Journal / SessionLog
+  - CLI ↔ app protocol
+- **macOS-specific code** (IOKit, CoreWLAN, SMAppService, notifications) stays in thin adapters behind protocols.
+
+## Working conventions
+
+- **Test-first** with `/tdd` at the seams each issue names. Refactoring belongs to review (`/two-axis-code-review`).
+- **Commit only when asked or as part of `/ship-issues`.** Never push; the maintainer pushes. No `Co-Authored-By` trailers. Commit messages must not contain local paths, hostnames or secrets.
+- **The repo is private for now** and will be made public later, so write everything as if it's public.
