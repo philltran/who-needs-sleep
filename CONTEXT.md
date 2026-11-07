@@ -1,0 +1,110 @@
+# who-needs-sleep
+
+A macOS menu-bar app that keeps a MacBook awake with the lid closed while a coding agent is working, so the agent survives being carried between locations, and that lets the Mac sleep normally the rest of the time.
+
+## Language
+
+### Arming
+
+**Armed**:
+The state in which closing the lid does not put the Mac to sleep.
+_Avoid_: on, enabled, active, awake mode
+
+**Disarmed**:
+The state in which closing the lid puts the Mac to sleep as macOS normally would.
+_Avoid_: off, disabled
+
+**Arming reason**:
+Why the app is currently armed: either a busy watched agent or a manual override.
+
+**Agent-armed**:
+Armed because at least one watched agent is busy.
+
+**Manual override**:
+Armed because the user chose to be, for a chosen duration that always ends on its own unless the user picks "until I turn it off".
+_Avoid_: manual mode, force on
+
+**Disarm reason**:
+Why the app last stopped being armed (agent finished, override expired, a safety rule fired, user disarmed, lid opened, recovery after a crash).
+
+### Agents
+
+**Watched agent**:
+A coding-agent program on the user's list whose activity can arm the app (by default the Claude Code and Codex command-line tools).
+_Avoid_: tracked app, trigger app
+
+**Busy**:
+A watched agent is busy while it, or anything it launched, is asking macOS to stay awake, or (if it never asks) while it is using meaningful CPU.
+_Avoid_: running (an agent can be running yet idle at a prompt)
+
+**Keep-awake request**:
+A request held by any process asking macOS not to idle-sleep; the signal the app reads to decide whether a watched agent is busy.
+_Avoid_: "assertion" in user-facing text, caffeinate
+
+### Sessions
+
+**Lid-closed session**:
+One continuous stretch during which the lid is closed while the app is armed, ending when the lid opens or the app disarms.
+_Avoid_: session (unqualified), run
+
+**Lid-open summary**:
+The short account shown when the lid opens after a lid-closed session: how long it lasted, network gaps and switches, and the disarm reason if one occurred.
+
+**Desk mode**:
+macOS's own closed-lid operation while on power with an external display, in which the Mac stays awake regardless of this app.
+_Avoid_: clamshell mode (ambiguous with the app's own behaviour), docked mode
+
+**Undock**:
+Leaving desk mode by disconnecting power or the external display.
+
+### Safety
+
+**Safety rule**:
+A condition that forces the app to disarm (and so lets a closed Mac sleep) regardless of the arming reason.
+
+**Battery cap**:
+The longest a lid-closed session may last on battery before the app disarms; restarts whenever power is connected.
+_Avoid_: timeout, max time
+
+**Battery floor**:
+The battery percentage at or below which the app disarms and refuses to arm.
+
+**Thermal rule**:
+Disarming when macOS reports the Mac is running seriously hot.
+
+**Hot bag**:
+A lid-closed session on battery during which the Mac has stayed warm for several minutes; treated as a sign it is in an enclosed space and disarmed.
+
+**Fail closed**:
+The principle that when the app cannot read a condition it depends on, or cannot confirm it is armed, it disarms.
+_Avoid_: fail safe (ambiguous about direction)
+
+### Recovery
+
+**Watchdog**:
+The separate companion that keeps watch over the app and, if the app stops responding, relaunches it and finally disarms if it does not recover.
+_Avoid_: helper, daemon, backstop
+
+**Heartbeat**:
+The regular signal the app sends the watchdog to prove it is alive while armed.
+
+**Crash loop**:
+The app failing repeatedly within a short window, after which the watchdog disarms instead of relaunching again.
+
+**Journal**:
+The app's durable record of the fact that it armed, why, and when that arming should end, used to clean up after a crash.
+
+### Network
+
+**Configured hotspot**:
+The single phone hotspot the user nominates as the fallback network during lid-closed sessions.
+
+**Known network**:
+A Wi‑Fi network macOS already has saved, other than the configured hotspot.
+
+**Hotspot failover**:
+Moving onto the configured hotspot when the current network is lost or has no internet during an agent-armed lid-closed session.
+_Avoid_: failover (unqualified), handoff
+
+**Switch-back**:
+Leaving the configured hotspot for a known network once one is reliably available during an agent-armed lid-closed session.
