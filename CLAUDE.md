@@ -22,6 +22,7 @@ A personal, open-source (MIT) macOS menu-bar app that keeps a lid-closed MacBook
 - **Thin Xcode project:** app, watchdog and `wns` CLI targets, plus entitlements, assets and embedding.
 - **All logic lives in the local package `WhoNeedsSleepCore`** (`Packages/WhoNeedsSleepCore`), tested with `swift test` using Swift Testing, not XCTest.
   - **`swift build` works with only the Command Line Tools; `swift test` needs Xcode.** The Command Line Tools 26.3 ship an incomplete Swift Testing (`_Testing_Foundation.framework` has no `Modules`), and SwiftPM doesn't find their `Testing.framework`. Don't work around this in code or flags.
+  - **Swift 6.2.4 compiler crash:** `catch let error as NSError` inside a typed-throws function (`throws(SomeError)`) crashes SILGen ("Found ownership error?!"). Use a plain `catch` and bridge inside it: `catch { let error = error as NSError; throw … }`.
 - **Pure cores, the test seams:**
   - Policy decision function
   - AgentDetector
