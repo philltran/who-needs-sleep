@@ -1,9 +1,10 @@
 import Foundation
 import WhoNeedsSleepCore
 
-// Throwaway M0 proof-spike CLI (issue #2). It exists to prove the clamshell
-// flag on real hardware (docs/spike/m0-proof-runbook.md) and is replaced by the
-// real `wns` CLI later. No root, sudo or `pmset disablesleep` (ADR-0001).
+// Throwaway M0 proof-spike CLI (issues #2 and #4). It exists to prove the
+// clamshell flag and the hotspot behaviour on real hardware
+// (docs/spike/m0-proof-runbook.md) and is replaced by the real `wns` CLI
+// later. No root, sudo or `pmset disablesleep` (ADR-0001).
 
 let usage = """
     usage: wns-spike status
@@ -24,6 +25,31 @@ let usage = """
                             SIGUSR1 clears the in-memory flag; SIGUSR2 also
                             makes re-arming fail.
       disarm    Clear the lid-sleep flag, e.g. after a crash or SIGKILL.
+
+    network (proof tests 8–9):
+      wns-spike hotspot-password --ssid <name> [--delete]
+      wns-spike hotspot-scan --ssid <name>
+      wns-spike hotspot-join --ssid <name>
+      wns-spike disassociate [--watch <duration>] [--dry-run]
+      wns-spike probe [--url <https-url>] [--timeout <seconds>]
+
+      hotspot-password  Store the configured hotspot's password in the app's own
+                        keychain item, read without echo (or one line from
+                        stdin). --delete removes it.
+      hotspot-scan      Scan for the configured hotspot; report whether it's
+                        visible and its signal strength. Exit 1 if not visible.
+      hotspot-join      Scan, then join the hotspot with the stored password;
+                        report success or failure and how long it took.
+      disassociate      Leave the current Wi‑Fi network, then log every network
+                        macOS moves to, and when, for --watch (default 30s, at
+                        most 1h). --dry-run stays on the network and only
+                        watches.
+      probe             One HTTPS GET; reachable on a 2xx within --timeout
+                        (0.5 to 60, default 5). Exit 1 if unreachable.
+                        Default URL: \(HTTPSReachabilityProbe.defaultURL.absoluteString)
+
+      hotspot-scan, hotspot-join and disassociate ask for Location permission
+      the first time, because macOS hides network names without it.
     """
 
 let maxDuration: TimeInterval = 7 * 24 * 3600
@@ -166,6 +192,11 @@ switch arguments.first {
 case "status": status()
 case "arm": arm(Array(arguments.dropFirst()))
 case "disarm": disarm()
+case "hotspot-password": hotspotPassword(Array(arguments.dropFirst()))
+case "hotspot-scan": hotspotScan(Array(arguments.dropFirst()))
+case "hotspot-join": hotspotJoin(Array(arguments.dropFirst()))
+case "disassociate": disassociate(Array(arguments.dropFirst()))
+case "probe": probe(Array(arguments.dropFirst()))
 case "-h", "--help", "help": print(usage)
 default: usageError(arguments.first.map { "unknown command \($0)" } ?? "missing command")
 }

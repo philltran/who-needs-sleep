@@ -1,6 +1,6 @@
-# M0 proof-spike runbook (tests 1–7)
+# M0 proof-spike runbook (tests 1–9)
 
-The hard gate before anything else is built (spec #1, "M0 proof spike tests"). Run every test on **both** Macs: the M1 Max on macOS 15 and the M4 Max on macOS 26. Tests 8–10 (hotspot, switch-back, end-to-end walk) need the network-failover work and are not covered here.
+The hard gate before anything else is built (spec #1, "M0 proof spike tests"). Run every test on **both** Macs: the M1 Max on macOS 15 and the M4 Max on macOS 26. Tests 8–9 (hotspot and switch-back) are the network tests. Test 10, the end-to-end walk, needs the real app and is covered by the dogfooding issue.
 
 **If test 1 fails on either Mac, stop and revisit [ADR-0001](../adr/0001-lid-sleep-via-unprivileged-clamshell-flag.md).**
 
@@ -13,6 +13,14 @@ The hard gate before anything else is built (spec #1, "M0 proof spike tests"). R
     - **`--reapply`:** when it sees the flag cleared, it re-arms and reads it back, logging `re-applied:`. If the read-back isn't armed, it disarms and exits 1 (fail closed).
   - `disarm`: clears the flag.
   - `arm --dry-run`: the same lifecycle against an in-memory guard. The kernel flag is untouched, but the `PreventUserIdleSystemSleep` request is real. Sending it SIGUSR1 clears the in-memory flag; SIGUSR2 also makes re-arming fail.
+  - **Network commands (tests 8–9).** These use the same CoreWLAN, Keychain and HTTPS adapters the real hotspot failover will use. The configured hotspot is named with `--ssid` on each command.
+    - `hotspot-password --ssid <name> [--delete]`: stores the hotspot's password in the app's own keychain item (login keychain, service `who-needs-sleep.hotspot`, account = the network name). It reads the password without echo, or one line from stdin when stdin isn't a terminal. `--delete` removes it.
+    - `hotspot-scan --ssid <name>`: one scan filtered to that name. It prints `visible:` with RSSI, noise and channel for each access point, or `not visible:`, plus how long the scan took. Exits 1 if not visible.
+    - `hotspot-join --ssid <name>`: reads the stored password, scans, then joins the strongest sighting. It prints `joined … in N s` only if the Mac then reads as on that network. Otherwise it exits 1 with one of: `no password stored for …`, `not visible: …` (the scan didn't find it), `join failed after N s: …` (macOS refused the join), or `join reported success, but the Mac reads as on …` (the read-back didn't match).
+    - `disassociate [--watch <duration>]`: leaves the current network, then logs every network macOS moves to, with the seconds since leaving, for `--watch` (default 30s, at most 1h). The summary says which network macOS joined first and when, or that it rejoined the one it left. If it never sees the Mac off the network it exits 1 with `no departure observed`: macOS either never left or rejoined within one 0.5 s poll. `--dry-run` stays on the network and only watches; a drop and rejoin of the same network is reported as `dropped and rejoined the same network`.
+    - `probe [--url <https-url>] [--timeout <seconds>]`: one uncached HTTPS GET (default `https://www.apple.com/library/test/success.html`, 5 s). Reachable means a 2xx within the timeout, and exits 1 otherwise. TLS must validate, so a captive portal reads as unreachable.
+    - `hotspot-scan`, `hotspot-join` and `disassociate` ask for Location permission the first time they run, because macOS hides network names without it. They exit 1 if it's refused or not answered within 60 s. `probe` and `hotspot-password` never ask.
+- **`scripts/make-spike-app.sh`:** builds the package and wraps `wns-spike` in a minimal ad-hoc-signed bundle, `Packages/WhoNeedsSleepCore/.build/WNSSpike.app`, with a Location usage string. A bare command-line binary can't be given Location permission, so **run every network command from the bundle**. This is throwaway spike tooling only: the real app is bundled and signed by its Xcode project (ADR-0004).
 - **`scripts/awake-logger.sh [log-file]`:** appends `epoch time lid= power= battery=` every 10 s (default `~/wns-awake.log`). A sleeping Mac writes nothing, so gaps show sleep. It holds no keep-awake request. `scripts/awake-logger.sh --gaps [log-file]` lists gaps longer than 30 s.
 
 ## Safety
@@ -21,6 +29,7 @@ The hard gate before anything else is built (spec #1, "M0 proof spike tests"). R
 - Bound every armed run with `--for` so a forgotten run ends itself.
 - Don't leave an armed Mac in a closed bag. Nothing in the spike watches battery or temperature.
 - End every session with `wns-spike status` reading `disarmed`.
+- The network commands change Wi‑Fi but never the lid flag. `hotspot-join` and `disassociate` drop the current connection, so don't run them while a remote session or an agent depends on it.
 
 ## Setup (each Mac)
 
@@ -34,7 +43,15 @@ wns-spike arm --dry-run --for 5s          # lifecycle check; kernel flag untouch
 
 Record for each Mac: model, macOS version (`sw_vers`), and whether the account is an admin or a standard user. The spec lists standard-user behaviour as an unverified inference. If a standard account is available, repeat test 1 under it.
 
-Leave the logger running in its own Terminal window for every test:
+For tests 8–9, also build the spike bundle and point a second alias at it:
+
+```sh
+../../scripts/make-spike-app.sh
+alias wns-spike-app="$PWD/.build/WNSSpike.app/Contents/MacOS/wns-spike"
+wns-spike-app probe                       # expect: reachable
+```
+
+Leave the logger running in its own Terminal window for tests 1–7:
 
 ```sh
 scripts/awake-logger.sh ~/wns-awake-<mac>-<test>.log
@@ -127,6 +144,56 @@ Record whether `flag cleared while armed` appeared after the unplug, and its tim
 
 **Pass:** Claude Code's request is released when idle. For Codex, the result is information for AgentDetector, so there's no pass or fail.
 
+### Network setup (once per Mac, before tests 8–9)
+
+1. Build the bundle and set the `wns-spike-app` alias (see Setup). Everything below runs from the bundle, never the bare `wns-spike`.
+2. Store the hotspot password from the bundle, so the bundle owns the keychain item and reads it without a prompt:
+
+   ```sh
+   wns-spike-app hotspot-password --ssid "<hotspot name>"
+   ```
+
+3. Grant Location: run `wns-spike-app hotspot-scan --ssid "<hotspot name>"` with the hotspot on, and allow the prompt. If no prompt appears and it exits after 60 s with `no answer`, launch it once through Launch Services instead, then retry from Terminal:
+
+   ```sh
+   open -W --stdout "$(tty)" --stderr "$(tty)" .build/WNSSpike.app --args hotspot-scan --ssid "<hotspot name>"
+   ```
+
+   Check that WNSSpike is listed and on in System Settings > Privacy & Security > Location Services.
+
+Rebuilding the bundle changes its ad-hoc signature. macOS may then ask for Location again, and show a one-time keychain prompt the first time `hotspot-join` reads the password; choose Always Allow. Record whether either happens.
+
+### 8. Hotspot found and joined with the iPhone locked in a pocket
+
+1. On the iPhone, turn on Personal Hotspot and note whether "Allow Others to Join" (or "Maximize Compatibility") is on. Lock it and put it in a pocket, at least 1 minute before step 2.
+2. On the Mac, stay on known Wi‑Fi. `wns-spike-app hotspot-scan --ssid "<hotspot name>"`. Repeat up to 5 times, 10 s apart, until it reports `visible:`, and record how many scans it took and the RSSI.
+3. `wns-spike-app hotspot-join --ssid "<hotspot name>"`. Record the result and the join time.
+4. `wns-spike-app probe`. Record whether it's reachable.
+5. If the scan never sees it, unlock the phone and open the Personal Hotspot screen, then repeat steps 2–4. Record which condition was needed.
+
+**Pass:** found and joined with the phone locked, then `probe` reads reachable. Record any condition it needed (for example, the Personal Hotspot screen open, or "Allow Others to Join" on).
+
+### 9. Switch-back to a known network
+
+Both parts need a known network in range while the Mac is on the hotspot.
+
+**9a. Does macOS switch back by itself?**
+
+1. Join the hotspot (`wns-spike-app hotspot-join --ssid "<hotspot name>"`) within range of a known network.
+2. `wns-spike-app disassociate --dry-run --watch 10m`. This stays on the hotspot and logs any network change.
+
+Record whether macOS moved to the known network on its own, and after how long.
+
+**9b. Does disassociating trigger auto-join of the known network?**
+
+1. On the hotspot, near a known network: `wns-spike-app disassociate`.
+2. Read the summary: `macOS joined <known network> after N s` (the hoped-for result), `macOS rejoined the network it left, <hotspot>` (it re-picked the hotspot), or `no network joined within 30 s after leaving …`. `no departure observed` (exit 1) is inconclusive, so rerun it.
+3. `wns-spike-app probe`. Record whether the new network is reachable.
+4. Run it 3 times and record each result.
+5. If it re-picks the hotspot, turn off Auto-Join for the hotspot (System Settings > Wi‑Fi > the hotspot's Details > Auto-Join), rejoin it with `hotspot-join`, and repeat steps 1–4. ADR-0006 names this as the fallback, so record whether it fixes it and update the ADR.
+
+**Pass (9b):** macOS joins the known network within about 15 s, and `probe` reads reachable. After about 15 s with no internet on a non-hotspot network, the app rejoins the hotspot itself (ADR-0006), so a slower auto-join would be undone. If macOS doesn't join the known network, ADR-0006 needs revisiting, and the result goes into the ADR.
+
 ## Cleanup
 
 ```sh
@@ -135,9 +202,18 @@ wns-spike status    # must read: disarmed
 
 If it reads `armed` with no external display, run `wns-spike disarm`.
 
+After tests 8–9, delete the hotspot password and, if you like, the bundle:
+
+```sh
+wns-spike-app hotspot-password --ssid "<hotspot name>" --delete
+rm -rf .build/WNSSpike.app
+```
+
+Remove WNSSpike from Location Services in System Settings if you won't rerun the tests.
+
 ## Results
 
-Record results in issue #3.
+Record results for tests 1–7 in issue #3. Record results for tests 8–9 in `docs/research/proof-spike.md`, as issue #5 asks.
 
 | Test | M1 Max · macOS 15 | M4 Max · macOS 26 | Notes |
 |---|---|---|---|
@@ -151,3 +227,7 @@ Record results in issue #3.
 | 5. Reboot clears the flag | | | |
 | 6. Display off, dark panel, locks | | | |
 | 7. Agent keep-awake requests | | | |
+| 8. Hotspot found and joined, iPhone locked in a pocket | | | |
+| 9a. On the hotspot, macOS switches back by itself | | | |
+| 9b. Disassociate: known network auto-joined, not the hotspot | | | |
+| 9b. With hotspot Auto-Join off (only if 9b re-picked the hotspot) | | | |
