@@ -20,7 +20,8 @@ A personal, open-source (MIT) macOS menu-bar app that keeps a lid-closed MacBook
 ## Architecture (ADR-0004)
 
 - **Thin Xcode project:** app, watchdog and `wns` CLI targets, plus entitlements, assets and embedding.
-- **All logic lives in the local package `WhoNeedsSleepCore`,** tested with `swift test`.
+- **All logic lives in the local package `WhoNeedsSleepCore`** (`Packages/WhoNeedsSleepCore`), tested with `swift test` using Swift Testing, not XCTest.
+  - **`swift build` works with only the Command Line Tools; `swift test` needs Xcode.** The Command Line Tools 26.3 ship an incomplete Swift Testing (`_Testing_Foundation.framework` has no `Modules`), and SwiftPM doesn't find their `Testing.framework`. Don't work around this in code or flags.
 - **Pure cores, the test seams:**
   - Policy decision function
   - AgentDetector
