@@ -6,9 +6,11 @@ import WhoNeedsSleepCore
 // (docs/spike/m0-proof-runbook.md) and is replaced by the real `wns` CLI
 // later. No root, sudo or `pmset disablesleep` (ADR-0001).
 
+let dryRunPowerNotifyName = "dev.who-needs-sleep.spike.power-change"
+
 let usage = """
     usage: wns-spike status
-           wns-spike arm [--for <duration>] [--poll <seconds>] [--reapply] [--dry-run]
+           wns-spike arm [--for <duration>] [--poll <seconds>] [--reapply] [--reapply-on-power] [--dry-run]
            wns-spike disarm
 
       status    Read AppleClamshellCausesSleep. Read-only.
@@ -20,10 +22,14 @@ let usage = """
                 --poll      seconds between reads, 0.1 to 60 (default: 1)
                 --reapply   re-arm when the flag is observed cleared; disarm and
                             exit 1 if that can't be confirmed (default: only log)
+                --reapply-on-power
+                            re-arm on every power-source change and again over
+                            the next 5 s, without waiting for the observed state
                 --dry-run   use an in-memory guard; the kernel flag is untouched,
                             but the PreventUserIdleSystemSleep request is real.
                             SIGUSR1 clears the in-memory flag; SIGUSR2 also
-                            makes re-arming fail.
+                            makes re-arming fail. Posting the notification
+                            \(dryRunPowerNotifyName) stands in for a power-source change.
       disarm    Clear the lid-sleep flag, e.g. after a crash or SIGKILL.
 
     network (proof tests 8–9):
@@ -143,6 +149,8 @@ func arm(_ arguments: [String]) -> Never {
             dryRun = true
         case "--reapply":
             options.reapply = true
+        case "--reapply-on-power":
+            options.reapplyOnPower = true
         case "--for":
             guard let text = remaining.popFirst(), let seconds = parseDuration(text) else {
                 usageError("--for needs a duration like 90s, 10m or 1h, at most 7 days")
@@ -168,6 +176,7 @@ func arm(_ arguments: [String]) -> Never {
         dryRunHooks = installDryRunHooks(dryRunGuard)
         lidGuard = dryRunGuard
         options.readsRegistry = false
+        options.powerNotifyName = dryRunPowerNotifyName
     } else {
         do {
             lidGuard = try ClamshellFlagLidGuard()
