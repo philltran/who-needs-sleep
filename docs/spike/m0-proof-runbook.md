@@ -10,6 +10,8 @@ The hard gate before anything else is built (spec #1, "M0 proof spike tests"). R
   - `status`: read-only. Prints armed, disarmed or can't confirm.
   - `arm [--for <duration>] [--poll <seconds>] [--reapply]`: sets the flag, holds a `PreventUserIdleSystemSleep` keep-awake request and reads the observed state every `--poll` seconds (default 1, so a clear inside a 2 s window is caught). Every change is logged with a timestamp, and the state is also logged every 10 s. It disarms on Ctrl-C, Ctrl-\, SIGTERM, SIGHUP or when `--for` ends (at most 7 days).
     - **`--reapply-on-power`:** re-arms on every power-source change and again 0.5, 1, 2 and 5 s later, without waiting for the observed state, which can lag the flag. It logs each re-apply and what the registry reads. If `arm` refuses with `arm not confirmed` from a fresh `Yes`, sleep and wake the Mac once first.
+    - **`--reapply-on-wake`:** the same re-arm sequence after the Mac wakes, including a dark wake. A poll arriving more than 1 s late counts as a wake.
+    - **`--prevent-system-sleep`:** also holds a `PreventSystemSleep` request while armed. macOS honours it only on AC.
     - **Observe-only (default):** if macOS clears the flag, it logs `observed: disarmed …, flag cleared while armed` and **keeps running**. That is deliberate: it gathers data for tests 2–3 about which transitions clear the flag. It is not the product's fail-closed behaviour, which disarms and warns.
     - **`--reapply`:** when it sees the flag cleared, it re-arms and reads it back, logging `re-applied:`. If the read-back isn't armed, it disarms and exits 1 (fail closed).
   - `disarm`: clears the flag.

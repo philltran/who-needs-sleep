@@ -12,6 +12,8 @@ struct ArmOptions {
     /// Re-arm each time the power source changes, without waiting for the
     /// observed state: the registry value can lag the flag.
     var reapplyOnPower = false
+    /// Re-arm after the Mac wakes, which powerd may clear the flag on.
+    var reapplyOnWake = false
     /// Posted when the power source changes; `--dry-run` uses a private name.
     var powerNotifyName = kIOPSNotifyPowerSource
     /// False for `--dry-run`, where no registry value is read.
@@ -26,15 +28,20 @@ struct ArmOptions {
 @MainActor
 final class ArmSession {
     private let lidGuard: any LidGuard
-    private let assertion: IdleSleepAssertion
+    private let assertion: SleepAssertion
+    private let systemSleepAssertion: SleepAssertion?
     private let options: ArmOptions
     private var sources: [any DispatchSourceProtocol] = []
     private var lastLogged: (state: LidGuardState, at: Date)?
-    private static let powerReapplyDelays: [TimeInterval] = [0.5, 1, 2, 5]
+    private var lastCheck = Date()
+    /// A check this much later than the poll interval means the Mac slept.
+    private static let wakeGapMargin: TimeInterval = 1
+    private static let reapplyBurstDelays: [TimeInterval] = [0.5, 1, 2, 5]
 
-    init(lidGuard: any LidGuard, assertion: IdleSleepAssertion, options: ArmOptions) {
+    init(lidGuard: any LidGuard, assertion: SleepAssertion, systemSleepAssertion: SleepAssertion?, options: ArmOptions) {
         self.lidGuard = lidGuard
         self.assertion = assertion
+        self.systemSleepAssertion = systemSleepAssertion
         self.options = options
     }
 
@@ -74,7 +81,11 @@ final class ArmSession {
             }
             log("re-applying on every power-source change")
         }
+        if options.reapplyOnWake {
+            log("re-applying after every wake")
+        }
 
+        lastCheck = Date()
         let check = DispatchSource.makeTimerSource(queue: .main)
         check.schedule(deadline: .now() + options.poll, repeating: options.poll)
         handle(check) { $0.checkObservedState() }
@@ -100,6 +111,14 @@ final class ArmSession {
     }
 
     private func checkObservedState() {
+        let now = Date()
+        let sinceLastCheck = now.timeIntervalSince(lastCheck)
+        lastCheck = now
+        if options.reapplyOnWake, sinceLastCheck > options.poll + Self.wakeGapMargin {
+            log("woke: no check for \(Int(sinceLastCheck)) s")
+            reapplyBurst(after: "wake")
+        }
+
         let state = lidGuard.observedState()
         switch state {
         case .cannotConfirm:
@@ -129,26 +148,30 @@ final class ArmSession {
         lastLogged = (state, Date())
     }
 
-    /// powerd may clear the flag just after this notification, so re-arm now
-    /// and again over the next few seconds.
     private func powerSourceChanged() {
         log("power source changed: \(providingPowerSource())")
-        reapplyAfterPowerChange()
-        for delay in Self.powerReapplyDelays {
+        reapplyBurst(after: "power change")
+    }
+
+    /// powerd may clear the flag just after an event, so re-arm now and again
+    /// over the next few seconds.
+    private func reapplyBurst(after event: String) {
+        rearmWithoutConfirming(after: event)
+        for delay in Self.reapplyBurstDelays {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
-                MainActor.assumeIsolated { reapplyAfterPowerChange() }
+                MainActor.assumeIsolated { rearmWithoutConfirming(after: event) }
             }
         }
     }
 
     /// The observed state is only logged: right after a re-arm it can be stale.
-    private func reapplyAfterPowerChange() {
+    private func rearmWithoutConfirming(after event: String) {
         do {
             try lidGuard.arm()
         } catch {
-            finish(reason: "re-apply after power change failed: \(error)", exitCode: 1)
+            finish(reason: "re-apply after \(event) failed: \(error)", exitCode: 1)
         }
-        log("re-applied after power change; reads \(describe(lidGuard.observedState()))")
+        log("re-applied after \(event); reads \(describe(lidGuard.observedState()))")
     }
 
     /// Logs every change of state, and the unchanged state every 10 s.
@@ -173,6 +196,7 @@ final class ArmSession {
         }
         let state = lidGuard.observedState()
         assertion.release()
+        systemSleepAssertion?.release()
 
         var code = exitCode
         log("disarmed: \(reason)")

@@ -1,4 +1,5 @@
 import Foundation
+import IOKit.pwr_mgt
 import WhoNeedsSleepCore
 
 // Throwaway M0 proof-spike CLI (issues #2 and #4). It exists to prove the
@@ -10,7 +11,8 @@ let dryRunPowerNotifyName = "dev.who-needs-sleep.spike.power-change"
 
 let usage = """
     usage: wns-spike status
-           wns-spike arm [--for <duration>] [--poll <seconds>] [--reapply] [--reapply-on-power] [--dry-run]
+           wns-spike arm [--for <duration>] [--poll <seconds>] [--reapply] [--reapply-on-power]
+                         [--reapply-on-wake] [--prevent-system-sleep] [--dry-run]
            wns-spike disarm
 
       status    Read AppleClamshellCausesSleep. Read-only.
@@ -25,6 +27,12 @@ let usage = """
                 --reapply-on-power
                             re-arm on every power-source change and again over
                             the next 5 s, without waiting for the observed state
+                --reapply-on-wake
+                            the same re-arm after the Mac wakes, detected by a
+                            late poll
+                --prevent-system-sleep
+                            also hold a PreventSystemSleep request, which macOS
+                            honours only on AC
                 --dry-run   use an in-memory guard; the kernel flag is untouched,
                             but the PreventUserIdleSystemSleep request is real.
                             SIGUSR1 clears the in-memory flag; SIGUSR2 also
@@ -142,6 +150,7 @@ func installDryRunHooks(_ dryRunGuard: DryRunLidGuard) -> [any DispatchSourceSig
 func arm(_ arguments: [String]) -> Never {
     var options = ArmOptions()
     var dryRun = false
+    var preventSystemSleep = false
     var remaining = arguments[...]
     while let option = remaining.popFirst() {
         switch option {
@@ -151,6 +160,10 @@ func arm(_ arguments: [String]) -> Never {
             options.reapply = true
         case "--reapply-on-power":
             options.reapplyOnPower = true
+        case "--reapply-on-wake":
+            options.reapplyOnWake = true
+        case "--prevent-system-sleep":
+            preventSystemSleep = true
         case "--for":
             guard let text = remaining.popFirst(), let seconds = parseDuration(text) else {
                 usageError("--for needs a duration like 90s, 10m or 1h, at most 7 days")
@@ -187,12 +200,27 @@ func arm(_ arguments: [String]) -> Never {
     }
 
     // Fail closed: no keep-awake request, no arming.
-    guard let assertion = IdleSleepAssertion(name: "who-needs-sleep spike: armed") else {
+    guard
+        let assertion = SleepAssertion(
+            type: kIOPMAssertPreventUserIdleSystemSleep as CFString, name: "who-needs-sleep spike: armed")
+    else {
         logError("couldn't create the PreventUserIdleSystemSleep keep-awake request; not arming")
         exit(1)
     }
+    var systemSleepAssertion: SleepAssertion?
+    if preventSystemSleep {
+        systemSleepAssertion = SleepAssertion(
+            type: kIOPMAssertionTypePreventSystemSleep as CFString, name: "who-needs-sleep spike: armed")
+        guard systemSleepAssertion != nil else {
+            logError("couldn't create the PreventSystemSleep keep-awake request; not arming")
+            exit(1)
+        }
+        log("holding a PreventSystemSleep request (honoured on AC only)")
+    }
     withExtendedLifetime(dryRunHooks) {
-        ArmSession(lidGuard: lidGuard, assertion: assertion, options: options).run()
+        ArmSession(
+            lidGuard: lidGuard, assertion: assertion, systemSleepAssertion: systemSleepAssertion, options: options
+        ).run()
     }
 }
 
