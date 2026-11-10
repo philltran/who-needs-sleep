@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by ADR-0009
 ---
 
 # Detect busy agents by their keep-awake requests, not by process presence

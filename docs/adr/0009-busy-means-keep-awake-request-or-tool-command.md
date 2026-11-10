@@ -1,0 +1,40 @@
+---
+status: accepted
+---
+
+# A watched agent is busy while it holds a keep-awake request or runs a tool command, with a per-agent hold-off
+
+#3 test 7 (M4, macOS 26) showed that a keep-awake request can't be the busy signal on its own. ADR-0002 assumed it could:
+- Claude Code's `caffeinate` released during a 4-minute single command, and again about 30 s after the agent went idle.
+- Codex v0.145.0 held nothing at any point.
+- CPU, ADR-0002's fallback, can't see either case: a sleeping command and an agent waiting on a streamed model response both use almost no CPU.
+- Process presence still fails. CLI agents idle at prompts, and some keep long-lived children for days (a Claude Code CLI on the dev Mac has held an MCP server child for 6 days).
+
+So a watched agent is **busy** while either:
+- its process tree holds a keep-awake request (as in ADR-0002), or
+- a **tool command** is running: a descendant that matches the agent's **command signature**, a per-agent pattern in the watched-agent definition.
+
+It stops being busy only after neither has been seen for the agent's **hold-off**. This supersedes ADR-0002.
+
+## Decision
+
+- **Command signatures.** Claude Code runs each tool command as a `sh`/`bash`/`zsh -c` child. Codex's signature (its shell or `sandbox-exec` child) is still to be captured from a live Codex tool run (#3 test 7b) before #7 relies on it. Long-lived children that don't match the signature never count, e.g. MCP servers, `npm exec` and `node`.
+- **Per-agent hold-offs.** The hold-off lives in the watched-agent definition and can be configured:
+  - **Claude Code: 90 s.** Its request covers model activity and its commands cover tool runs, so the hold-off only bridges the hand-off between them.
+  - **Codex: 5 min.** It makes no request, so the hold-off is the only cover for its reasoning between commands.
+- **The hold-off applies whether the lid is open or closed,** so the decision doesn't change at the moment the lid closes.
+- **The CPU fallback is dropped.**
+
+## Consequences
+
+- **The two kinds of error cost very different amounts.** A false idle with the lid closed sleeps the Mac and strands the agent; that is the failure this app exists to prevent. A false busy keeps the Mac awake a little longer, bounded by the battery cap, battery floor and hot bag rule. The hold-offs lean toward busy for that reason.
+- **Known limitation:** Codex reasoning that outlasts its hold-off, with no command running, looks idle. The app disarms, and with the lid closed the Mac sleeps.
+- **Planned upgrade: agent lifecycle hooks.** Claude Code has `UserPromptSubmit`/`Stop`, and Codex has a turn-complete `notify`. These would report busy explicitly through the `wns` CLI. They need per-agent setup, so they stay out of v1, as ADR-0002 decided.
+- **Desktop agent apps stay excluded** from the default watched-agent list, for ADR-0002's reason: their long-lived requests don't reflect work.
+- **Rests on one Mac.** Test 7 is still to run on the M1 Max (macOS 15).
+
+## Considered Options
+
+- **Keep-awake request with a CPU fallback** (ADR-0002). Rejected on the test 7 evidence above.
+- **Any child process.** Rejected: long-lived MCP servers would keep the app armed all day.
+- **A single shared hold-off.** Rejected: Claude Code needs seconds, Codex needs minutes, and one value would either strand Codex or keep idle Claude Code sessions armed for minutes.

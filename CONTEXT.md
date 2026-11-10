@@ -34,12 +34,20 @@ A coding-agent program on the user's list whose activity can arm the app (by def
 _Avoid_: tracked app, trigger app
 
 **Busy**:
-A watched agent is busy while it, or anything it launched, is asking macOS to stay awake, or (if it never asks) while it is using meaningful CPU.
+A watched agent is busy while it, or anything it launched, is asking macOS to stay awake or is running a tool command, and until its hold-off has passed after both stop.
 _Avoid_: running (an agent can be running yet idle at a prompt)
 
 **Keep-awake request**:
-A request held by any process asking macOS not to idle-sleep; the signal the app reads to decide whether a watched agent is busy.
+A request held by any process asking macOS not to idle-sleep; one of the two signals that a watched agent is busy.
 _Avoid_: "assertion" in user-facing text, caffeinate
+
+**Tool command**:
+A command a watched agent has launched to do work for it (a build, a test run, a shell command), as opposed to a long-lived helper it keeps running, such as a server it talks to.
+_Avoid_: child process (helpers are children too), subprocess
+
+**Hold-off**:
+How long a watched agent must show no keep-awake request and no tool command before it stops counting as busy; set per agent.
+_Avoid_: grace period, timeout, debounce
 
 ### Sessions
 
@@ -76,8 +84,12 @@ Disarming when macOS reports the Mac is running seriously hot.
 A lid-closed session on battery during which the Mac has stayed warm for several minutes; treated as a sign it is in an enclosed space and disarmed.
 
 **Fail closed**:
-The principle that when the app cannot read a condition it depends on, or cannot confirm it is armed, it disarms.
+The principle that when the app cannot read a condition it depends on, or can no longer keep itself armed, it disarms. The one deliberate exception is a display that won't turn off, which warns instead.
 _Avoid_: fail safe (ambiguous about direction)
+
+**Guard failure**:
+The Mac going to sleep while armed with the lid closed, when no safety rule disarmed it; detected afterwards and reported, since it can't be prevented.
+_Avoid_: false armed, slept while armed
 
 ### Recovery
 
