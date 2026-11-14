@@ -45,6 +45,9 @@ _Avoid_: "assertion" in user-facing text, caffeinate
 A command a watched agent has launched to do work for it (a build, a test run, a shell command), as opposed to a long-lived helper it keeps running, such as a server it talks to.
 _Avoid_: child process (helpers are children too), subprocess
 
+**Command signature**:
+The per-agent rule in a watched agent's definition that tells its tool commands from its long-lived helpers: either the commands to count (Claude Code's `sh`/`bash`/`zsh -c` shells) or every child of a named process except known helpers (everything under Codex's `codex app-server` but its own helpers). Agents and their processes are matched by executable path and arguments, never by a substring of the command line.
+
 **Hold-off**:
 How long a watched agent must show no keep-awake request and no tool command before it stops counting as busy; set per agent.
 _Avoid_: grace period, timeout, debounce

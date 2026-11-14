@@ -1,0 +1,113 @@
+import Darwin
+import Foundation
+
+/// A coding-agent program whose activity can arm the app (ADR-0009).
+public struct WatchedAgent: Sendable, Equatable, Codable {
+    /// Shown in the arming reason, e.g. "Claude Code".
+    public var name: String
+    /// Recognises the agent's own process.
+    public var process: ProcessPattern
+    /// Which of the agent's processes are tool commands.
+    public var commandSignature: CommandSignature
+    /// Seconds the agent must show no keep-awake request and no tool command
+    /// before it stops being busy.
+    public var holdOff: TimeInterval
+
+    public init(name: String, process: ProcessPattern, commandSignature: CommandSignature, holdOff: TimeInterval) {
+        self.name = name
+        self.process = process
+        self.commandSignature = commandSignature
+        self.holdOff = holdOff
+    }
+}
+
+/// How to tell a watched agent's tool commands from its long-lived helpers.
+public enum CommandSignature: Sendable, Equatable, Codable {
+    /// Only the agent's own children that match one of `commands` count.
+    /// Claude Code runs each tool command as a `sh`/`bash`/`zsh -c` child.
+    case namedCommands(commands: [ProcessPattern])
+    /// Every child of a `host` process counts, except `helpers`. Hosts are
+    /// found by pattern anywhere in the agent's tree, not by position. Codex
+    /// runs tool commands bare under its `codex app-server`, which a self-update
+    /// moves under its update loop.
+    case everyChildExceptHelpers(host: ProcessPattern, helpers: [ProcessPattern])
+}
+
+/// Matches a process by its executable path and arguments, never by a
+/// substring of its command line.
+public struct ProcessPattern: Sendable, Equatable, Codable {
+    /// Globs (`fnmatch`, where `*` also crosses `/`). The executable path must
+    /// match one.
+    public var executablePaths: [String]
+    /// Globs the executable path must not match, e.g. `*.app/*` to leave out
+    /// desktop apps.
+    public var excludedExecutablePaths: [String]
+    /// Globs that must each match at least one argument.
+    public var requiredArguments: [String]
+    /// Globs that no argument may match.
+    public var forbiddenArguments: [String]
+
+    public init(
+        executablePaths: [String], excludedExecutablePaths: [String] = [],
+        requiredArguments: [String] = [], forbiddenArguments: [String] = []
+    ) {
+        self.executablePaths = executablePaths
+        self.excludedExecutablePaths = excludedExecutablePaths
+        self.requiredArguments = requiredArguments
+        self.forbiddenArguments = forbiddenArguments
+    }
+
+    public func matches(_ process: ProcessRecord) -> Bool {
+        executablePaths.contains { glob($0, matches: process.executablePath) }
+            && !excludedExecutablePaths.contains { glob($0, matches: process.executablePath) }
+            && requiredArguments.allSatisfy { pattern in
+                process.arguments.contains { glob(pattern, matches: $0) }
+            }
+            && !forbiddenArguments.contains { pattern in
+                process.arguments.contains { glob(pattern, matches: $0) }
+            }
+    }
+
+    private func glob(_ pattern: String, matches string: String) -> Bool {
+        fnmatch(pattern, string, 0) == 0
+    }
+}
+
+extension WatchedAgent {
+    /// The default watched-agent list: the Claude Code and Codex command-line
+    /// tools. Desktop agent apps are left out.
+    public static let defaults: [WatchedAgent] = [claudeCode, codex]
+
+    public static let claudeCode = WatchedAgent(
+        name: "Claude Code",
+        // The native installer names its binary after the version; other
+        // installs run a binary named `claude`. The desktop app's embedded copy
+        // sits inside a bundle, so it is left out.
+        process: ProcessPattern(
+            executablePaths: ["*/.local/share/claude/versions/*", "*/claude"],
+            excludedExecutablePaths: ["*.app/*"]),
+        commandSignature: .namedCommands(commands: [
+            ProcessPattern(executablePaths: ["*/sh", "*/bash", "*/zsh"], requiredArguments: ["-c"])
+        ]),
+        holdOff: 90)
+
+    public static let codex = WatchedAgent(
+        name: "Codex",
+        // The CLI itself, not its app-server or update loop, and not the
+        // ChatGPT app's bundled copy.
+        process: ProcessPattern(
+            executablePaths: ["*/codex"], excludedExecutablePaths: ["*.app/*"], forbiddenArguments: ["app-server"]),
+        commandSignature: .everyChildExceptHelpers(
+            host: ProcessPattern(
+                executablePaths: ["*/codex"], requiredArguments: ["app-server"], forbiddenArguments: ["daemon"]),
+            // Long-lived helpers (#3 test 7b). The REPL helper has also been
+            // seen as the ChatGPT app's bundled node running `cua-repl.mjs`
+            // (ADR-0009's amendment): the same helper in a second shape.
+            helpers: [
+                ProcessPattern(executablePaths: ["*/codex-code-mode-host"]),
+                ProcessPattern(executablePaths: ["*/node_repl"]),
+                ProcessPattern(
+                    executablePaths: ["*/cua_node/bin/node"], requiredArguments: ["*/cua-repl/bin/cua-repl.mjs"]),
+            ]),
+        holdOff: 300)
+}

@@ -1,0 +1,109 @@
+import Foundation
+
+/// A watched agent that is busy right now.
+public struct BusyAgent: Sendable, Equatable {
+    public var name: String
+    public var pid: Int32
+
+    public init(name: String, pid: Int32) {
+        self.name = name
+        self.pid = pid
+    }
+}
+
+/// Turns system snapshots into the set of busy watched agents (ADR-0009).
+///
+/// Stateful only to apply each agent's hold-off: it remembers when each agent
+/// process last showed a keep-awake request or a tool command.
+public struct AgentDetector: Sendable {
+    public var watched: [WatchedAgent]
+    private var lastActive: [AgentProcessID: Date] = [:]
+
+    public init(watched: [WatchedAgent]) {
+        self.watched = watched
+    }
+
+    public mutating func busyAgents(in snapshot: SystemSnapshot, at now: Date) -> [BusyAgent] {
+        let tree = ProcessTree(snapshot.processes)
+        var busy: [BusyAgent] = []
+        var stillRunning: [AgentProcessID: Date] = [:]
+        for agent in watched {
+            for process in snapshot.processes where agent.process.matches(process) {
+                let id = AgentProcessID(process)
+                let family = Set(tree.descendants(of: process.pid) + [process.pid])
+                let holdsRequest = snapshot.assertions.contains { $0.isKeepAwakeRequest && family.contains($0.pid) }
+                let active =
+                    holdsRequest || runsToolCommand(agent.commandSignature, agentPID: process.pid, in: tree)
+                if active {
+                    stillRunning[id] = now
+                } else if let last = lastActive[id] {
+                    stillRunning[id] = last
+                }
+                // The hold-off only starts once activity stops.
+                let holdingOff = !active && lastActive[id].map { now.timeIntervalSince($0) < agent.holdOff } == true
+                if active || holdingOff {
+                    busy.append(BusyAgent(name: agent.name, pid: process.pid))
+                }
+            }
+        }
+        // Agents that have exited are forgotten, so a reused pid starts fresh.
+        lastActive = stillRunning
+        return busy
+    }
+
+    private func runsToolCommand(_ signature: CommandSignature, agentPID: Int32, in tree: ProcessTree) -> Bool {
+        switch signature {
+        case .namedCommands(let commands):
+            tree.children(of: agentPID).contains { child in commands.contains { $0.matches(child) } }
+        case .everyChildExceptHelpers(let host, let helpers):
+            tree.family(of: agentPID)
+                .filter { host.matches($0) }
+                .contains { host in
+                    tree.children(of: host.pid).contains { child in !helpers.contains { $0.matches(child) } }
+                }
+        }
+    }
+}
+
+/// One agent process across snapshots. The start time tells a reused pid apart.
+private struct AgentProcessID: Hashable, Sendable {
+    let pid: Int32
+    let startTime: Date
+
+    init(_ process: ProcessRecord) {
+        pid = process.pid
+        startTime = process.startTime
+    }
+}
+
+/// Parent-to-children lookup over one snapshot's processes.
+struct ProcessTree {
+    private let children: [Int32: [ProcessRecord]]
+    private let byPID: [Int32: ProcessRecord]
+
+    init(_ processes: [ProcessRecord]) {
+        children = Dictionary(grouping: processes.filter { $0.pid != $0.parentPID }, by: \.parentPID)
+        byPID = Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// The process and all its descendants.
+    func family(of pid: Int32) -> [ProcessRecord] {
+        ([pid] + descendants(of: pid)).compactMap { byPID[$0] }
+    }
+
+    func children(of pid: Int32) -> [ProcessRecord] {
+        children[pid] ?? []
+    }
+
+    func descendants(of pid: Int32) -> [Int32] {
+        var found: [Int32] = []
+        var pending = [pid]
+        while let next = pending.popLast() {
+            for child in children(of: next) {
+                found.append(child.pid)
+                pending.append(child.pid)
+            }
+        }
+        return found
+    }
+}

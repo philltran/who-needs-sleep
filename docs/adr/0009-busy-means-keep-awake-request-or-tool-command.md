@@ -28,6 +28,8 @@ It stops being busy only after neither has been seen for the agent's **hold-off*
 - **The hold-off applies whether the lid is open or closed,** so the decision doesn't change at the moment the lid closes.
 - **The CPU fallback is dropped.**
 
+Amended in #7: the `node_repl` helper has two shapes. On one recorded Mac it ran as the ChatGPT app's bundled `cua_node/bin/node` running `cua-repl.mjs`, not as `node_repl`. Both shapes are in Codex's default helper list. It is the same helper, not a new kind of exclusion: every other child of the app-server still counts.
+
 ## Consequences
 
 - **The two kinds of error cost very different amounts.** A false idle with the lid closed sleeps the Mac and strands the agent; that is the failure this app exists to prevent. A false busy keeps the Mac awake a little longer, bounded by the battery cap, battery floor and hot bag rule. The hold-offs lean toward busy for that reason.

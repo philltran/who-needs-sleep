@@ -1,0 +1,25 @@
+import Foundation
+
+/// Reads and writes the watched-agent list in `UserDefaults`, as JSON under
+/// `watchedAgents`. With nothing stored, the defaults apply.
+public enum WatchedAgentSettings {
+    public static let key = "watchedAgents"
+
+    /// A stored list that can't be decoded. Callers must not fall back to the
+    /// defaults: watching nothing is the fail-closed reading.
+    public struct Unreadable: Error, Equatable {}
+
+    public static func watchedAgents(in defaults: UserDefaults) throws(Unreadable) -> [WatchedAgent] {
+        guard let stored = defaults.object(forKey: key) else { return WatchedAgent.defaults }
+        guard let data = stored as? Data else { throw Unreadable() }
+        do {
+            return try JSONDecoder().decode([WatchedAgent].self, from: data)
+        } catch {
+            throw Unreadable()
+        }
+    }
+
+    public static func store(_ agents: [WatchedAgent], in defaults: UserDefaults) throws {
+        defaults.set(try JSONEncoder().encode(agents), forKey: key)
+    }
+}

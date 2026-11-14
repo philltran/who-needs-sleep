@@ -1,0 +1,252 @@
+import Foundation
+import Testing
+import WhoNeedsSleepCore
+
+/// The AgentDetector seam: recorded snapshots plus the watched-agent list and
+/// a clock in, busy agents out (ADR-0009).
+@Suite("Agent detector")
+struct AgentDetectorTests {
+    @Test("a keep-awake request held by a Claude Code child makes it busy")
+    func requestHeldByChild() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let snapshot = SystemSnapshot(
+            processes: [Recorded.loginShell, Recorded.claudeCode, Recorded.caffeinate(parent: Recorded.claudeCode)],
+            assertions: [PowerAssertion(pid: 36350, type: "PreventUserIdleSystemSleep")])
+
+        let busy = detector.busyAgents(in: snapshot, at: Recorded.start)
+
+        #expect(busy == [BusyAgent(name: "Claude Code", pid: 48962)])
+    }
+
+    @Test("only assertions that keep macOS from idle-sleeping are keep-awake requests")
+    func onlySleepPreventingAssertionsCount() {
+        let processes = [
+            Recorded.loginShell, Recorded.claudeCode, Recorded.mcpServer(parent: Recorded.claudeCode),
+        ]
+        for type in ["PreventDiskIdle", "BackgroundTask", "UserIsActive"] {
+            var detector = AgentDetector(watched: WatchedAgent.defaults)
+            let snapshot = SystemSnapshot(processes: processes, assertions: [PowerAssertion(pid: 27476, type: type)])
+            #expect(detector.busyAgents(in: snapshot, at: Recorded.start) == [], "\(type)")
+        }
+        for type in [
+            "PreventUserIdleSystemSleep", "NoIdleSleepAssertion", "PreventSystemSleep",
+            "PreventUserIdleDisplaySleep", "NoDisplaySleepAssertion",
+        ] {
+            var detector = AgentDetector(watched: WatchedAgent.defaults)
+            let snapshot = SystemSnapshot(processes: processes, assertions: [PowerAssertion(pid: 27476, type: type)])
+            #expect(detector.busyAgents(in: snapshot, at: Recorded.start) == [BusyAgent(name: "Claude Code", pid: 48962)], "\(type)")
+        }
+    }
+
+    @Test("a Claude Code tool command makes it busy with no request held")
+    func toolCommandWithoutRequest() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let snapshot = SystemSnapshot(
+            processes: [
+                Recorded.loginShell, Recorded.claudeCode,
+                Recorded.claudeShell(parent: Recorded.claudeCode, command: "sleep 240"),
+            ],
+            assertions: [])
+
+        let busy = detector.busyAgents(in: snapshot, at: Recorded.start)
+
+        #expect(busy == [BusyAgent(name: "Claude Code", pid: 48962)])
+    }
+
+    @Test("Claude Code stays busy just inside its 90 s hold-off and stops just past it")
+    func claudeCodeHoldOff() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let working = SystemSnapshot(
+            processes: [
+                Recorded.loginShell, Recorded.claudeCode,
+                Recorded.claudeShell(parent: Recorded.claudeCode, command: "sleep 240"),
+            ],
+            assertions: [])
+        let idle = SystemSnapshot(processes: [Recorded.loginShell, Recorded.claudeCode], assertions: [])
+        let claudeCode = [BusyAgent(name: "Claude Code", pid: 48962)]
+
+        #expect(detector.busyAgents(in: working, at: Recorded.start) == claudeCode)
+        #expect(detector.busyAgents(in: idle, at: Recorded.start + 60) == claudeCode)
+        #expect(detector.busyAgents(in: idle, at: Recorded.start + 89) == claudeCode)
+        #expect(detector.busyAgents(in: idle, at: Recorded.start + 91) == [])
+    }
+
+    @Test("Codex stays busy just inside its 5 min hold-off and stops just past it")
+    func codexHoldOff() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let working = SystemSnapshot(
+            processes: [Recorded.loginShell] + Recorded.idleCodex + [Recorded.bareCommand(parent: Recorded.codexAppServer)],
+            assertions: [])
+        let idle = SystemSnapshot(processes: [Recorded.loginShell] + Recorded.idleCodex, assertions: [])
+        let codex = [BusyAgent(name: "Codex", pid: 81000)]
+
+        #expect(detector.busyAgents(in: working, at: Recorded.start) == codex)
+        #expect(detector.busyAgents(in: idle, at: Recorded.start + 91) == codex)
+        #expect(detector.busyAgents(in: idle, at: Recorded.start + 299) == codex)
+        #expect(detector.busyAgents(in: idle, at: Recorded.start + 301) == [])
+    }
+
+    @Test("with a zero hold-off, current activity is busy and stopping is idle at once")
+    func zeroHoldOff() {
+        var claudeCode = WatchedAgent.claudeCode
+        claudeCode.holdOff = 0
+        var detector = AgentDetector(watched: [claudeCode])
+        let working = SystemSnapshot(
+            processes: [
+                Recorded.loginShell, Recorded.claudeCode,
+                Recorded.claudeShell(parent: Recorded.claudeCode, command: "make"),
+            ],
+            assertions: [])
+        let idle = SystemSnapshot(processes: [Recorded.loginShell, Recorded.claudeCode], assertions: [])
+
+        #expect(detector.busyAgents(in: working, at: Recorded.start) == [BusyAgent(name: "Claude Code", pid: 48962)])
+        #expect(detector.busyAgents(in: idle, at: Recorded.start) == [])
+    }
+
+    @Test("a new process reusing a finished agent's pid doesn't inherit its hold-off")
+    func reusedPIDStartsFresh() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let working = SystemSnapshot(
+            processes: [
+                Recorded.loginShell, Recorded.claudeCode,
+                Recorded.claudeShell(parent: Recorded.claudeCode, command: "make"),
+            ],
+            assertions: [])
+        var relaunched = Recorded.claudeCode
+        relaunched.startTime = Recorded.start + 20
+
+        #expect(detector.busyAgents(in: working, at: Recorded.start) == [BusyAgent(name: "Claude Code", pid: 48962)])
+        #expect(detector.busyAgents(in: SystemSnapshot(processes: [Recorded.loginShell], assertions: []), at: Recorded.start + 10) == [])
+        #expect(detector.busyAgents(in: SystemSnapshot(processes: [Recorded.loginShell, relaunched], assertions: []), at: Recorded.start + 30) == [])
+    }
+
+    @Test("an idle Claude Code CLI with a long-lived MCP server child isn't busy")
+    func idleCLIWithMCPServer() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let snapshot = SystemSnapshot(
+            processes: [
+                Recorded.loginShell, Recorded.claudeCode,
+                Recorded.mcpServer(parent: Recorded.claudeCode),
+                Recorded.process(27480, parent: 27476, "\(Recorded.home)/.nvm/versions/node/v24.14.1/bin/node", ["dev-mcp"]),
+            ],
+            assertions: [])
+
+        #expect(detector.busyAgents(in: snapshot, at: Recorded.start) == [])
+        #expect(detector.busyAgents(in: snapshot, at: Recorded.start + 600) == [])
+    }
+
+    @Test("desktop agent apps' long-lived requests and embedded agents don't count")
+    func desktopAppsExcluded() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let embeddedClaudeCode = Recorded.process(
+            4501, parent: Recorded.claudeDesktop.pid,
+            "\(Recorded.home)/Library/Application Support/Claude/claude-code/2.1.325/485fdac4332e/claude.app/Contents/MacOS/claude")
+        let snapshot = SystemSnapshot(
+            processes: [
+                Recorded.claudeDesktop, embeddedClaudeCode,
+                Recorded.claudeShell(parent: embeddedClaudeCode, command: "make test", pid: 4502),
+                Recorded.chatGPTDesktop, Recorded.chatGPTAppServer,
+                Recorded.process(63400, parent: Recorded.chatGPTAppServer.pid, "/bin/sleep", ["120"]),
+            ],
+            assertions: [
+                PowerAssertion(pid: Recorded.claudeDesktop.pid, type: "NoIdleSleepAssertion"),
+                PowerAssertion(pid: Recorded.chatGPTDesktop.pid, type: "PreventUserIdleSystemSleep"),
+            ])
+
+        #expect(detector.busyAgents(in: snapshot, at: Recorded.start) == [])
+    }
+
+    @Test("Codex running a bare tool command under its app-server is busy with no request")
+    func codexBareCommand() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let snapshot = SystemSnapshot(
+            processes: [Recorded.loginShell] + Recorded.idleCodex + [Recorded.bareCommand(parent: Recorded.codexAppServer)],
+            assertions: [])
+
+        #expect(detector.busyAgents(in: snapshot, at: Recorded.start) == [BusyAgent(name: "Codex", pid: 81000)])
+    }
+
+    @Test("an idle Codex whose app-server has only its helpers isn't busy")
+    func idleCodexHelpers() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let snapshot = SystemSnapshot(processes: [Recorded.loginShell] + Recorded.idleCodex, assertions: [])
+
+        #expect(detector.busyAgents(in: snapshot, at: Recorded.start) == [])
+    }
+
+    @Test("the ChatGPT app's REPL helper, seen as node running cua-repl, isn't a tool command")
+    func codexNodeREPLViaNode() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let replViaNode = Recorded.process(
+            81022, parent: Recorded.codexAppServer.pid,
+            "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node",
+            [
+                "--import", "file://\(Recorded.home)/.codex/plugins/cache/openai-bundled/require-browser-access.mjs",
+                "/Applications/ChatGPT.app/Contents/Resources/cua_node/lib/node_modules/@oai/cua-repl/bin/cua-repl.mjs",
+            ])
+        let snapshot = SystemSnapshot(
+            processes: [Recorded.loginShell] + Recorded.idleCodex + [replViaNode], assertions: [])
+
+        #expect(detector.busyAgents(in: snapshot, at: Recorded.start) == [])
+    }
+
+    @Test("Codex updating itself isn't busy: the update loop's sh and curl don't count")
+    func codexSelfUpdate() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let updater = Recorded.process(81040, parent: Recorded.codexUpdateLoop.pid, "/bin/sh", ["-s"])
+        let download = Recorded.process(
+            81041, parent: updater.pid, "/usr/bin/curl",
+            ["-fsSL", "https://github.com/openai/codex/releases/download/rust-v0.169.0/codex.tar.gz"])
+        let snapshot = SystemSnapshot(
+            processes: [Recorded.loginShell] + Recorded.idleCodex + [updater, download], assertions: [])
+
+        #expect(detector.busyAgents(in: snapshot, at: Recorded.start) == [])
+    }
+
+    @Test("processes that merely mention codex don't count as Codex")
+    func codexLookalikes() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let companionShell = Recorded.claudeShell(
+            parent: Recorded.claudeCode,
+            command: "CODEX_COMPANION_SESSION=abc node \(Recorded.home)/.claude/plugins/codex/scripts/codex-companion.mjs task")
+        let broker = Recorded.process(
+            463, parent: 1, "\(Recorded.home)/.nvm/versions/node/v24.14.1/bin/node",
+            [
+                "\(Recorded.home)/.claude/plugins/marketplaces/openai-codex/plugins/codex/scripts/app-server-broker.mjs",
+                "serve", "--endpoint", "unix:/tmp/cxc-beD8gB/broker.sock",
+            ])
+        let pluginAppServer = Recorded.process(465, parent: broker.pid, Recorded.codexBinary("0.160.0"), ["app-server"])
+        let snapshot = SystemSnapshot(
+            processes: [
+                Recorded.loginShell, Recorded.claudeCode, companionShell,
+                broker, pluginAppServer, Recorded.bareCommand(parent: pluginAppServer, pid: 470),
+                Recorded.codexCodeModeHost(parent: pluginAppServer, pid: 1924),
+                Recorded.chatGPTDesktop, Recorded.chatGPTAppServer,
+                Recorded.process(63400, parent: Recorded.chatGPTAppServer.pid, "/bin/sleep", ["120"]),
+            ],
+            assertions: [])
+
+        // The companion shell is Claude Code's own tool command, so only
+        // Claude Code is busy.
+        #expect(detector.busyAgents(in: snapshot, at: Recorded.start) == [BusyAgent(name: "Claude Code", pid: 48962)])
+    }
+
+    @Test("after a self-update the app-server sits under the update loop and still counts")
+    func codexAppServerMovedUnderUpdateLoop() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let updatedAppServer = Recorded.process(
+            81050, parent: Recorded.codexUpdateLoop.pid, Recorded.codexBinary("0.169.0"),
+            ["app-server", "--listen", "unix://", "--managed-daemon"])
+        let afterUpdate = [
+            Recorded.loginShell, Recorded.codexCLI, Recorded.codexUpdateLoop, updatedAppServer,
+            Recorded.codexNodeREPL(parent: updatedAppServer, pid: 81051),
+        ]
+
+        #expect(detector.busyAgents(in: SystemSnapshot(processes: afterUpdate, assertions: []), at: Recorded.start) == [])
+
+        let working = afterUpdate + [Recorded.bareCommand(parent: updatedAppServer, pid: 81060)]
+        #expect(
+            detector.busyAgents(in: SystemSnapshot(processes: working, assertions: []), at: Recorded.start + 10)
+                == [BusyAgent(name: "Codex", pid: 81000)])
+    }
+}
