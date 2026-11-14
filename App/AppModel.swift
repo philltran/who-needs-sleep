@@ -17,15 +17,19 @@ final class AppModel {
     private(set) var disarmFailed = false
     private(set) var guardFailure: GuardFailure?
     private(set) var watchedAgentsUnreadable = false
+    private(set) var displayStayedOn = false
 
     var indicator: MenuBarIndicator {
-        MenuBarIndicator(state: state, disarmFailed: disarmFailed, guardFailure: guardFailure)
+        MenuBarIndicator(
+            state: state, disarmFailed: disarmFailed, guardFailure: guardFailure, displayStayedOn: displayStayedOn)
     }
 
     @ObservationIgnored private var arming: AgentArming?
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var reapplyTimer: Task<Void, Never>?
     @ObservationIgnored private let events = ReapplyEventSources()
+    @ObservationIgnored private let displayOff = DisplayOffController(display: PmsetDisplayPower())
+    @ObservationIgnored private var displayCheckTimer: Task<Void, Never>?
 
     func start() {
         guard arming == nil else { return }
@@ -88,6 +92,8 @@ final class AppModel {
         loop = nil
         reapplyTimer?.cancel()
         reapplyTimer = nil
+        displayCheckTimer?.cancel()
+        displayCheckTimer = nil
         events.stop()
         guard let arming else { return }
         arming.controller.disarmForQuit()
@@ -105,7 +111,28 @@ final class AppModel {
             Self.logger.debug("re-applying after \(event.rawValue, privacy: .public)")
         }
         arming.reapplyEvent(at: Date())
+        turnDisplayOffIfNeeded(after: event)
         publish()
+    }
+
+    /// Turns the display off on lid close, and again when the screens wake
+    /// with the lid still closed (ADR-0008), after the re-apply so it sees
+    /// whether the app is still armed.
+    private func turnDisplayOffIfNeeded(after event: ReapplyEventSources.Event) {
+        switch event {
+        case .lidClosed:
+            displayOff.lidClosed(armed: isArmed, at: Date())
+        case .lidOpened:
+            displayOff.lidOpened()
+        case .screensWoke:
+            displayOff.screensWoke(armed: isArmed, lidClosed: ClamshellFlagLidGuard.readLidClosed(), at: Date())
+        default:
+            break
+        }
+    }
+
+    private var isArmed: Bool {
+        if case .armed = arming?.controller.state { true } else { false }
     }
 
     private func systemWillSleep() {
@@ -125,6 +152,11 @@ final class AppModel {
     func dismissGuardFailure() {
         guard let arming else { return }
         arming.controller.dismissGuardFailure()
+        publish()
+    }
+
+    func dismissDisplayStayedOn() {
+        displayOff.dismissDisplayStayedOn()
         publish()
     }
 
@@ -149,7 +181,17 @@ final class AppModel {
         armedSince = controller.armedSince
         disarmFailed = controller.disarmFailed
         guardFailure = controller.guardFailure
+        if case .disarmed = controller.state {
+            displayOff.disarmed()
+        }
+        if displayOff.displayStayedOn != displayStayedOn {
+            if displayOff.displayStayedOn {
+                Self.logger.error("the display is still on after turning it off twice with the lid closed; staying armed")
+            }
+            displayStayedOn = displayOff.displayStayedOn
+        }
         scheduleReapply()
+        scheduleDisplayCheck()
     }
 
     /// Sleeps until the controller's next re-apply is due. Rescheduled after
@@ -162,6 +204,21 @@ final class AppModel {
             try? await Task.sleep(for: .seconds(max(0, due.timeIntervalSinceNow)))
             guard let self, !Task.isCancelled else { return }
             arming.reapplyIfDue(at: Date())
+            self.publish()
+        }
+    }
+
+    /// Sleeps until display-off's next check is due, about 2 s after it
+    /// turned the displays off.
+    private func scheduleDisplayCheck() {
+        displayCheckTimer?.cancel()
+        displayCheckTimer = nil
+        guard let due = displayOff.nextCheck else { return }
+        displayCheckTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, due.timeIntervalSinceNow)))
+            guard let self, !Task.isCancelled else { return }
+            self.displayOff.checkIfDue(
+                armed: self.isArmed, lidClosed: ClamshellFlagLidGuard.readLidClosed(), at: Date())
             self.publish()
         }
     }

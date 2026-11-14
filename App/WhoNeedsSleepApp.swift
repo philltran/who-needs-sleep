@@ -64,6 +64,12 @@ struct StatusMenu: View {
                 model.dismissGuardFailure()
             }
         }
+        if model.displayStayedOn {
+            Text("The display couldn't be turned off with the lid closed.")
+            Button("Dismiss") {
+                model.dismissDisplayStayedOn()
+            }
+        }
         if model.watchedAgentsUnreadable {
             Text("The watched-agent setting can't be read, so no agent is watched.")
         }

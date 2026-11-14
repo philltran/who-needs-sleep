@@ -3,12 +3,13 @@
 public enum MenuBarIndicator: Sendable, Equatable {
     case disarmed
     case agentArmed
-    /// The app can't keep itself armed, couldn't clear the flag, or the Mac
-    /// slept while armed with the lid closed (a guard failure).
+    /// The app can't keep itself armed, couldn't clear the flag, the Mac
+    /// slept while armed with the lid closed (a guard failure), or the
+    /// display couldn't be turned off with the lid closed.
     case warning
 
-    public init(state: Decision, disarmFailed: Bool, guardFailure: GuardFailure?) {
-        if disarmFailed || guardFailure != nil {
+    public init(state: Decision, disarmFailed: Bool, guardFailure: GuardFailure?, displayStayedOn: Bool) {
+        if disarmFailed || guardFailure != nil || displayStayedOn {
             self = .warning
             return
         }

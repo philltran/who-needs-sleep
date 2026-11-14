@@ -88,7 +88,7 @@ struct GuardFailureTests {
 
         #expect(arming.guardFailure == nil)
         #expect(
-            MenuBarIndicator(state: arming.state, disarmFailed: arming.disarmFailed, guardFailure: arming.guardFailure)
+            MenuBarIndicator(state: arming.state, disarmFailed: arming.disarmFailed, guardFailure: arming.guardFailure, displayStayedOn: false)
                 == .agentArmed)
     }
 

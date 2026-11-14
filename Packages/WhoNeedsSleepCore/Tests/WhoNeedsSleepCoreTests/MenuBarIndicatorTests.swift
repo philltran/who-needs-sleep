@@ -9,9 +9,9 @@ struct MenuBarIndicatorTests {
 
     @Test("armed and plainly disarmed show their own states")
     func plainStates() {
-        #expect(MenuBarIndicator(state: .armed(claudeCode), disarmFailed: false, guardFailure: nil) == .agentArmed)
-        #expect(MenuBarIndicator(state: .disarmed(.noBusyAgent), disarmFailed: false, guardFailure: nil) == .disarmed)
-        #expect(MenuBarIndicator(state: .disarmed(.quit), disarmFailed: false, guardFailure: nil) == .disarmed)
+        #expect(MenuBarIndicator(state: .armed(claudeCode), disarmFailed: false, guardFailure: nil, displayStayedOn: false) == .agentArmed)
+        #expect(MenuBarIndicator(state: .disarmed(.noBusyAgent), disarmFailed: false, guardFailure: nil, displayStayedOn: false) == .disarmed)
+        #expect(MenuBarIndicator(state: .disarmed(.quit), disarmFailed: false, guardFailure: nil, displayStayedOn: false) == .disarmed)
     }
 
     @Test("disarming because the app can't keep itself armed shows the warning", arguments: [
@@ -24,18 +24,25 @@ struct MenuBarIndicatorTests {
         .lidGuardUnavailable,
     ])
     func failuresWarn(reason: DisarmReason) {
-        #expect(MenuBarIndicator(state: .disarmed(reason), disarmFailed: false, guardFailure: nil) == .warning)
+        #expect(MenuBarIndicator(state: .disarmed(reason), disarmFailed: false, guardFailure: nil, displayStayedOn: false) == .warning)
     }
 
     @Test("a flag that couldn't be cleared shows the warning")
     func failedClearWarns() {
-        #expect(MenuBarIndicator(state: .disarmed(.noBusyAgent), disarmFailed: true, guardFailure: nil) == .warning)
+        #expect(MenuBarIndicator(state: .disarmed(.noBusyAgent), disarmFailed: true, guardFailure: nil, displayStayedOn: false) == .warning)
     }
 
     @Test("a guard failure shows the warning, even once armed again after the wake")
     func guardFailureWarns() {
         let failure = GuardFailure(sleptAt: Date(timeIntervalSince1970: 1_800_000_000), reason: claudeCode, lidState: .closed)
 
-        #expect(MenuBarIndicator(state: .armed(claudeCode), disarmFailed: false, guardFailure: failure) == .warning)
+        #expect(MenuBarIndicator(state: .armed(claudeCode), disarmFailed: false, guardFailure: failure, displayStayedOn: false) == .warning)
+    }
+
+    @Test("a display that stayed on shows the warning, while still armed and after disarming", arguments: [
+        Decision.armed(.agent(name: "Claude Code", pid: 48962)), .disarmed(.noBusyAgent),
+    ])
+    func displayStayedOnWarns(state: Decision) {
+        #expect(MenuBarIndicator(state: state, disarmFailed: false, guardFailure: nil, displayStayedOn: true) == .warning)
     }
 }
