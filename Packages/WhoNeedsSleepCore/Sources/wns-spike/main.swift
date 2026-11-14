@@ -181,7 +181,7 @@ func arm(_ arguments: [String]) -> Never {
         }
     }
 
-    let lidGuard: any LidGuard
+    let lidGuard: any ObservableLidGuard
     var dryRunHooks: [any DispatchSourceSignal] = []
     if dryRun {
         log("dry run: the kernel flag is not touched")

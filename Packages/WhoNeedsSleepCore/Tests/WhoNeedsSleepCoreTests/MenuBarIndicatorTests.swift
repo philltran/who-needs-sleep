@@ -1,0 +1,41 @@
+import Foundation
+import Testing
+import WhoNeedsSleepCore
+
+/// Which menu-bar icon state the app shows: disarmed, agent-armed or warning.
+@Suite("Menu-bar indicator")
+struct MenuBarIndicatorTests {
+    let claudeCode = ArmingReason.agent(name: "Claude Code", pid: 48962)
+
+    @Test("armed and plainly disarmed show their own states")
+    func plainStates() {
+        #expect(MenuBarIndicator(state: .armed(claudeCode), disarmFailed: false, guardFailure: nil) == .agentArmed)
+        #expect(MenuBarIndicator(state: .disarmed(.noBusyAgent), disarmFailed: false, guardFailure: nil) == .disarmed)
+        #expect(MenuBarIndicator(state: .disarmed(.quit), disarmFailed: false, guardFailure: nil) == .disarmed)
+    }
+
+    @Test("disarming because the app can't keep itself armed shows the warning", arguments: [
+        DisarmReason.guardCannotConfirm(.reapplyFailed),
+        .guardCannotConfirm(.eventSourceUnregistered("display changes")),
+        .guardCannotConfirm(.connectionLost),
+        .journalUnwritable,
+        .keepAwakeRequestFailed,
+        .lidGuardFailed,
+        .lidGuardUnavailable,
+    ])
+    func failuresWarn(reason: DisarmReason) {
+        #expect(MenuBarIndicator(state: .disarmed(reason), disarmFailed: false, guardFailure: nil) == .warning)
+    }
+
+    @Test("a flag that couldn't be cleared shows the warning")
+    func failedClearWarns() {
+        #expect(MenuBarIndicator(state: .disarmed(.noBusyAgent), disarmFailed: true, guardFailure: nil) == .warning)
+    }
+
+    @Test("a guard failure shows the warning, even once armed again after the wake")
+    func guardFailureWarns() {
+        let failure = GuardFailure(sleptAt: Date(timeIntervalSince1970: 1_800_000_000), reason: claudeCode, lidState: .closed)
+
+        #expect(MenuBarIndicator(state: .armed(claudeCode), disarmFailed: false, guardFailure: failure) == .warning)
+    }
+}

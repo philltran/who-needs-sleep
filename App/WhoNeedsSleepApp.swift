@@ -9,23 +9,26 @@ struct WhoNeedsSleepApp: App {
         MenuBarExtra {
             StatusMenu(model: appDelegate.model)
         } label: {
-            MenuBarIcon(state: appDelegate.model.state)
+            MenuBarIcon(indicator: appDelegate.model.indicator)
         }
     }
 }
 
-/// Disarmed or agent-armed at a glance.
+/// Disarmed, agent-armed or warning at a glance.
 struct MenuBarIcon: View {
-    let state: Decision
+    let indicator: MenuBarIndicator
 
     var body: some View {
-        switch state {
-        case .armed:
+        switch indicator {
+        case .agentArmed:
             Image(systemName: "cup.and.heat.waves.fill")
                 .accessibilityLabel("who-needs-sleep: agent-armed")
         case .disarmed:
             Image(systemName: "moon.zzz")
                 .accessibilityLabel("who-needs-sleep: disarmed")
+        case .warning:
+            Image(systemName: "exclamationmark.triangle")
+                .accessibilityLabel("who-needs-sleep: warning")
         }
     }
 }
@@ -37,12 +40,29 @@ struct StatusMenu: View {
         Text(model.state.description)
         switch model.state {
         case .armed:
+            if let since = model.armedSince {
+                Text("Armed since \(since.menuTime).")
+            }
             Text("Closing the lid won't sleep the Mac.")
-        case .disarmed:
+        case .disarmed(let reason):
             Text("Closing the lid sleeps the Mac.")
+            if case .guardCannotConfirm = reason {
+                Text("Relaunch who-needs-sleep to try arming again.")
+            }
         }
         if model.disarmFailed {
             Text("Couldn't clear the lid-sleep flag. Retrying.")
+        }
+        if let failure = model.guardFailure {
+            switch failure.lidState {
+            case .closed:
+                Text("Guard failure: the Mac slept at \(failure.sleptAt.menuTime) while armed with the lid closed.")
+            case .unknown:
+                Text("Guard failure: the Mac slept at \(failure.sleptAt.menuTime) while armed (lid state unknown).")
+            }
+            Button("Dismiss") {
+                model.dismissGuardFailure()
+            }
         }
         if model.watchedAgentsUnreadable {
             Text("The watched-agent setting can't be read, so no agent is watched.")
@@ -52,5 +72,14 @@ struct StatusMenu: View {
             NSApplication.shared.terminate(nil)
         }
         .keyboardShortcut("q")
+    }
+}
+
+extension Date {
+    /// The time, with the date too when it isn't today, as for an arming
+    /// resumed from an earlier run.
+    var menuTime: String {
+        Calendar.current.isDateInToday(self)
+            ? formatted(date: .omitted, time: .shortened) : formatted(date: .abbreviated, time: .shortened)
     }
 }

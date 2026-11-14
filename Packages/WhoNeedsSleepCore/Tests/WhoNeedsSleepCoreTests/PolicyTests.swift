@@ -35,6 +35,27 @@ struct PolicyTests {
         #expect(decision.description == "disarmed: can't read which agents are running")
     }
 
+    @Test("a guard that can't confirm it keeps the flag set disarms, even with a busy agent (fail closed)")
+    func unconfirmedGuardDisarms() {
+        let busy = AgentActivity.read([BusyAgent(name: "Claude Code", pid: 48962)])
+
+        let decision = Policy.decide(PolicySnapshot(agents: busy, guardHealth: .cannotConfirm(.reapplyFailed)))
+
+        #expect(decision == .disarmed(.guardCannotConfirm(.reapplyFailed)))
+        #expect(
+            decision.description
+                == "disarmed: can't keep the lid guard armed: 3 re-applies of the lid-sleep flag failed in a row")
+    }
+
+    @Test("an unconfirmed guard is the disarm reason even when no agent is busy, so the warning stays")
+    func unconfirmedGuardOutranksIdleAgents() {
+        let decision = Policy.decide(
+            PolicySnapshot(agents: .read([]), guardHealth: .cannotConfirm(.eventSourceUnregistered("display changes"))))
+
+        #expect(decision == .disarmed(.guardCannotConfirm(.eventSourceUnregistered("display changes"))))
+        #expect(decision.description == "disarmed: can't keep the lid guard armed: couldn't watch for display changes")
+    }
+
     @Test("a lid guard that can't open has its own disarm reason, distinct from a failed set")
     func lidGuardUnavailableWording() {
         #expect(

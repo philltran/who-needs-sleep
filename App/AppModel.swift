@@ -13,11 +13,19 @@ final class AppModel {
     private nonisolated static let logger = Logger(subsystem: "dev.who-needs-sleep.app", category: "arming")
 
     private(set) var state: Decision = .disarmed(.noBusyAgent)
+    private(set) var armedSince: Date?
     private(set) var disarmFailed = false
+    private(set) var guardFailure: GuardFailure?
     private(set) var watchedAgentsUnreadable = false
+
+    var indicator: MenuBarIndicator {
+        MenuBarIndicator(state: state, disarmFailed: disarmFailed, guardFailure: guardFailure)
+    }
 
     @ObservationIgnored private var arming: AgentArming?
     @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var reapplyTimer: Task<Void, Never>?
+    @ObservationIgnored private let events = ReapplyEventSources()
 
     func start() {
         guard arming == nil else { return }
@@ -41,30 +49,83 @@ final class AppModel {
         }
 
         let controller = ArmingController(
-            lidGuard: lidGuard, keepAwake: IOPMKeepAwakeRequest(name: "who-needs-sleep: armed"))
-        controller.disarmAtLaunch()
+            lidGuard: lidGuard, keepAwake: IOPMKeepAwakeRequest(name: "who-needs-sleep: armed"),
+            journal: FileArmingJournal.standard())
         let arming = AgentArming(watched: watched, controller: controller)
         self.arming = arming
-        publish(controller)
+
+        let unwatched = events.start(
+            onEvent: { [weak self] event in self?.handle(event) },
+            onWillSleep: { [weak self] in self?.systemWillSleep() })
+        for source in unwatched {
+            Self.logger.error("couldn't watch for \(source, privacy: .public)")
+            arming.eventSourceFailed(source, at: Date())
+        }
+        publish()
 
         loop = Task { [weak self] in
+            var launched = false
             while !Task.isCancelled {
                 let snapshot = await Self.readSnapshot()
                 guard let self, !Task.isCancelled else { return }
-                arming.update(with: snapshot, at: Date())
-                self.publish(arming.controller)
+                if launched {
+                    arming.update(with: snapshot, at: Date())
+                } else {
+                    // Launch-time cleanup: resume armed, or clear whatever an
+                    // earlier run left behind.
+                    arming.launch(with: snapshot, at: Date())
+                    launched = true
+                }
+                self.publish()
                 try? await Task.sleep(for: Self.pollInterval)
             }
         }
     }
 
-    /// Disarms and stops polling. Safe to call more than once.
+    /// Disarms and stops polling and re-applying. Safe to call more than once.
     func stop() {
         loop?.cancel()
         loop = nil
+        reapplyTimer?.cancel()
+        reapplyTimer = nil
+        events.stop()
         guard let arming else { return }
         arming.controller.disarmForQuit()
-        publish(arming.controller)
+        publish()
+    }
+
+    private func handle(_ event: ReapplyEventSources.Event) {
+        guard let arming else { return }
+        if event == .lidClosed {
+            // Fresh only at lid close, and a diagnostic only (ADR-0007).
+            let causesSleep = ClamshellFlagLidGuard.readObservedState()
+            Self.logger.notice("lid closed; AppleClamshellCausesSleep reads \(String(describing: causesSleep), privacy: .public)")
+        }
+        if case .armed = arming.controller.state {
+            Self.logger.debug("re-applying after \(event.rawValue, privacy: .public)")
+        }
+        arming.reapplyEvent(at: Date())
+        publish()
+    }
+
+    private func systemWillSleep() {
+        guard let arming else { return }
+        let lidClosed = ClamshellFlagLidGuard.readLidClosed()
+        if lidClosed == nil {
+            Self.logger.error("can't read the lid state at will-sleep")
+        }
+        let previous = arming.controller.guardFailure
+        arming.controller.systemWillSleep(lidClosed: lidClosed, at: Date())
+        if let failure = arming.controller.guardFailure, failure != previous {
+            Self.logger.error("guard failure: the Mac is sleeping while armed, lid \(String(describing: failure.lidState), privacy: .public) (\(failure.reason.description, privacy: .public))")
+        }
+        publish()
+    }
+
+    func dismissGuardFailure() {
+        guard let arming else { return }
+        arming.controller.dismissGuardFailure()
+        publish()
     }
 
     /// Reads the process list and keep-awake requests off the main actor.
@@ -78,11 +139,30 @@ final class AppModel {
         }
     }
 
-    private func publish(_ controller: ArmingController) {
+    private func publish() {
+        guard let arming else { return }
+        let controller = arming.controller
         if controller.state != state {
             Self.logger.notice("\(controller.state.description, privacy: .public)")
             state = controller.state
         }
+        armedSince = controller.armedSince
         disarmFailed = controller.disarmFailed
+        guardFailure = controller.guardFailure
+        scheduleReapply()
+    }
+
+    /// Sleeps until the controller's next re-apply is due. Rescheduled after
+    /// every change, so a disarm leaves nothing pending.
+    private func scheduleReapply() {
+        reapplyTimer?.cancel()
+        reapplyTimer = nil
+        guard let arming, let due = arming.controller.nextReapply else { return }
+        reapplyTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, due.timeIntervalSinceNow)))
+            guard let self, !Task.isCancelled else { return }
+            arming.reapplyIfDue(at: Date())
+            self.publish()
+        }
     }
 }

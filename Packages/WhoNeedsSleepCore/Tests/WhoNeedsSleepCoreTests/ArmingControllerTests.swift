@@ -1,3 +1,4 @@
+import Foundation
 import Synchronization
 import Testing
 import WhoNeedsSleepCore
@@ -9,31 +10,94 @@ import WhoNeedsSleepCore
 @Suite("Arming controller")
 struct ArmingControllerTests {
     let calls = CallLog()
+    let journal: FakeJournal
     let claudeCode = Decision.armed(.agent(name: "Claude Code", pid: 48962))
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    init() {
+        journal = FakeJournal(calls)
+    }
 
     func controller(lidGuard: FakeLidGuard? = nil, keepAwake: FakeKeepAwake? = nil) -> ArmingController {
         ArmingController(
-            lidGuard: lidGuard ?? FakeLidGuard(calls), keepAwake: keepAwake ?? FakeKeepAwake(calls))
+            lidGuard: lidGuard ?? FakeLidGuard(calls), keepAwake: keepAwake ?? FakeKeepAwake(calls),
+            journal: journal)
+    }
+
+    @Test("the journal is written before the keep-awake request is taken and the flag is set")
+    func journalWrittenBeforeArming() {
+        let arming = controller()
+
+        arming.apply(claudeCode, at: now)
+
+        #expect(calls.entries == ["write journal", "acquire", "arm"])
+        #expect(journal.entry == JournalEntry(armedAt: now, reason: .agent(name: "Claude Code", pid: 48962)))
+    }
+
+    @Test("the journal is cleared after the flag is cleared and the request released")
+    func journalClearedAfterDisarm() {
+        let arming = controller()
+        arming.apply(claudeCode, at: now)
+
+        arming.apply(.disarmed(.noBusyAgent), at: now + 60)
+
+        #expect(calls.entries == ["write journal", "acquire", "arm", "disarm", "release", "clear journal"])
+        #expect(journal.entry == nil)
+    }
+
+    @Test("a journal that can't be written refuses to arm (fail closed)")
+    func unwritableJournalDoesNotArm() {
+        journal.failsWrite = true
+        let arming = controller()
+
+        arming.apply(claudeCode, at: now)
+
+        #expect(calls.entries == ["write journal"])
+        #expect(arming.state == .disarmed(.journalUnwritable))
+    }
+
+    @Test("a new arming reason while armed rewrites the journal, keeping when it armed")
+    func newReasonRewritesJournal() {
+        let arming = controller()
+        arming.apply(claudeCode, at: now)
+
+        arming.apply(.armed(.agent(name: "Codex", pid: 81000)), at: now + 30)
+        arming.apply(.armed(.agent(name: "Codex", pid: 81000)), at: now + 32)
+
+        #expect(calls.entries.filter { $0 == "write journal" }.count == 2)
+        #expect(journal.entry == JournalEntry(armedAt: now, reason: .agent(name: "Codex", pid: 81000)))
+    }
+
+    @Test("a failed clear keeps the journal, so the next launch still cleans up")
+    func failedClearKeepsJournal() {
+        let lidGuard = FakeLidGuard(calls)
+        let arming = controller(lidGuard: lidGuard)
+        arming.apply(claudeCode, at: now)
+
+        lidGuard.failsDisarm = true
+        arming.apply(.disarmed(.noBusyAgent), at: now + 60)
+
+        #expect(journal.entry != nil)
     }
 
     @Test("arming takes the keep-awake request before setting the flag")
     func armOrder() {
         let arming = controller()
 
-        arming.apply(claudeCode)
+        arming.apply(claudeCode, at: now)
 
-        #expect(calls.entries == ["acquire", "arm"])
+        #expect(calls.entries == ["write journal", "acquire", "arm"])
         #expect(arming.state == claudeCode)
     }
 
     @Test("disarming clears the flag before releasing the keep-awake request")
     func disarmOrder() {
         let arming = controller()
-        arming.apply(claudeCode)
+        arming.apply(claudeCode, at: now)
 
-        arming.apply(.disarmed(.noBusyAgent))
+        arming.apply(.disarmed(.noBusyAgent), at: now)
 
-        #expect(calls.entries == ["acquire", "arm", "disarm", "release"])
+        #expect(calls.entries == ["write journal", "acquire", "arm", "disarm", "release", "clear journal"])
         #expect(arming.state == .disarmed(.noBusyAgent))
     }
 
@@ -41,9 +105,9 @@ struct ArmingControllerTests {
     func keepAwakeFailureDoesNotArm() {
         let arming = controller(keepAwake: FakeKeepAwake(calls, refuses: true))
 
-        arming.apply(claudeCode)
+        arming.apply(claudeCode, at: now)
 
-        #expect(calls.entries == ["acquire"])
+        #expect(calls.entries == ["write journal", "acquire", "clear journal"])
         #expect(arming.state == .disarmed(.keepAwakeRequestFailed))
     }
 
@@ -51,43 +115,42 @@ struct ArmingControllerTests {
     func lidGuardArmFailureDisarms() {
         let arming = controller(lidGuard: FakeLidGuard(calls, failsArm: true))
 
-        arming.apply(claudeCode)
+        arming.apply(claudeCode, at: now)
 
-        #expect(calls.entries == ["acquire", "arm", "disarm", "release"])
+        #expect(calls.entries == ["write journal", "acquire", "arm", "disarm", "release", "clear journal"])
         #expect(arming.state == .disarmed(.lidGuardFailed))
     }
 
-    @Test("staying armed re-applies the flag and keeps one request")
-    func stayingArmedReapplies() {
+    @Test("staying armed for a new reason records it, keeps one request and leaves re-applying to the schedule")
+    func stayingArmedForNewReason() {
         let arming = controller()
-        arming.apply(claudeCode)
+        arming.apply(claudeCode, at: now)
 
         let codex = Decision.armed(.agent(name: "Codex", pid: 81000))
-        arming.apply(codex)
+        arming.apply(codex, at: now)
 
-        #expect(calls.entries == ["acquire", "arm", "arm"])
+        #expect(calls.entries == ["write journal", "acquire", "arm", "write journal"])
         #expect(arming.state == codex)
     }
 
-    @Test("a failed re-apply disarms")
-    func failedReapplyDisarms() {
-        let lidGuard = FakeLidGuard(calls)
-        let arming = controller(lidGuard: lidGuard)
-        arming.apply(claudeCode)
+    @Test("a journal that can't be rewritten for a new reason disarms")
+    func unwritableJournalWhileArmedDisarms() {
+        let arming = controller()
+        arming.apply(claudeCode, at: now)
 
-        lidGuard.failsArm = true
-        arming.apply(claudeCode)
+        journal.failsWrite = true
+        arming.apply(.armed(.agent(name: "Codex", pid: 81000)), at: now + 30)
 
-        #expect(calls.entries == ["acquire", "arm", "arm", "disarm", "release"])
-        #expect(arming.state == .disarmed(.lidGuardFailed))
+        #expect(arming.state == .disarmed(.journalUnwritable))
+        #expect(calls.entries.suffix(3) == ["disarm", "release", "clear journal"])
     }
 
     @Test("staying disarmed doesn't touch the flag")
     func stayingDisarmedIsQuiet() {
         let arming = controller()
 
-        arming.apply(.disarmed(.noBusyAgent))
-        arming.apply(.disarmed(.agentsUnreadable))
+        arming.apply(.disarmed(.noBusyAgent), at: now)
+        arming.apply(.disarmed(.agentsUnreadable), at: now)
 
         #expect(calls.entries == [])
         #expect(arming.state == .disarmed(.agentsUnreadable))
@@ -97,20 +160,20 @@ struct ArmingControllerTests {
     func failedDisarmRetries() {
         let lidGuard = FakeLidGuard(calls)
         let arming = controller(lidGuard: lidGuard)
-        arming.apply(claudeCode)
+        arming.apply(claudeCode, at: now)
 
         lidGuard.failsDisarm = true
-        arming.apply(.disarmed(.noBusyAgent))
-        #expect(calls.entries == ["acquire", "arm", "disarm"])
+        arming.apply(.disarmed(.noBusyAgent), at: now)
+        #expect(calls.entries == ["write journal", "acquire", "arm", "disarm"])
         #expect(arming.disarmFailed)
 
-        arming.apply(.disarmed(.noBusyAgent))
-        #expect(calls.entries == ["acquire", "arm", "disarm", "disarm"])
+        arming.apply(.disarmed(.noBusyAgent), at: now)
+        #expect(calls.entries == ["write journal", "acquire", "arm", "disarm", "disarm"])
         #expect(arming.disarmFailed)
 
         lidGuard.failsDisarm = false
-        arming.apply(.disarmed(.noBusyAgent))
-        #expect(calls.entries == ["acquire", "arm", "disarm", "disarm", "disarm", "release"])
+        arming.apply(.disarmed(.noBusyAgent), at: now)
+        #expect(calls.entries == ["write journal", "acquire", "arm", "disarm", "disarm", "disarm", "release", "clear journal"])
         #expect(!arming.disarmFailed)
         #expect(arming.state == .disarmed(.noBusyAgent))
     }
@@ -120,38 +183,38 @@ struct ArmingControllerTests {
         let lidGuard = FakeLidGuard(calls)
         let arming = controller(lidGuard: lidGuard, keepAwake: FakeKeepAwake(calls, refuses: true))
         lidGuard.failsDisarm = true
-        arming.disarmAtLaunch()
+        arming.launch(.disarmed(.noBusyAgent), at: now)
         #expect(arming.disarmFailed)
 
-        arming.apply(claudeCode)
-        #expect(calls.entries == ["disarm", "acquire", "disarm"])
+        arming.apply(claudeCode, at: now)
+        #expect(calls.entries == ["disarm", "write journal", "acquire", "disarm"])
         #expect(arming.disarmFailed)
 
         lidGuard.failsDisarm = false
-        arming.apply(claudeCode)
-        #expect(calls.entries == ["disarm", "acquire", "disarm", "acquire", "disarm"])
+        arming.apply(claudeCode, at: now)
+        #expect(calls.entries == ["disarm", "write journal", "acquire", "disarm", "write journal", "acquire", "disarm", "clear journal"])
         #expect(!arming.disarmFailed)
         #expect(arming.state == .disarmed(.keepAwakeRequestFailed))
     }
 
-    @Test("launch clears any leftover flag without taking a keep-awake request")
+    @Test("launch clears any leftover flag and journal without taking a keep-awake request")
     func launchClearsLeftoverFlag() {
         let arming = controller()
 
-        arming.disarmAtLaunch()
+        arming.launch(.disarmed(.noBusyAgent), at: now)
 
-        #expect(calls.entries == ["disarm"])
+        #expect(calls.entries == ["disarm", "clear journal"])
         #expect(arming.state == .disarmed(.noBusyAgent))
     }
 
     @Test("quitting disarms")
     func quitDisarms() {
         let arming = controller()
-        arming.apply(claudeCode)
+        arming.apply(claudeCode, at: now)
 
         arming.disarmForQuit()
 
-        #expect(calls.entries == ["acquire", "arm", "disarm", "release"])
+        #expect(calls.entries == ["write journal", "acquire", "arm", "disarm", "release", "clear journal"])
         #expect(arming.state == .disarmed(.quit))
     }
 
@@ -161,7 +224,7 @@ struct ArmingControllerTests {
 
         arming.disarmForQuit()
 
-        #expect(calls.entries == ["disarm"])
+        #expect(calls.entries == ["disarm", "clear journal"])
     }
 }
 
@@ -180,6 +243,7 @@ final class FakeLidGuard: LidGuard {
     private struct Failures {
         var arm: Bool
         var disarm = false
+        var health = GuardHealth.ok
     }
 
     private let calls: CallLog
@@ -188,6 +252,11 @@ final class FakeLidGuard: LidGuard {
     init(_ calls: CallLog, failsArm: Bool = false) {
         self.calls = calls
         failures = Mutex(Failures(arm: failsArm))
+    }
+
+    var health: GuardHealth {
+        get { failures.withLock { $0.health } }
+        set { failures.withLock { $0.health = newValue } }
     }
 
     var failsArm: Bool {
@@ -209,8 +278,59 @@ final class FakeLidGuard: LidGuard {
         calls.record("disarm")
         if failsDisarm { throw .requestFailed(kernReturn: -1) }
     }
+}
 
-    func observedState() -> LidGuardState { .cannotConfirm }
+final class FakeJournal: ArmingJournal {
+    private struct Stored {
+        var entry: JournalEntry?
+        var failsWrite = false
+        var unreadable = false
+    }
+
+    private let calls: CallLog
+    private let stored: Mutex<Stored>
+
+    init(_ calls: CallLog) {
+        self.calls = calls
+        stored = Mutex(Stored())
+    }
+
+    var entry: JournalEntry? { stored.withLock { $0.entry } }
+
+    /// Leaves an entry behind, as a run that crashed while armed would.
+    func preload(_ entry: JournalEntry) {
+        stored.withLock { $0.entry = entry }
+    }
+
+    var unreadable: Bool {
+        get { stored.withLock { $0.unreadable } }
+        set { stored.withLock { $0.unreadable = newValue } }
+    }
+
+    var failsWrite: Bool {
+        get { stored.withLock { $0.failsWrite } }
+        set { stored.withLock { $0.failsWrite = newValue } }
+    }
+
+    func read() throws(JournalError) -> JournalEntry? {
+        if unreadable { throw .unreadable }
+        return entry
+    }
+
+    func write(_ entry: JournalEntry) throws(JournalError) {
+        calls.record("write journal")
+        let written = stored.withLock { stored in
+            guard !stored.failsWrite else { return false }
+            stored.entry = entry
+            return true
+        }
+        if !written { throw .unwritable }
+    }
+
+    func clear() throws(JournalError) {
+        calls.record("clear journal")
+        stored.withLock { $0.entry = nil }
+    }
 }
 
 final class FakeKeepAwake: KeepAwakeRequest {

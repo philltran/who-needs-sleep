@@ -3,7 +3,7 @@ import WhoNeedsSleepCore
 
 /// An in-memory LidGuard for `arm --dry-run`. It runs the spike's arm, signal
 /// and exit handling without touching the kernel flag.
-final class DryRunLidGuard: LidGuard {
+final class DryRunLidGuard: ObservableLidGuard {
     private struct State {
         var observed = LidGuardState.disarmed
         var refusesArm = false
@@ -18,6 +18,8 @@ final class DryRunLidGuard: LidGuard {
     func disarm() {
         state.withLock { $0.observed = .disarmed }
     }
+
+    var health: GuardHealth { .ok }
 
     func observedState() -> LidGuardState {
         state.withLock { $0.observed }

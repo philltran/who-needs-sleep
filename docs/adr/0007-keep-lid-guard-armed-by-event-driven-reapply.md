@@ -30,6 +30,14 @@ Anything else is `cannotConfirm`, which disarms (fail closed). We stop trying to
   - With a valid reason, it re-arms through the normal path.
   - The watchdog's disarm is likewise unconditional.
 
+Amended in #9 (2026-11-14), filling gaps found while building it:
+- **`cannotConfirm` lasts until relaunch.** This covers a lost connection, an event source that didn't register, and 3 failed re-applies in a row. The app stays disarmed with the warning, and the menu says to relaunch. Otherwise the next poll would re-arm within seconds and hide the warning.
+- **"The last arm call succeeded" means the initial arm.** A failed initial arm disarms at once. The 3-in-a-row rule governs re-applies only.
+- **The failed re-apply count resets on disarm.**
+- **A refused idle-sleep request isn't guard health.** It keeps its own path: the app doesn't arm, shows the warning, and retries on every poll.
+- **Wake detection has a fallback.** The app re-applies on the system-power "has powered on" message. A timer tick more than two backstop intervals after the last one also counts as a wake. Whether a DarkWake sends the message is unverified on hardware.
+- **An unreadable lid state counts as a guard failure.** A will-sleep while armed with the lid state unreadable counts, marked "lid state unknown".
+
 ## Consequences
 
 - **"Confirmed" is weaker than ADR-0001 assumed.** The app can no longer prove the flag is set before the lid closes, only that it asked correctly and is listening for every known way the flag is cleared. A guard failure is detected afterwards, not prevented.

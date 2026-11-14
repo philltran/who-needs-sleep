@@ -2,9 +2,11 @@
 /// lid and override inputs.
 public struct PolicySnapshot: Sendable, Equatable {
     public var agents: AgentActivity
+    public var guardHealth: GuardHealth
 
-    public init(agents: AgentActivity) {
+    public init(agents: AgentActivity, guardHealth: GuardHealth = .ok) {
         self.agents = agents
+        self.guardHealth = guardHealth
     }
 }
 
@@ -30,7 +32,7 @@ public enum Decision: Sendable, Equatable, CustomStringConvertible {
 }
 
 /// Why the app is armed.
-public enum ArmingReason: Sendable, Equatable, CustomStringConvertible {
+public enum ArmingReason: Sendable, Equatable, Codable, CustomStringConvertible {
     /// A watched agent is busy.
     case agent(name: String, pid: Int32)
 
@@ -53,8 +55,14 @@ public enum DisarmReason: Sendable, Equatable, CustomStringConvertible {
     /// The lid guard couldn't open its connection to power management, so the
     /// app can't arm at all.
     case lidGuardUnavailable
+    /// The journal couldn't be written, so the app didn't arm (fail closed).
+    case journalUnwritable
+    /// Fail closed: the guard can't confirm it keeps the flag set.
+    case guardCannotConfirm(CannotConfirmReason)
     /// The app quit.
     case quit
+    /// Launch found the journal of an earlier run that ended while armed.
+    case recoveredAfterCrash
 
     public var description: String {
         switch self {
@@ -63,7 +71,10 @@ public enum DisarmReason: Sendable, Equatable, CustomStringConvertible {
         case .keepAwakeRequestFailed: "couldn't create the app's keep-awake request"
         case .lidGuardFailed: "couldn't set the lid-sleep flag"
         case .lidGuardUnavailable: "can't reach macOS power management, so the app can't arm"
+        case .journalUnwritable: "couldn't write the arming journal"
+        case .guardCannotConfirm(let reason): "can't keep the lid guard armed: \(reason)"
         case .quit: "the app quit"
+        case .recoveredAfterCrash: "cleared what an earlier run left armed"
         }
     }
 }
@@ -71,6 +82,11 @@ public enum DisarmReason: Sendable, Equatable, CustomStringConvertible {
 /// The pure arming decision.
 public enum Policy {
     public static func decide(_ snapshot: PolicySnapshot) -> Decision {
+        // Before the agents, so the reason (and the warning) stays while no
+        // agent is busy.
+        if case .cannotConfirm(let reason) = snapshot.guardHealth {
+            return .disarmed(.guardCannotConfirm(reason))
+        }
         switch snapshot.agents {
         case .unreadable:
             return .disarmed(.agentsUnreadable)

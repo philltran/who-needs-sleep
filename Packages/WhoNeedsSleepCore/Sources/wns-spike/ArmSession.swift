@@ -27,7 +27,7 @@ struct ArmOptions {
 /// `wns-spike disarm` (or reboot) afterwards.
 @MainActor
 final class ArmSession {
-    private let lidGuard: any LidGuard
+    private let lidGuard: any ObservableLidGuard
     private let assertion: SleepAssertion
     private let systemSleepAssertion: SleepAssertion?
     private let options: ArmOptions
@@ -38,7 +38,7 @@ final class ArmSession {
     private static let wakeGapMargin: TimeInterval = 1
     private static let reapplyBurstDelays: [TimeInterval] = [0.5, 1, 2, 5]
 
-    init(lidGuard: any LidGuard, assertion: SleepAssertion, systemSleepAssertion: SleepAssertion?, options: ArmOptions) {
+    init(lidGuard: any ObservableLidGuard, assertion: SleepAssertion, systemSleepAssertion: SleepAssertion?, options: ArmOptions) {
         self.lidGuard = lidGuard
         self.assertion = assertion
         self.systemSleepAssertion = systemSleepAssertion
