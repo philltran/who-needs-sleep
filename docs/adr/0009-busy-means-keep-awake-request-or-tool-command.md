@@ -18,7 +18,10 @@ It stops being busy only after neither has been seen for the agent's **hold-off*
 
 ## Decision
 
-- **Command signatures.** Claude Code runs each tool command as a `sh`/`bash`/`zsh -c` child. Codex's signature (its shell or `sandbox-exec` child) is still to be captured from a live Codex tool run (#3 test 7b) before #7 relies on it. Long-lived children that don't match the signature never count, e.g. MCP servers, `npm exec` and `node`.
+- **Command signatures.** A signature takes one of two forms, depending on how the agent launches commands:
+  - **Name the commands to count.** Claude Code runs each tool command as a `sh`/`bash`/`zsh -c` child, so only those count. Long-lived children that don't match never count, e.g. MCP servers, `npm exec` and `node`.
+  - **Count every child except known helpers.** Codex (0.167.0, #3 test 7b) runs tool commands bare, as direct children of its `codex app-server` process, with no shell or `sandbox-exec` wrapper. So every child of the app-server counts except its long-lived helpers, `codex-code-mode-host` and `node_repl`. The app-server is found by its arguments, not its position, because a Codex self-update moved it from under the CLI to under its update loop. The update loop's own children (`sh`, `curl`) don't count.
+- **Agents are matched by executable path and arguments, never by a substring such as "codex".** Unrelated processes carried that substring: Claude Code shells with Codex plugin variables in their command lines, the ChatGPT app's own app-server, and the Codex plugin's background app-servers.
 - **Per-agent hold-offs.** The hold-off lives in the watched-agent definition and can be configured:
   - **Claude Code: 90 s.** Its request covers model activity and its commands cover tool runs, so the hold-off only bridges the hand-off between them.
   - **Codex: 5 min.** It makes no request, so the hold-off is the only cover for its reasoning between commands.
@@ -29,6 +32,7 @@ It stops being busy only after neither has been seen for the agent's **hold-off*
 
 - **The two kinds of error cost very different amounts.** A false idle with the lid closed sleeps the Mac and strands the agent; that is the failure this app exists to prevent. A false busy keeps the Mac awake a little longer, bounded by the battery cap, battery floor and hot bag rule. The hold-offs lean toward busy for that reason.
 - **Known limitation:** Codex reasoning that outlasts its hold-off, with no command running, looks idle. The app disarms, and with the lid closed the Mac sleeps.
+- **The Codex signature leans toward false busy.** It excludes known helpers rather than naming the commands to count, so a new long-lived helper in a future Codex version would count as a tool command and keep the app armed. That's the safe direction. The menu shows it as "agent-armed: Codex", and the helper list in the watched-agent definition is the fix.
 - **Planned upgrade: agent lifecycle hooks.** Claude Code has `UserPromptSubmit`/`Stop`, and Codex has a turn-complete `notify`. These would report busy explicitly through the `wns` CLI. They need per-agent setup, so they stay out of v1, as ADR-0002 decided.
 - **Desktop agent apps stay excluded** from the default watched-agent list, for ADR-0002's reason: their long-lived requests don't reflect work.
 - **Rests on one Mac.** Test 7 is still to run on the M1 Max (macOS 15).
