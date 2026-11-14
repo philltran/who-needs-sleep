@@ -15,11 +15,14 @@ A personal, open-source (MIT) macOS menu-bar app that keeps a lid-closed MacBook
 - **Fail closed.** If a condition can't be read, or arming can't be confirmed, disarm.
 - **Platform:** macOS 15+, Apple Silicon only. `swift-tools-version` **6.2**: don't use Swift features newer than 6.2.4 (the M1 Max dev machine is on Xcode 26.3). Gate macOS 26 APIs with `#available`.
 - **Never run the app's arm path in a way that leaves the flag set.** Always disarm on exit, signal or test teardown. Tests use fakes at the protocol boundary and never touch the real kernel flag.
+- **Agents never launch the built app.** It arms the real flag whenever a watched agent is busy, which includes the agent doing the launching. Building it is fine. The maintainer runs it by hand.
 - **Never change power settings with `pmset` writes on the dev machine.**
 
 ## Architecture (ADR-0004)
 
 - **Thin Xcode project:** app, watchdog and `wns` CLI targets, plus entitlements, assets and embedding.
+  - **App sources live in `App/`.** It's a group synchronized with the file system, so adding a file there needs no `project.pbxproj` edit.
+  - **Build-only check:** `xcodebuild build -project WhoNeedsSleep.xcodeproj -scheme WhoNeedsSleep -derivedDataPath <scratch>`. There's no shared scheme; xcodebuild generates one.
 - **All logic lives in the local package `WhoNeedsSleepCore`** (`Packages/WhoNeedsSleepCore`), tested with `swift test` using Swift Testing, not XCTest.
   - **`swift build` works with only the Command Line Tools; `swift test` needs Xcode.** The Command Line Tools 26.3 ship an incomplete Swift Testing (`_Testing_Foundation.framework` has no `Modules`), and SwiftPM doesn't find their `Testing.framework`. Don't work around this in code or flags.
   - **Swift 6.2.4 compiler crash:** `catch let error as NSError` inside a typed-throws function (`throws(SomeError)`) crashes SILGen ("Found ownership error?!"). Use a plain `catch` and bridge inside it: `catch { let error = error as NSError; throw … }`.
