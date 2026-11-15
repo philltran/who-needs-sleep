@@ -6,7 +6,8 @@ let package = Package(
     platforms: [.macOS(.v15)],
     products: [
         .library(name: "WhoNeedsSleepCore", targets: ["WhoNeedsSleepCore"]),
-        // Throwaway M0 proof-spike CLI. Replaced by the real `wns` in M4.
+        // The M0 proof-spike CLI, kept as a debug tool. The `wns` command in
+        // the app bundle covers normal use.
         .executable(name: "wns-spike", targets: ["wns-spike"]),
     ],
     targets: [

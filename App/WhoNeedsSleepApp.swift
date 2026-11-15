@@ -106,6 +106,9 @@ struct StatusMenu: View {
             }
         }
         Divider()
+        Button("Install Command-Line Tool…") {
+            Task { await CommandLineToolInstall.run() }
+        }
         Button("Quit who-needs-sleep") {
             NSApplication.shared.terminate(nil)
         }

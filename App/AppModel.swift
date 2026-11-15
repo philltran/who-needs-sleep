@@ -47,9 +47,14 @@ final class AppModel {
     /// Opts out of App Nap while armed, so heartbeats and re-applies run on
     /// time and a napping app isn't killed as hung.
     @ObservationIgnored private var armedActivity: (any NSObjectProtocol)?
+    /// Where `wns` asks for the status and arms or disarms.
+    @ObservationIgnored private var cliSocket: CLISocketServer?
+    /// `stop()` has run, so no `wns` request may arm again.
+    @ObservationIgnored private var stopped = false
 
     func start() {
         guard arming == nil else { return }
+        startCLISocket()
 
         let lidGuard: any LidGuard
         do {
@@ -115,6 +120,8 @@ final class AppModel {
 
     /// Disarms and stops polling and re-applying. Safe to call more than once.
     func stop() {
+        stopped = true
+        cliSocket?.stop()
         loop?.cancel()
         loop = nil
         heartbeatTimer?.cancel()
@@ -165,6 +172,23 @@ final class AppModel {
 
     func openLoginItemsSettings() {
         launchAgent.openLoginItemsSettings()
+    }
+
+    /// Serves `wns` even when the app can't arm, so `wns status` can say why.
+    private func startCLISocket() {
+        let server = CLISocketServer { [weak self] request in
+            guard let self, !self.stopped else { return .refused("who-needs-sleep is quitting") }
+            if request != .status {
+                Self.logger.notice("wns: \(String(describing: request), privacy: .public)")
+            }
+            return CLIRequestHandler.respond(to: request, app: self)
+        }
+        do {
+            try server.start()
+            cliSocket = server
+        } catch {
+            Self.logger.error("can't serve wns: \(String(describing: error), privacy: .public)")
+        }
     }
 
     /// A heartbeat every 10 s, armed or not, each round re-reading the
@@ -400,5 +424,20 @@ extension AppModel: WatchdogTurnOnLink {
         watchdog.turnOnEnded(at: UptimeClock.now())
         guard launched else { return }
         Task { await checkWatchdog() }
+    }
+}
+
+/// `wns` requests take the menu's own paths: `keepAwakeManually(for:)` and
+/// `disarm()`.
+extension AppModel: CLIApp {
+    /// Runs Policy again first, so an override that ended since the last
+    /// reading isn't reported as armed.
+    func status() -> AppStatus {
+        arming?.recheckPolicy(at: Date())
+        publish()
+        return AppStatus(
+            state: state, override: override, lidClosed: ClamshellFlagLidGuard.readLidClosed(),
+            disarmFailed: disarmFailed, guardFailure: guardFailure, displayStayedOn: displayStayedOn,
+            watchedAgentsUnreadable: watchedAgentsUnreadable, starting: !launched)
     }
 }

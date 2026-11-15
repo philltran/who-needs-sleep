@@ -1,0 +1,88 @@
+# The `wns` command
+
+`wns` tells you, or an agent, whether closing the lid will sleep the Mac, and starts or ends a manual override. It is a small executable inside the app bundle, at `WhoNeedsSleep.app/Contents/Helpers/wns`, and it talks to the running app over a local socket. It does nothing on its own: with the app not running, every command fails.
+
+## Installing
+
+Choose **Install Command-Line Tool…** from the menu-bar menu. It links `~/.local/bin/wns` to the copy inside the app, with no sudo:
+- It creates `~/.local/bin` (0755) if it's missing.
+- It replaces an existing `~/.local/bin/wns` only if that's a symlink, for example to an older copy of the app. A real file there is left alone, and the install reports an error.
+- It reads your login shell's PATH and tells you if `~/.local/bin` isn't on it, with the line to add.
+
+Moving the app breaks the link. Choose the menu item again to fix it.
+
+## Commands
+
+```
+wns status [--json]
+wns arm [--for <duration>]
+wns disarm
+```
+
+- **`wns status`** prints the state for a person. Anything that can't be read, or isn't built yet, reads `unknown`. While disarmed, it also shows an override that's set but waiting to arm ("Override: pending until 18:00"), and a lid-sleep flag that may still be set ("Lid-sleep flag: may still be set (retrying)").
+- **`wns status --json`** prints the JSON below, for scripts and agents.
+- **`wns arm`** starts a manual override until you turn it off. **`wns arm --for <duration>`** starts one for that long. A duration is whole hours and minutes: `2h`, `90m`, `1h30m` or `45m`. It must be longer than zero and at most `24h`. This is the menu's "Keep Awake Manually", so a busy watched agent still outranks the override (ADR-0010). If something keeps the app from arming, such as a watchdog that isn't healthy, the override stays set and arms once that clears: `wns: not armed yet: <reason>; the override stays set and arms when that clears`, exit 1.
+- **`wns disarm`** is the menu's "Disarm": it disarms now, whatever the arming reason, and ends any manual override (ADR-0010). If the lid-sleep flag couldn't be cleared, it says `wns: couldn't clear the lid-sleep flag; retrying` and exits 1; the app keeps retrying.
+
+`arm` and `disarm` print the arming or disarm reason that follows, and print the menu's warnings, if any, on stderr.
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command did what it asked. |
+| 1 | It didn't. The app isn't running, didn't answer, or refused. Or `arm` left the Mac disarmed (for example, with no healthy watchdog), or `disarm` left it armed or couldn't clear the lid-sleep flag. |
+| 2 | A usage error, such as an unknown command or a bad duration. Nothing was sent to the app. |
+
+## `wns status --json`
+
+Every key is always present. A value that isn't built yet, or can't be read, is `null`. Later slices fill in `battery`, `thermal` and `network` without renaming or removing any key.
+
+```json
+{
+  "agent" : { "name" : "Claude Code", "pid" : 48962 },
+  "armed" : true,
+  "battery" : null,
+  "endsAt" : null,
+  "flagCleared" : false,
+  "lid" : "closed",
+  "network" : null,
+  "override" : { "until" : "2026-11-15T18:00:00Z" },
+  "reason" : "agent-armed: Claude Code (48962)",
+  "thermal" : null,
+  "warnings" : [ ]
+}
+```
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `armed` | boolean | `true` when the app is armed, so closing the lid won't sleep the Mac. |
+| `flagCleared` | boolean | `false` while the lid-sleep flag may still be set: while armed, and after a disarm whose clear failed and is being retried. Disarmed with `flagCleared` false, closing the lid may still not sleep the Mac. |
+| `reason` | string | The arming reason when armed, otherwise the disarm reason, in the menu's words. Meant for people; don't parse it. |
+| `agent` | object or null | The busy watched agent, `{"name": string, "pid": number}`, when agent-armed. Otherwise `null`. |
+| `override` | object or null | The manual override while it still arms, even behind a busy agent, or set but waiting while disarmed: `{"until": time}`, with `until` set to `null` for "until I turn it off". `null` when there's no override. |
+| `endsAt` | time or null | When the arming is set to end: the override's end, while the override is the arming reason. `null` when nothing sets an end: agent-armed, an override until you turn it off, or disarmed. |
+| `lid` | `"open"`, `"closed"` or null | `null` when the lid state can't be read. |
+| `battery` | null | Not built yet (#10, #15). |
+| `thermal` | null | Not built yet (#10, #15). |
+| `network` | null | Not built yet (#17). |
+| `warnings` | array of strings | What the menu warns about: a guard failure, a display that stayed on with the lid closed, or an unreadable watched-agent setting. While the app is still starting up and hasn't confirmed its state, also `still starting up; state not confirmed yet`. A flag that couldn't be cleared shows in `flagCleared` instead. Empty when there's nothing. |
+
+Times are ISO 8601 in UTC, such as `2026-11-15T18:00:00Z`. The keys come out sorted, and the layout (indentation, line breaks) isn't part of the shape.
+
+## The socket
+
+The app listens on a Unix domain socket at `~/Library/Application Support/who-needs-sleep/wns.sock` (ADR-0011):
+- The directory is 0700 and the socket 0600.
+- The app checks every connection with `getpeereid` and drops any peer that isn't running as the same user, unanswered.
+- Each connection is served on its own and has 2 s from being accepted to send its whole request. At most 8 are served at once.
+
+Each connection carries one request and one answer, each a single line of JSON:
+
+| Request | Answer |
+| --- | --- |
+| `{"command":"status"}` | `{"status":{…}}`, the object above |
+| `{"command":"arm","seconds":7200}` (`null` for "until I turn it off") | the status after arming, or `{"error":"…"}` unless the length is more than 0 and at most 24 h |
+| `{"command":"disarm"}` | the status after disarming |
+
+For testing, the `WNS_SOCKET_PATH` environment variable points `wns` at a different socket. The app always listens on the standard path.

@@ -1,0 +1,226 @@
+import Foundation
+import Testing
+import WhoNeedsSleepCore
+
+/// The app's end of the protocol: what each `wns` request does to the app,
+/// and the status it answers with, built from the app's own state.
+@MainActor
+@Suite("wns requests in the app")
+struct CLIRequestHandlerTests {
+    let end = Date(timeIntervalSince1970: 1_763_222_400)
+
+    @Test("status only reads the status")
+    func status() {
+        let app = FakeCLIApp()
+
+        let response = CLIRequestHandler.respond(to: .status, app: app)
+
+        #expect(app.calls == ["status"])
+        #expect(response == .status(app.answer))
+    }
+
+    @Test("arm starts the manual override as the menu does, then answers the status after it")
+    func arm() {
+        let app = FakeCLIApp()
+
+        #expect(CLIRequestHandler.respond(to: .arm(seconds: 7200), app: app) == .status(app.answer))
+        #expect(CLIRequestHandler.respond(to: .arm(seconds: nil), app: app) == .status(app.answer))
+        #expect(CLIRequestHandler.respond(to: .arm(seconds: 86400), app: app) == .status(app.answer))
+
+        #expect(
+            app.calls == [
+                "keep awake for 7200.0", "status", "keep awake until turned off", "status", "keep awake for 86400.0",
+                "status",
+            ])
+    }
+
+    @Test(
+        "arm for a length wns would never send is refused and changes nothing",
+        arguments: [0, -60, 86401, .infinity, -.infinity, .nan] as [TimeInterval])
+    func armOutOfRange(seconds: TimeInterval) {
+        let app = FakeCLIApp()
+
+        let response = CLIRequestHandler.respond(to: .arm(seconds: seconds), app: app)
+
+        #expect(app.calls == [])
+        #expect(response == .refused("the override must be longer than 0m and at most 24h"))
+    }
+
+    @Test("disarm disarms as the menu does, then answers the status after it")
+    func disarm() {
+        let app = FakeCLIApp()
+
+        let response = CLIRequestHandler.respond(to: .disarm, app: app)
+
+        #expect(app.calls == ["disarm", "status"])
+        #expect(response == .status(app.answer))
+    }
+
+    @Test("an agent-armed status names the agent and the override behind it, with no end of its own")
+    func agentArmedStatus() {
+        let status = AppStatus(
+            state: .armed(.agent(name: "Claude Code", pid: 48962)), override: ManualOverride(until: end),
+            lidClosed: true)
+
+        #expect(
+            status
+                == AppStatus(
+                    armed: true, reason: "agent-armed: Claude Code (48962)",
+                    agent: .init(name: "Claude Code", pid: 48962), override: .init(until: end), lid: .closed))
+    }
+
+    @Test("an override's status ends when the override does, or never until turned off")
+    func overrideStatus() {
+        #expect(
+            AppStatus(state: .armed(.manualOverride(until: end)), override: ManualOverride(until: end), lidClosed: false)
+                == AppStatus(
+                    armed: true, reason: "manual override until \(end.clockTime)", override: .init(until: end),
+                    endsAt: end, lid: .open))
+        #expect(
+            AppStatus(state: .armed(.manualOverride(until: nil)), override: ManualOverride(until: nil), lidClosed: nil)
+                == AppStatus(armed: true, reason: "manual override until you turn it off", override: .init(until: nil)))
+    }
+
+    @Test("a disarmed status gives the disarm reason, and a pending override if one waits")
+    func disarmedStatus() {
+        #expect(
+            AppStatus(state: .disarmed(.userDisarmed), override: nil, lidClosed: false)
+                == AppStatus(armed: false, reason: "you disarmed", lid: .open))
+        #expect(
+            AppStatus(
+                state: .disarmed(.watchdogUnhealthy(.notResponding)), override: ManualOverride(until: end),
+                lidClosed: false)
+                == AppStatus(
+                    armed: false, reason: WatchdogProblem.notResponding.description, override: .init(until: end),
+                    lid: .open))
+    }
+
+    @Test("the flag counts as cleared only while disarmed with no failed clear")
+    func flagCleared() {
+        #expect(AppStatus(state: .disarmed(.userDisarmed), override: nil, lidClosed: nil).flagCleared)
+        #expect(
+            !AppStatus(state: .disarmed(.userDisarmed), override: nil, lidClosed: nil, disarmFailed: true).flagCleared)
+        #expect(!AppStatus(state: .armed(.manualOverride(until: nil)), override: nil, lidClosed: nil).flagCleared)
+    }
+
+    @Test("before the launch pass finishes, the status warns that it isn't confirmed yet")
+    func starting() {
+        let status = AppStatus(state: .disarmed(.noBusyAgent), override: nil, lidClosed: nil, starting: true)
+
+        #expect(status.warnings == ["still starting up; state not confirmed yet"])
+        #expect(status.humanReadable.hasSuffix("Warning: still starting up; state not confirmed yet\n"))
+    }
+
+    @Test("the status carries the menu's warnings")
+    func warnings() {
+        let slept = Date(timeIntervalSince1970: 1_763_200_000)
+        let status = AppStatus(
+            state: .disarmed(.noBusyAgent), override: nil, lidClosed: false, disarmFailed: true,
+            guardFailure: GuardFailure(sleptAt: slept, reason: .manualOverride(until: nil), lidState: .closed),
+            displayStayedOn: true, watchedAgentsUnreadable: true)
+
+        #expect(
+            status.warnings == [
+                "guard failure: the Mac slept at \(slept.clockTime) while armed with the lid closed",
+                "the display couldn't be turned off with the lid closed",
+                "the watched-agent setting can't be read, so no agent is watched",
+            ])
+        #expect(
+            AppStatus(
+                state: .disarmed(.noBusyAgent), override: nil, lidClosed: nil,
+                guardFailure: GuardFailure(sleptAt: slept, reason: .manualOverride(until: nil), lidState: .unknown)
+            ).warnings == ["guard failure: the Mac slept at \(slept.clockTime) while armed (lid state unknown)"])
+    }
+
+    @Test("wns arm and disarm through the real arming path: a busy agent still outranks the override")
+    func throughAgentArming() {
+        let calls = CallLog()
+        let arming = AgentArming(
+            watched: WatchedAgent.defaults,
+            controller: ArmingController(
+                lidGuard: FakeLidGuard(calls), keepAwake: FakeKeepAwake(calls), journal: FakeJournal(calls)),
+            watchdog: .healthy, bootTime: FakeBootTime(booted: Recorded.start - 86400))
+        let app = ArmingCLIApp(arming: arming, now: Recorded.start)
+        let working = SystemSnapshot(
+            processes: [
+                Recorded.loginShell, Recorded.claudeCode,
+                Recorded.claudeShell(parent: Recorded.claudeCode, command: "sleep 240"),
+            ],
+            assertions: [])
+        arming.update(with: working, at: Recorded.start)
+
+        guard case .status(let armed) = CLIRequestHandler.respond(to: .arm(seconds: 3600), app: app) else {
+            Issue.record("no status")
+            return
+        }
+        #expect(armed.agent?.name == "Claude Code")
+        #expect(armed.override == .init(until: Recorded.start + 3600))
+
+        guard case .status(let disarmed) = CLIRequestHandler.respond(to: .disarm, app: app) else {
+            Issue.record("no status")
+            return
+        }
+        #expect(disarmed == AppStatus(armed: false, reason: "you disarmed"))
+        #expect(arming.update(with: working, at: Recorded.start + 2) == .disarmed(.userDisarmed))
+    }
+
+    @Test("a Policy re-check, as status runs, disarms an override that has just ended, without touching the flag first")
+    func recheckEndsAnExpiredOverride() {
+        let calls = CallLog()
+        let arming = AgentArming(
+            watched: WatchedAgent.defaults,
+            controller: ArmingController(
+                lidGuard: FakeLidGuard(calls), keepAwake: FakeKeepAwake(calls), journal: FakeJournal(calls)),
+            watchdog: .healthy, bootTime: FakeBootTime(booted: Recorded.start - 86400))
+        arming.update(with: SystemSnapshot(processes: [Recorded.loginShell], assertions: []), at: Recorded.start)
+        arming.startOverride(for: 60, at: Recorded.start)
+
+        #expect(arming.recheckPolicy(at: Recorded.start + 30) == .armed(.manualOverride(until: Recorded.start + 60)))
+        #expect(arming.recheckPolicy(at: Recorded.start + 61) == .disarmed(.overrideExpired(at: Recorded.start + 60)))
+        #expect(calls.entries == ["write journal", "acquire", "arm", "disarm", "release", "clear journal"])
+    }
+}
+
+/// An app that records what each request did to it.
+@MainActor
+final class FakeCLIApp: CLIApp {
+    private(set) var calls: [String] = []
+    let answer = AppStatus(armed: false, reason: "no watched agent is busy")
+
+    func status() -> AppStatus {
+        calls.append("status")
+        return answer
+    }
+
+    func keepAwakeManually(for duration: TimeInterval?) {
+        calls.append(duration.map { "keep awake for \($0)" } ?? "keep awake until turned off")
+    }
+
+    func disarm() {
+        calls.append("disarm")
+    }
+}
+
+/// The app model's part, at a fixed time, over the real arming path.
+@MainActor
+final class ArmingCLIApp: CLIApp {
+    let arming: AgentArming
+    let now: Date
+
+    init(arming: AgentArming, now: Date) {
+        self.arming = arming
+        self.now = now
+    }
+
+    func status() -> AppStatus {
+        AppStatus(state: arming.controller.state, override: arming.activeOverride(at: now), lidClosed: nil)
+    }
+
+    func keepAwakeManually(for duration: TimeInterval?) {
+        arming.startOverride(for: duration, at: now)
+    }
+
+    func disarm() {
+        arming.disarmManually(at: now)
+    }
+}

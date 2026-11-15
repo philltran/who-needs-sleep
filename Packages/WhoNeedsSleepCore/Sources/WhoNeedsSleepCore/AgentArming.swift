@@ -112,11 +112,14 @@ public final class AgentArming {
         return apply(policyDecision(at: now), at: now)
     }
 
-    /// Runs Policy again while armed, so an override that has ended, or a
-    /// guard or watchdog that's no longer healthy, disarms before a re-apply.
-    private func recheckPolicy(at now: Date) {
-        guard case .armed = controller.state else { return }
-        apply(policyDecision(at: now), at: now)
+    /// Runs Policy again while armed, on the last agent activity, so an
+    /// override that has ended, or a guard or watchdog that's no longer
+    /// healthy, disarms: before a re-apply, and before `wns status` reads the
+    /// state. Armed with the same decision, nothing reaches the kernel.
+    @discardableResult
+    public func recheckPolicy(at now: Date) -> Decision {
+        guard case .armed = controller.state else { return controller.state }
+        return apply(policyDecision(at: now), at: now)
     }
 
     @discardableResult

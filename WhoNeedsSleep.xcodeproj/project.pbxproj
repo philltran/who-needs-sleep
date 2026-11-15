@@ -11,6 +11,8 @@
 		AA0000000000000000000110 /* WhoNeedsSleepCore in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000111 /* WhoNeedsSleepCore */; };
 		AA0000000000000000000112 /* WhoNeedsSleepWatchdog in Embed Watchdog */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000120 /* WhoNeedsSleepWatchdog */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		AA0000000000000000000113 /* dev.who-needs-sleep.watchdog.plist in Embed LaunchAgent */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000121 /* dev.who-needs-sleep.watchdog.plist */; };
+		AA0000000000000000000210 /* WhoNeedsSleepCore in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000211 /* WhoNeedsSleepCore */; };
+		AA0000000000000000000212 /* wns in Embed Command-Line Tool */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000220 /* wns */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -20,6 +22,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = AA0000000000000000000160;
 			remoteInfo = WhoNeedsSleepWatchdog;
+		};
+		AA0000000000000000000261 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AA0000000000000000000070 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AA0000000000000000000260;
+			remoteInfo = wns;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -46,12 +55,24 @@
 			name = "Embed LaunchAgent";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AA0000000000000000000242 /* Embed Command-Line Tool */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Helpers;
+			dstSubfolderSpec = 1;
+			files = (
+				AA0000000000000000000212 /* wns in Embed Command-Line Tool */,
+			);
+			name = "Embed Command-Line Tool";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		AA0000000000000000000020 /* WhoNeedsSleep.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WhoNeedsSleep.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA0000000000000000000120 /* WhoNeedsSleepWatchdog */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = WhoNeedsSleepWatchdog; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA0000000000000000000121 /* dev.who-needs-sleep.watchdog.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "dev.who-needs-sleep.watchdog.plist"; sourceTree = "<group>"; };
+		AA0000000000000000000220 /* wns */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = wns; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA0000000000000000000190 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		AA0000000000000000000192 /* Signing.local.xcconfig.example */ = {isa = PBXFileReference; lastKnownFileType = text; path = Signing.local.xcconfig.example; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -59,6 +80,7 @@
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		AA0000000000000000000030 /* App */ = {isa = PBXFileSystemSynchronizedRootGroup; path = App; sourceTree = "<group>"; };
 		AA0000000000000000000130 /* Watchdog */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Watchdog; sourceTree = "<group>"; };
+		AA0000000000000000000230 /* CLI */ = {isa = PBXFileSystemSynchronizedRootGroup; path = CLI; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -78,6 +100,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AA0000000000000000000240 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000000000000000000210 /* WhoNeedsSleepCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -86,6 +116,7 @@
 			children = (
 				AA0000000000000000000030 /* App */,
 				AA0000000000000000000130 /* Watchdog */,
+				AA0000000000000000000230 /* CLI */,
 				AA0000000000000000000122 /* LaunchAgents */,
 				AA0000000000000000000191 /* Config */,
 				AA0000000000000000000051 /* Products */,
@@ -97,6 +128,7 @@
 			children = (
 				AA0000000000000000000020 /* WhoNeedsSleep.app */,
 				AA0000000000000000000120 /* WhoNeedsSleepWatchdog */,
+				AA0000000000000000000220 /* wns */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -130,11 +162,13 @@
 				AA0000000000000000000062 /* Resources */,
 				AA0000000000000000000142 /* Embed Watchdog */,
 				AA0000000000000000000143 /* Embed LaunchAgent */,
+				AA0000000000000000000242 /* Embed Command-Line Tool */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				AA0000000000000000000162 /* PBXTargetDependency */,
+				AA0000000000000000000262 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				AA0000000000000000000030 /* App */,
@@ -169,6 +203,28 @@
 			productReference = AA0000000000000000000120 /* WhoNeedsSleepWatchdog */;
 			productType = "com.apple.product-type.tool";
 		};
+		AA0000000000000000000260 /* wns */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA0000000000000000000280 /* Build configuration list for PBXNativeTarget "wns" */;
+			buildPhases = (
+				AA0000000000000000000241 /* Sources */,
+				AA0000000000000000000240 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				AA0000000000000000000230 /* CLI */,
+			);
+			name = wns;
+			packageProductDependencies = (
+				AA0000000000000000000211 /* WhoNeedsSleepCore */,
+			);
+			productName = wns;
+			productReference = AA0000000000000000000220 /* wns */;
+			productType = "com.apple.product-type.tool";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -198,6 +254,7 @@
 			targets = (
 				AA0000000000000000000060 /* WhoNeedsSleep */,
 				AA0000000000000000000160 /* WhoNeedsSleepWatchdog */,
+				AA0000000000000000000260 /* wns */,
 			);
 		};
 /* End PBXProject section */
@@ -227,6 +284,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AA0000000000000000000241 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -234,6 +298,11 @@
 			isa = PBXTargetDependency;
 			target = AA0000000000000000000160 /* WhoNeedsSleepWatchdog */;
 			targetProxy = AA0000000000000000000161 /* PBXContainerItemProxy */;
+		};
+		AA0000000000000000000262 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AA0000000000000000000260 /* wns */;
+			targetProxy = AA0000000000000000000261 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -349,6 +418,34 @@
 			};
 			name = Release;
 		};
+		AA0000000000000000000281 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "dev.who-needs-sleep.wns";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		AA0000000000000000000282 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "dev.who-needs-sleep.wns";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -379,6 +476,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		AA0000000000000000000280 /* Build configuration list for PBXNativeTarget "wns" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA0000000000000000000281 /* Debug */,
+				AA0000000000000000000282 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -395,6 +501,11 @@
 			productName = WhoNeedsSleepCore;
 		};
 		AA0000000000000000000111 /* WhoNeedsSleepCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AA0000000000000000000012 /* XCLocalSwiftPackageReference "Packages/WhoNeedsSleepCore" */;
+			productName = WhoNeedsSleepCore;
+		};
+		AA0000000000000000000211 /* WhoNeedsSleepCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = AA0000000000000000000012 /* XCLocalSwiftPackageReference "Packages/WhoNeedsSleepCore" */;
 			productName = WhoNeedsSleepCore;

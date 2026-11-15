@@ -1,0 +1,444 @@
+import Foundation
+import Synchronization
+import Testing
+import WhoNeedsSleepCore
+
+/// `wns` commands against a fake app endpoint: what each command asks the
+/// app, and what it prints and exits with.
+@Suite("wns commands")
+struct WNSCommandTests {
+    let end = Date(timeIntervalSince1970: 1_763_222_400)
+
+    var disarmed: AppStatus {
+        AppStatus(armed: false, reason: "no watched agent is busy")
+    }
+
+    func json(_ text: String) throws -> [String: Any] {
+        try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+    }
+
+    @Test("status --json asks for the status and prints every documented key, null where unknown")
+    func statusJSON() throws {
+        let app = FakeApp(replying: .status(disarmed))
+
+        let outcome = WNSCommandLine.run(["status", "--json"], endpoint: app)
+
+        #expect(app.requests == [.status])
+        #expect(outcome.exitCode == 0)
+        #expect(outcome.errors == "")
+        let printed = try json(outcome.output)
+        #expect(
+            Set(printed.keys)
+                == [
+                    "armed", "reason", "agent", "override", "endsAt", "lid", "battery", "thermal", "network",
+                    "flagCleared", "warnings",
+                ])
+        #expect(printed["armed"] as? Bool == false)
+        #expect(printed["flagCleared"] as? Bool == true)
+        #expect(printed["reason"] as? String == "no watched agent is busy")
+        for key in ["agent", "override", "endsAt", "lid", "battery", "thermal", "network"] {
+            #expect(printed[key] is NSNull, "\(key)")
+        }
+        #expect(printed["warnings"] as? [String] == [])
+    }
+
+    @Test("status --json prints the agent, the override behind it, its end and the lid")
+    func statusJSONFilledIn() throws {
+        let app = FakeApp(
+            replying: .status(
+                AppStatus(
+                    armed: true, reason: "agent-armed: Claude Code (48962)",
+                    agent: .init(name: "Claude Code", pid: 48962), override: .init(until: end), lid: .closed,
+                    warnings: ["the display couldn't be turned off with the lid closed"])))
+
+        let printed = try json(WNSCommandLine.run(["status", "--json"], endpoint: app).output)
+
+        #expect(printed["armed"] as? Bool == true)
+        #expect(printed["flagCleared"] as? Bool == false)
+        #expect(printed["agent"] as? [String: AnyHashable] == ["name": "Claude Code", "pid": 48962])
+        #expect(printed["override"] as? [String: AnyHashable] == ["until": "2025-11-15T16:00:00Z"])
+        #expect(printed["endsAt"] is NSNull)
+        #expect(printed["lid"] as? String == "closed")
+        #expect(printed["warnings"] as? [String] == ["the display couldn't be turned off with the lid closed"])
+    }
+
+    @Test("an override until the user turns it off prints a null end")
+    func statusJSONUntilTurnedOff() throws {
+        let app = FakeApp(
+            replying: .status(
+                AppStatus(armed: true, reason: "manual override until you turn it off", override: .init(until: nil))))
+
+        let printed = try json(WNSCommandLine.run(["status", "--json"], endpoint: app).output)
+
+        #expect(printed["override"] as? [String: AnyHashable] == ["until": NSNull()])
+    }
+
+    @Test("status prints the state for a person, with unknown for what can't be read yet")
+    func statusHuman() {
+        let app = FakeApp(
+            replying: .status(
+                AppStatus(
+                    armed: true, reason: "manual override until \(end.clockTime)", override: .init(until: end),
+                    endsAt: end, lid: .open)))
+
+        let outcome = WNSCommandLine.run(["status"], endpoint: app)
+
+        #expect(app.requests == [.status])
+        #expect(outcome.exitCode == 0)
+        #expect(
+            outcome.output == """
+                Armed: closing the lid won't sleep the Mac.
+                Reason: manual override until \(end.clockTime)
+                Ends: \(end.clockTime)
+                Lid: open
+                Battery: unknown
+                Thermal: unknown
+                Network: unknown
+
+                """)
+    }
+
+    @Test("status names what ends an agent's arming, the override behind it, and every warning")
+    func statusHumanAgentArmed() {
+        let app = FakeApp(
+            replying: .status(
+                AppStatus(
+                    armed: true, reason: "agent-armed: Claude Code (48962)",
+                    agent: .init(name: "Claude Code", pid: 48962), override: .init(until: nil),
+                    warnings: ["still starting up; state not confirmed yet"])))
+
+        let outcome = WNSCommandLine.run(["status"], endpoint: app)
+
+        #expect(
+            outcome.output == """
+                Armed: closing the lid won't sleep the Mac.
+                Reason: agent-armed: Claude Code (48962)
+                Ends: when Claude Code is no longer busy
+                Then: manual override until you turn it off
+                Lid: unknown
+                Battery: unknown
+                Thermal: unknown
+                Network: unknown
+                Warning: still starting up; state not confirmed yet
+
+                """)
+    }
+
+    @Test("status when disarmed says the lid sleeps the Mac, with no end")
+    func statusHumanDisarmed() {
+        let outcome = WNSCommandLine.run(["status"], endpoint: FakeApp(replying: .status(disarmed)))
+
+        #expect(
+            outcome.output == """
+                Disarmed: closing the lid sleeps the Mac.
+                Reason: no watched agent is busy
+                Lid: unknown
+                Battery: unknown
+                Thermal: unknown
+                Network: unknown
+
+                """)
+    }
+
+    @Test("an override until the user turns it off ends when they do")
+    func statusHumanUntilTurnedOff() {
+        let app = FakeApp(
+            replying: .status(
+                AppStatus(armed: true, reason: "manual override until you turn it off", override: .init(until: nil))))
+
+        let outcome = WNSCommandLine.run(["status"], endpoint: app)
+
+        #expect(outcome.output.contains("\nEnds: when you turn it off\n"))
+        #expect(!outcome.output.contains("Then:"))
+    }
+
+    @Test(
+        "arm --for asks for an override of that many hours and minutes",
+        arguments: [
+            (["arm", "--for", "2h"], 7200), (["arm", "--for", "90m"], 5400), (["arm", "--for", "1h30m"], 5400),
+            (["arm", "--for", "45m"], 2700), (["arm", "--for", "24h"], 86400), (["arm", "--for=1m"], 60),
+            (["arm", "--for", "0h5m"], 300),
+        ] as [([String], TimeInterval)])
+    func armFor(arguments: [String], seconds: TimeInterval) {
+        let armed = AppStatus(armed: true, reason: "manual override until \(end.clockTime)", override: .init(until: end))
+        let app = FakeApp(replying: .status(armed))
+
+        let outcome = WNSCommandLine.run(arguments, endpoint: app)
+
+        #expect(app.requests == [.arm(seconds: seconds)])
+        #expect(outcome == WNSOutcome(exitCode: 0, output: "Armed: manual override until \(end.clockTime).\n"))
+    }
+
+    @Test("a bare arm asks for an override until the user turns it off")
+    func armUntilTurnedOff() {
+        let app = FakeApp(
+            replying: .status(
+                AppStatus(armed: true, reason: "manual override until you turn it off", override: .init(until: nil))))
+
+        let outcome = WNSCommandLine.run(["arm"], endpoint: app)
+
+        #expect(app.requests == [.arm(seconds: nil)])
+        #expect(outcome == WNSOutcome(exitCode: 0, output: "Armed: manual override until you turn it off.\n"))
+    }
+
+    @Test("arm under a busy agent says the override takes over after it")
+    func armBehindAgent() {
+        let app = FakeApp(
+            replying: .status(
+                AppStatus(
+                    armed: true, reason: "agent-armed: Claude Code (48962)",
+                    agent: .init(name: "Claude Code", pid: 48962), override: .init(until: end))))
+
+        let outcome = WNSCommandLine.run(["arm", "--for", "2h"], endpoint: app)
+
+        #expect(
+            outcome.output == """
+                Armed: agent-armed: Claude Code (48962).
+                Then: manual override until \(end.clockTime).
+
+                """)
+        #expect(outcome.exitCode == 0)
+    }
+
+    @Test("arm that leaves the Mac disarmed says why, that the override stays set, and exits non-zero")
+    func armRefusedByPolicy() {
+        let app = FakeApp(
+            replying: .status(
+                AppStatus(armed: false, reason: "the watchdog isn't responding", override: .init(until: end))))
+
+        let outcome = WNSCommandLine.run(["arm", "--for", "2h"], endpoint: app)
+
+        #expect(
+            outcome
+                == WNSOutcome(
+                    exitCode: 1,
+                    errors:
+                        "wns: not armed yet: the watchdog isn't responding; the override stays set and arms when that clears\n"
+                ))
+    }
+
+    @Test("arm that the app couldn't take at all says only why")
+    func armWithoutOverride() {
+        let app = FakeApp(
+            replying: .status(
+                AppStatus(armed: false, reason: "can't reach macOS power management, so the app can't arm")))
+
+        let outcome = WNSCommandLine.run(["arm"], endpoint: app)
+
+        #expect(
+            outcome
+                == WNSOutcome(
+                    exitCode: 1, errors: "wns: not armed: can't reach macOS power management, so the app can't arm\n"))
+    }
+
+    @Test("status while disarmed shows an override that's set but waiting to arm")
+    func statusPendingOverride() {
+        let timed = FakeApp(
+            replying: .status(
+                AppStatus(armed: false, reason: "the watchdog isn't responding", override: .init(until: end))))
+        let untilOff = FakeApp(
+            replying: .status(
+                AppStatus(armed: false, reason: "the watchdog isn't responding", override: .init(until: nil))))
+
+        #expect(
+            WNSCommandLine.run(["status"], endpoint: timed).output.hasPrefix(
+                """
+                Disarmed: closing the lid sleeps the Mac.
+                Reason: the watchdog isn't responding
+                Override: pending until \(end.clockTime)
+                Lid: unknown
+
+                """))
+        #expect(
+            WNSCommandLine.run(["status"], endpoint: untilOff).output.contains(
+                "\nOverride: pending until you turn it off\n"))
+    }
+
+    @Test("disarm that couldn't clear the lid-sleep flag exits non-zero, saying so")
+    func disarmFlagNotCleared() {
+        let app = FakeApp(replying: .status(AppStatus(armed: false, reason: "you disarmed", flagCleared: false)))
+
+        let outcome = WNSCommandLine.run(["disarm"], endpoint: app)
+
+        #expect(outcome == WNSOutcome(exitCode: 1, errors: "wns: couldn't clear the lid-sleep flag; retrying\n"))
+    }
+
+    @Test("status shows a lid-sleep flag that may still be set, in both forms")
+    func statusFlagNotCleared() throws {
+        let app = FakeApp(replying: .status(AppStatus(armed: false, reason: "you disarmed", flagCleared: false)))
+
+        #expect(
+            WNSCommandLine.run(["status"], endpoint: app).output.hasPrefix(
+                """
+                Disarmed: closing the lid sleeps the Mac.
+                Reason: you disarmed
+                Lid-sleep flag: may still be set (retrying)
+                Lid: unknown
+
+                """))
+        #expect(try json(WNSCommandLine.run(["status", "--json"], endpoint: app).output)["flagCleared"] as? Bool == false)
+    }
+
+    @Test(
+        "a duration that isn't positive hours and minutes, at most 24h, is a usage error and asks nothing",
+        arguments: [
+            ["arm", "--for", "2"], ["arm", "--for", "2x"], ["arm", "--for", "h"], ["arm", "--for", "2H"],
+            ["arm", "--for", "1m2h"], ["arm", "--for", "1.5h"], ["arm", "--for", "-1h"], ["arm", "--for", " 2h"],
+            ["arm", "--for", ""], ["arm", "--for=2s"],
+        ])
+    func badDuration(arguments: [String]) {
+        let app = FakeApp(replying: .status(disarmed))
+
+        let outcome = WNSCommandLine.run(arguments, endpoint: app)
+
+        #expect(app.requests == [])
+        #expect(outcome.exitCode == 2)
+        #expect(outcome.output == "")
+        #expect(
+            outcome.errors
+                == "wns: \"\(arguments.last!.replacingOccurrences(of: "--for=", with: ""))\" isn't a duration; use hours and minutes, such as 2h, 90m or 1h30m\n"
+        )
+    }
+
+    @Test("a zero duration is a usage error")
+    func zeroDuration() {
+        let app = FakeApp(replying: .status(disarmed))
+
+        let outcome = WNSCommandLine.run(["arm", "--for", "0h0m"], endpoint: app)
+
+        #expect(app.requests == [])
+        #expect(outcome == WNSOutcome(exitCode: 2, errors: "wns: the duration must be longer than 0m\n"))
+    }
+
+    @Test("a duration over 24h is a usage error", arguments: ["25h", "24h1m", "1441m", "99999999999999999999h"])
+    func tooLong(duration: String) {
+        let app = FakeApp(replying: .status(disarmed))
+
+        let outcome = WNSCommandLine.run(["arm", "--for", duration], endpoint: app)
+
+        #expect(app.requests == [])
+        #expect(outcome == WNSOutcome(exitCode: 2, errors: "wns: the duration can be at most 24h\n"))
+    }
+
+    @Test("--for with no duration is a usage error")
+    func forWithoutDuration() {
+        let app = FakeApp(replying: .status(disarmed))
+
+        let outcome = WNSCommandLine.run(["arm", "--for"], endpoint: app)
+
+        #expect(app.requests == [])
+        #expect(outcome == WNSOutcome(exitCode: 2, errors: "wns: --for needs a duration, such as 2h\n"))
+    }
+
+    @Test("disarm asks the app to disarm and says why it's now disarmed")
+    func disarm() {
+        let app = FakeApp(replying: .status(AppStatus(armed: false, reason: "you disarmed")))
+
+        let outcome = WNSCommandLine.run(["disarm"], endpoint: app)
+
+        #expect(app.requests == [.disarm])
+        #expect(outcome == WNSOutcome(exitCode: 0, output: "Disarmed: you disarmed.\n"))
+    }
+
+    @Test("disarm that leaves the Mac armed exits non-zero")
+    func disarmStillArmed() {
+        let app = FakeApp(replying: .status(AppStatus(armed: true, reason: "agent-armed: Claude Code (48962)")))
+
+        let outcome = WNSCommandLine.run(["disarm"], endpoint: app)
+
+        #expect(outcome == WNSOutcome(exitCode: 1, errors: "wns: still armed: agent-armed: Claude Code (48962)\n"))
+    }
+
+    @Test("arm and disarm pass on the menu's warnings on stderr")
+    func armAndDisarmWarn() {
+        let warning = "the display couldn't be turned off with the lid closed"
+        let app = FakeApp(replying: .status(AppStatus(armed: false, reason: "you disarmed", warnings: [warning])))
+
+        let outcome = WNSCommandLine.run(["disarm"], endpoint: app)
+
+        #expect(
+            outcome
+                == WNSOutcome(exitCode: 0, output: "Disarmed: you disarmed.\n", errors: "wns: warning: \(warning)\n"))
+    }
+
+    @Test(
+        "every command says clearly that the app isn't running, and exits non-zero",
+        arguments: [["status"], ["status", "--json"], ["arm"], ["arm", "--for", "2h"], ["disarm"]])
+    func notRunning(arguments: [String]) {
+        let app = FakeApp(failing: .notRunning(socketPath: "/tmp/nobody/wns.sock"))
+
+        let outcome = WNSCommandLine.run(arguments, endpoint: app)
+
+        #expect(app.requests.count == 1)
+        #expect(
+            outcome
+                == WNSOutcome(
+                    exitCode: 1,
+                    errors: "wns: who-needs-sleep isn't running (nothing is listening at /tmp/nobody/wns.sock); open the app and try again\n"
+                ))
+    }
+
+    @Test(
+        "an app that doesn't answer, answers garbage or refuses exits non-zero, saying so",
+        arguments: [
+            (FakeApp(failing: .noAnswer), "wns: who-needs-sleep didn't answer in time\n"),
+            (FakeApp(failing: .brokenAnswer), "wns: who-needs-sleep's answer couldn't be read\n"),
+            (FakeApp(replying: .refused("not today")), "wns: who-needs-sleep refused: not today\n"),
+        ])
+    func failedAnswers(app: FakeApp, errors: String) {
+        #expect(WNSCommandLine.run(["status"], endpoint: app) == WNSOutcome(exitCode: 1, errors: errors))
+    }
+
+    @Test("help prints the usage and asks nothing", arguments: [["help"], ["--help"], ["-h"]])
+    func help(arguments: [String]) {
+        let app = FakeApp(replying: .status(disarmed))
+
+        let outcome = WNSCommandLine.run(arguments, endpoint: app)
+
+        #expect(app.requests == [])
+        #expect(outcome == WNSOutcome(exitCode: 0, output: WNSCommandLine.usage))
+    }
+
+    @Test(
+        "a missing or unknown command or an extra argument is a usage error that asks nothing",
+        arguments: [
+            ([], "wns: missing command\n"),
+            (["log"], "wns: unknown command \"log\"\n"),
+            (["status", "--verbose"], "wns: unexpected argument \"--verbose\"\n"),
+            (["status", "--json", "--json"], "wns: unexpected argument \"--json\"\n"),
+            (["disarm", "now"], "wns: unexpected argument \"now\"\n"),
+            (["arm", "2h"], "wns: unexpected argument \"2h\"\n"),
+            (["arm", "--for", "2h", "--for", "1h"], "wns: unexpected argument \"--for\"\n"),
+        ] as [([String], String)])
+    func usageErrors(arguments: [String], message: String) {
+        let app = FakeApp(replying: .status(disarmed))
+
+        let outcome = WNSCommandLine.run(arguments, endpoint: app)
+
+        #expect(app.requests == [])
+        #expect(outcome == WNSOutcome(exitCode: 2, errors: message + WNSCommandLine.usage))
+    }
+}
+
+/// The app's end of the socket, answering every request with `response`.
+final class FakeApp: CLIEndpoint, Sendable {
+    private let state: Mutex<(requests: [CLIRequest], response: Result<CLIResponse, CLIEndpointError>)>
+
+    init(replying response: CLIResponse) {
+        state = Mutex(([], .success(response)))
+    }
+
+    init(failing error: CLIEndpointError) {
+        state = Mutex(([], .failure(error)))
+    }
+
+    var requests: [CLIRequest] { state.withLock { $0.requests } }
+
+    func send(_ request: CLIRequest) throws(CLIEndpointError) -> CLIResponse {
+        let result = state.withLock { state in
+            state.requests.append(request)
+            return state.response
+        }
+        return try result.get()
+    }
+}

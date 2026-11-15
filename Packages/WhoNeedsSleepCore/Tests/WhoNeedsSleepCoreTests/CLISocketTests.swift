@@ -1,0 +1,430 @@
+import Darwin
+import Foundation
+import Synchronization
+import Testing
+import WhoNeedsSleepCore
+
+/// `wns` and the app over a real Unix socket, at a throwaway path with a
+/// fake request handler. Never the real app's socket.
+@Suite("wns socket")
+struct CLISocketTests {
+    /// A fresh directory that doesn't exist yet, short enough for a socket
+    /// path (104 bytes).
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+        "wns-\(UUID().uuidString.prefix(8))"
+    ).path
+    var path: String { directory + "/wns.sock" }
+    let answer = AppStatus(armed: true, reason: "manual override until you turn it off", override: .init(until: nil))
+
+    init() {
+        // The raw peers here write to sockets the app may have hung up on.
+        signal(SIGPIPE, SIG_IGN)
+    }
+
+    func server(allowedUser: uid_t = geteuid(), handled: RequestLog = RequestLog()) -> CLISocketServer {
+        let answer = answer
+        return CLISocketServer(path: path, allowedUser: allowedUser) { request in
+            handled.record(request)
+            return .status(answer)
+        }
+    }
+
+    /// Off the main actor, so the server can hand the request to it.
+    func send(
+        _ request: CLIRequest, to path: String? = nil, timeout: TimeInterval = 5
+    ) async -> Result<CLIResponse, CLIEndpointError> {
+        let endpoint = UnixSocketEndpoint(path: path ?? self.path, timeout: timeout)
+        return await Self.blocking { Result { () throws(CLIEndpointError) in try endpoint.send(request) } }
+    }
+
+    func mode(_ path: String) -> mode_t? {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return nil }
+        return info.st_mode & 0o7777
+    }
+
+    func cleanUp() {
+        try? FileManager.default.removeItem(atPath: directory)
+    }
+
+    @Test("a request reaches the app and its answer comes back")
+    func roundTrip() async throws {
+        defer { cleanUp() }
+        let handled = RequestLog()
+        let server = server(handled: handled)
+        try server.start()
+        defer { server.stop() }
+
+        #expect(await send(.arm(seconds: 7200)) == .success(.status(answer)))
+        #expect(await send(.disarm) == .success(.status(answer)))
+        #expect(handled.requests == [.arm(seconds: 7200), .disarm])
+    }
+
+    @Test("wns status --json works end to end over the socket")
+    func commandLineOverTheSocket() async throws {
+        defer { cleanUp() }
+        let server = server()
+        try server.start()
+        defer { server.stop() }
+        let endpoint = UnixSocketEndpoint(path: path)
+
+        let outcome = await Self.blocking { WNSCommandLine.run(["status", "--json"], endpoint: endpoint) }
+
+        #expect(outcome.exitCode == 0)
+        #expect(outcome.output.contains("\"reason\" : \"manual override until you turn it off\""))
+    }
+
+    @Test("the directory is 0700 and the socket 0600, even when the directory was looser")
+    func permissions() throws {
+        defer { cleanUp() }
+        try FileManager.default.createDirectory(
+            atPath: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o755])
+        let server = server()
+        try server.start()
+        defer { server.stop() }
+
+        #expect(mode(directory) == 0o700)
+        #expect(mode(path) == 0o600)
+    }
+
+    @Test("a missing directory is created 0700")
+    func createsDirectory() throws {
+        defer { cleanUp() }
+        let server = server()
+        try server.start()
+        defer { server.stop() }
+
+        #expect(mode(directory) == 0o700)
+    }
+
+    @Test("a peer that isn't the user is dropped unanswered, and the app never sees its request")
+    func otherUserRefused() async throws {
+        defer { cleanUp() }
+        let handled = RequestLog()
+        let server = server(allowedUser: geteuid() + 1, handled: handled)
+        try server.start()
+        defer { server.stop() }
+
+        #expect(await send(.disarm) == .failure(.brokenAnswer))
+        #expect(handled.requests == [])
+    }
+
+    @Test("with no socket, wns says the app isn't running")
+    func noSocket() async {
+        #expect(await send(.status) == .failure(.notRunning(socketPath: path)))
+    }
+
+    @Test("a socket an earlier run left behind, with nothing listening, says the app isn't running")
+    func staleSocket() async throws {
+        defer { cleanUp() }
+        try Self.leaveStaleSocket(at: path, in: directory)
+
+        #expect(FileManager.default.fileExists(atPath: path))
+        #expect(await send(.status) == .failure(.notRunning(socketPath: path)))
+    }
+
+    @Test("the app replaces a socket an earlier run left behind")
+    func replacesStaleSocket() async throws {
+        defer { cleanUp() }
+        try Self.leaveStaleSocket(at: path, in: directory)
+
+        let server = server()
+        try server.start()
+        defer { server.stop() }
+
+        #expect(await send(.status) == .success(.status(answer)))
+    }
+
+    @Test("a second app doesn't take over a socket that's still answering")
+    func doesNotStealALiveSocket() async throws {
+        defer { cleanUp() }
+        let first = server()
+        try first.start()
+        defer { first.stop() }
+
+        #expect(throws: CLISocketError.alreadyServed) { try server().start() }
+        #expect(await send(.status) == .success(.status(answer)))
+    }
+
+    @Test("stopping removes the socket, so wns then says the app isn't running")
+    func stopRemovesSocket() async throws {
+        defer { cleanUp() }
+        let server = server()
+        try server.start()
+        server.stop()
+
+        #expect(!FileManager.default.fileExists(atPath: path))
+        #expect(await send(.status) == .failure(.notRunning(socketPath: path)))
+    }
+
+    @Test("a request that isn't one is refused")
+    func garbageRequest() async throws {
+        defer { cleanUp() }
+        let handled = RequestLog()
+        let server = server(handled: handled)
+        try server.start()
+        defer { server.stop() }
+
+        let reply = await Self.blocking { [path] in Self.rawExchange("{\"command\":\"sudo\"}\n", at: path) }
+
+        #expect(reply == "{\"error\":\"the request couldn't be read\"}\n")
+        #expect(handled.requests == [])
+    }
+
+    @Test("a silent peer and a slow one don't hold up another request")
+    func slowPeersDontStarve() async throws {
+        defer { cleanUp() }
+        let server = server()
+        try server.start()
+        defer { server.stop() }
+        let silent = try #require(Self.connected(to: path))
+        defer { close(silent) }
+        let dripping = try #require(Self.connected(to: path))
+        defer { close(dripping) }
+        let drip = Task.detached {
+            for _ in 0..<10 {
+                _ = write(dripping, "{", 1)
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+        }
+        defer { drip.cancel() }
+        try await Task.sleep(for: .milliseconds(100))
+
+        let started = ContinuousClock.now
+        #expect(await send(.status, timeout: 1) == .success(.status(answer)))
+        #expect(ContinuousClock.now - started < .milliseconds(900))
+    }
+
+    @Test("a peer that keeps dripping bytes is cut off 2 s after it connected")
+    func overallReadDeadline() async throws {
+        defer { cleanUp() }
+        let handled = RequestLog()
+        let server = server(handled: handled)
+        try server.start()
+        defer { server.stop() }
+        let fd = try #require(Self.connected(to: path))
+        defer { close(fd) }
+
+        let started = ContinuousClock.now
+        let cutOff = await Self.blocking {
+            var byte: UInt8 = 0
+            for _ in 0..<40 {
+                guard write(fd, "{", 1) == 1 else { return true }
+                var poller = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+                // The server closing shows as readable with nothing to read.
+                if poll(&poller, 1, 200) > 0, read(fd, &byte, 1) <= 0 { return true }
+            }
+            return false
+        }
+
+        #expect(cutOff)
+        #expect(ContinuousClock.now - started < .milliseconds(3500))
+        #expect(handled.requests == [])
+    }
+
+    @Test(
+        "the app reads the exact request bytes wns sends",
+        arguments: [
+            ("{\"command\":\"arm\",\"seconds\":7200}\n", CLIRequest.arm(seconds: 7200)),
+            ("{\"command\":\"arm\",\"seconds\":null}\n", .arm(seconds: nil)),
+            ("{\"command\":\"disarm\"}\n", .disarm),
+            ("{\"command\":\"status\"}\n", .status),
+        ])
+    func requestBytes(line: String, request: CLIRequest) async throws {
+        defer { cleanUp() }
+        let handled = RequestLog()
+        let server = server(handled: handled)
+        try server.start()
+        defer { server.stop() }
+
+        _ = await Self.blocking { [path] in Self.rawExchange(line, at: path) }
+
+        #expect(handled.requests == [request])
+    }
+
+    @Test("the app answers with the exact status bytes")
+    func answerBytes() async throws {
+        defer { cleanUp() }
+        let server = CLISocketServer(path: path) { _ in
+            .status(
+                AppStatus(
+                    armed: false, reason: "you disarmed", override: .init(until: Date(timeIntervalSince1970: 1_763_222_400)),
+                    lid: .open, flagCleared: false))
+        }
+        try server.start()
+        defer { server.stop() }
+
+        let reply = await Self.blocking { [path] in Self.rawExchange("{\"command\":\"status\"}\n", at: path) }
+
+        #expect(
+            reply
+                == "{\"status\":{\"agent\":null,\"armed\":false,\"battery\":null,\"endsAt\":null,\"flagCleared\":false,"
+                + "\"lid\":\"open\",\"network\":null,\"override\":{\"until\":\"2025-11-15T16:00:00Z\"},"
+                + "\"reason\":\"you disarmed\",\"thermal\":null,\"warnings\":[]}}\n")
+    }
+
+    @Test(
+        "wns sends the exact request bytes",
+        arguments: [
+            (CLIRequest.arm(seconds: 7200), "{\"command\":\"arm\",\"seconds\":7200}"),
+            (.arm(seconds: nil), "{\"command\":\"arm\",\"seconds\":null}"),
+            (.disarm, "{\"command\":\"disarm\"}"),
+            (.status, "{\"command\":\"status\"}"),
+        ])
+    func sentBytes(request: CLIRequest, line: String) async throws {
+        defer { cleanUp() }
+        let reply = "{\"status\":{\"armed\":false,\"reason\":\"you disarmed\",\"flagCleared\":true,\"warnings\":[]}}\n"
+        let received = try Self.answerOnce(at: path, in: directory, with: reply)
+
+        #expect(await send(request) == .success(.status(AppStatus(armed: false, reason: "you disarmed"))))
+        #expect(await received.value == line)
+    }
+
+    @Test("wns reads a literal status answer, every key included")
+    func readsAnswerBytes() async throws {
+        defer { cleanUp() }
+        let reply =
+            "{\"status\":{\"agent\":{\"name\":\"Claude Code\",\"pid\":48962},\"armed\":true,\"battery\":null,"
+            + "\"endsAt\":null,\"flagCleared\":false,\"lid\":\"closed\",\"network\":null,"
+            + "\"override\":{\"until\":\"2025-11-15T16:00:00Z\"},\"reason\":\"agent-armed: Claude Code (48962)\","
+            + "\"thermal\":null,\"warnings\":[\"still starting up; state not confirmed yet\"]}}\n"
+        _ = try Self.answerOnce(at: path, in: directory, with: reply)
+
+        #expect(
+            await send(.status)
+                == .success(
+                    .status(
+                        AppStatus(
+                            armed: true, reason: "agent-armed: Claude Code (48962)",
+                            agent: .init(name: "Claude Code", pid: 48962),
+                            override: .init(until: Date(timeIntervalSince1970: 1_763_222_400)), lid: .closed,
+                            warnings: ["still starting up; state not confirmed yet"]))))
+    }
+
+    @Test("a refusal reads as one")
+    func readsRefusal() async throws {
+        defer { cleanUp() }
+        _ = try Self.answerOnce(at: path, in: directory, with: "{\"error\":\"no\"}\n")
+
+        #expect(await send(.status) == .success(.refused("no")))
+    }
+
+    @Test("a path too long for a socket is refused at start")
+    func pathTooLong() {
+        let server = CLISocketServer(path: directory + "/" + String(repeating: "x", count: 104)) { _ in .refused("") }
+
+        #expect(throws: CLISocketError.pathTooLong) { try server.start() }
+    }
+
+    static func address(_ path: String) -> sockaddr_un {
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { bytes in
+            for (index, byte) in path.utf8.enumerated() { bytes[index] = byte }
+        }
+        return address
+    }
+
+    /// What an app that crashed leaves: a socket file nothing listens on.
+    static func leaveStaleSocket(at path: String, in directory: String) throws {
+        try FileManager.default.createDirectory(
+            atPath: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        defer { close(fd) }
+        var address = address(path)
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        try #require(bound == 0)
+    }
+
+    /// A socket connected to `path`, or nil.
+    static func connected(to path: String) -> Int32? {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        // A write after the app hangs up must fail, not kill the test run.
+        var on: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        var address = address(path)
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard connected == 0 else {
+            close(fd)
+            return nil
+        }
+        return fd
+    }
+
+    /// A stand-in app that takes one connection, hands back the request line
+    /// it read, and answers `reply` as is.
+    static func answerOnce(at path: String, in directory: String, with reply: String) throws -> Task<String, Never> {
+        try FileManager.default.createDirectory(
+            atPath: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let listener = socket(AF_UNIX, SOCK_STREAM, 0)
+        var address = address(path)
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        try #require(bound == 0 && listen(listener, 1) == 0)
+        return Task { await blocking {
+            defer { close(listener) }
+            let fd = accept(listener, nil, nil)
+            guard fd >= 0 else { return "" }
+            defer { close(fd) }
+            var received = [UInt8]()
+            var byte: UInt8 = 0
+            while read(fd, &byte, 1) == 1, byte != UInt8(ascii: "\n") { received.append(byte) }
+            _ = reply.withCString { write(fd, $0, strlen($0)) }
+            return String(decoding: received, as: UTF8.self)
+        } }
+    }
+
+    /// Runs blocking socket calls on a GCD thread, never tying up a thread
+    /// of the Swift concurrency pool that tests running alongside need.
+    static func blocking<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async { continuation.resume(returning: work()) }
+        }
+    }
+
+    /// Writes `request` as is and reads the reply to EOF.
+    static func rawExchange(_ request: String, at path: String) -> String? {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var address = address(path)
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard connected == 0 else { return nil }
+        _ = request.withCString { write(fd, $0, strlen($0)) }
+        var reply = [UInt8]()
+        var buffer = [UInt8](repeating: 0, count: 1024)
+        while true {
+            let count = read(fd, &buffer, buffer.count)
+            guard count > 0 else { break }
+            reply += buffer[..<count]
+        }
+        return String(decoding: reply, as: UTF8.self)
+    }
+}
+
+/// The requests a fake app handled.
+final class RequestLog: Sendable {
+    private let log = Mutex<[CLIRequest]>([])
+
+    var requests: [CLIRequest] { log.withLock { $0 } }
+
+    func record(_ request: CLIRequest) {
+        log.withLock { $0.append(request) }
+    }
+}
