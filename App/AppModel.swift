@@ -34,6 +34,11 @@ final class AppModel {
     @ObservationIgnored private var heartbeatTimer: Task<Void, Never>?
     @ObservationIgnored private var watchdog = WatchdogMonitor(journalFound: true)
     @ObservationIgnored private var watchdogHealth = WatchdogHealth.unhealthy(.notResponding)
+    @ObservationIgnored private let launchAgent = WatchdogLaunchAgent()
+    @ObservationIgnored private let watchdogRegistrar = WatchdogRegistrar(
+        service: WatchdogLaunchAgent(), defaults: .standard)
+    /// "Turn On Watchdog Again" is running, so a second click waits for it.
+    @ObservationIgnored private var turningOnAgain = false
     /// The launch pass has run.
     @ObservationIgnored private var launched = false
     /// Opts out of App Nap while armed, so heartbeats and re-applies run on
@@ -123,20 +128,39 @@ final class AppModel {
         reportToWatchdog()
     }
 
-    /// Registers the watchdog's LaunchAgent. Only ever from the user's
-    /// "Turn On Watchdog".
+    /// Registers the watchdog's LaunchAgent and records its identity. Only
+    /// ever from the user's "Turn On Watchdog", and only while the state
+    /// still offers it.
     func turnOnWatchdog() {
-        do {
-            try WatchdogLaunchAgent.register()
-        } catch {
-            Self.logger.error("couldn't register the watchdog: \(String(describing: error), privacy: .public)")
+        guard state.watchdogFix == .turnOn else {
+            Self.logger.notice("not turning the watchdog on: \(self.state.description, privacy: .public)")
+            return
         }
+        watchdogRegistrar.turnOn()
         guard launched else { return }
         Task { await checkWatchdog() }
     }
 
+    /// Unregisters and registers again, so macOS pins the bundled watchdog,
+    /// and records its identity. Only ever from the user's "Turn On Watchdog
+    /// Again", and only while the state still offers it, so a stale menu
+    /// can't unregister the watchdog of an armed app.
+    func turnOnWatchdogAgain() {
+        guard state.watchdogFix == .turnOnAgain, !turningOnAgain else {
+            Self.logger.notice("not turning the watchdog on again: \(self.state.description, privacy: .public)")
+            return
+        }
+        turningOnAgain = true
+        Task {
+            await watchdogRegistrar.turnOnAgain()
+            turningOnAgain = false
+            guard launched else { return }
+            await checkWatchdog()
+        }
+    }
+
     func openLoginItemsSettings() {
-        WatchdogLaunchAgent.openLoginItemsSettings()
+        launchAgent.openLoginItemsSettings()
     }
 
     /// A heartbeat every 10 s, armed or not, each round re-reading the
@@ -161,13 +185,14 @@ final class AppModel {
         publish()
     }
 
-    /// One round: reads the registration, sends the heartbeat the monitor
-    /// says to, and waits (briefly, bounded by the monitor) for the round's
-    /// health.
+    /// One round: reads the registration and the bundled watchdog's
+    /// identity, sends the heartbeat the monitor says to, and waits (briefly,
+    /// bounded by the monitor) for the round's health.
     private func watchdogRound() async -> WatchdogHealth {
-        let registration = await Self.readRegistration()
+        let (registration, bundled) = await Self.readRegistration(from: launchAgent)
         if let armed = watchdog.beginRound(
-            registration: registration, armed: isArmed, disarmFailed: armDisarmFailed, at: UptimeClock.now())
+            registration: registration, recorded: watchdogRegistrar.recordedIdentity, bundled: bundled,
+            armed: isArmed, disarmFailed: armDisarmFailed, at: UptimeClock.now())
         {
             sendHeartbeat(armed: armed)
         }
@@ -196,8 +221,10 @@ final class AppModel {
     }
 
     @concurrent
-    private nonisolated static func readRegistration() async -> WatchdogRegistration {
-        WatchdogLaunchAgent.registration()
+    private nonisolated static func readRegistration(
+        from launchAgent: WatchdogLaunchAgent
+    ) async -> (registration: WatchdogRegistration, bundled: WatchdogIdentity?) {
+        (launchAgent.registration(), launchAgent.bundledIdentity())
     }
 
     private func handle(_ event: ReapplyEventSources.Event) {

@@ -35,12 +35,12 @@ Amended in #8 (2026-11-14), recording how it was built:
 
   Each round waits up to 5 s for its own reply before health is read, so a late round isn't judged on the previous reply. At launch, that wait comes before the first decision, so a relaunched app doesn't disarm first.
 - **Policy gate.** The watchdog gate ranks after an unconfirmed guard and before the agents, so the reason (and the warning icon) shows even with no busy agent. Losing the watchdog while armed disarms (fail closed).
-- **Registration is the user's.** A "Turn On Watchdog" menu button registers the LaunchAgent, and an "Open Login Items Settings" button covers approval. Nothing registers it automatically. Unregistering and uninstalling come later.
+- **Registration is the user's.** A "Turn On Watchdog" menu button registers the LaunchAgent, and an "Open Login Items Settings" button covers approval. Nothing registers it automatically. A standalone unregister and uninstall come later.
 - **App Nap.** While armed, the app opts out of App Nap, so it isn't killed as hung.
 
 Not yet checked on hardware:
-- the kill, hang and crash-loop paths with the real LaunchAgent;
-- whether an ad-hoc rebuild needs the watchdog turning on or approving again;
+- the kill, hang and crash-loop paths with the real LaunchAgent (passed, below);
+- whether an ad-hoc rebuild needs the watchdog turning on or approving again (answered below: turning on again, and silently);
 - whether, after the 2 s kill wait, `createsNewApplicationInstance = false` can hand back the dying instance instead of launching a new one. The grace would then expire and disarm: fail closed, but it strands the agent.
 
 Fixed (2026-11-15) after the first hardware run (2026-11-14). The watchdog started, but the app never armed:
@@ -48,5 +48,32 @@ Fixed (2026-11-15) after the first hardware run (2026-11-14). The watchdog start
 - **Each refused heartbeat crashed the app.** XPC calls the error handler on its own queue, and the handler had inherited the main actor, so Swift's runtime isolation check trapped. Every handler the app gives XPC is now `@Sendable`, so none inherits the main actor; those that touch app state hop to it.
 
 The checks above still stand.
+
+Fixed (2026-11-15) after the second hardware run. An ad-hoc rebuild does need the watchdog turning on again, and nothing said so:
+- **What happened.** A rebuilt app was installed over one whose watchdog was turned on. launchd killed the rebuilt watchdog at every launch (a launch-constraint violation). The app failed closed ("the watchdog isn't responding"), but `SMAppService` still said enabled, so the menu offered nothing. Switching the item off and on in Login Items fixed it.
+- **Why.** Registering pins the launch item to the watchdog's code identity. With a Team ID, macOS pins the team and signing identifier, which survive a rebuild. Without one, it pins the code hash (cdhash), which every ad-hoc rebuild changes.
+- **The app records the identity it registered.** After the user turns the watchdog on, the app reads the bundled watchdog's identity from its code signature and keeps it in its own defaults: the Team ID and signing identifier when there's a Team ID, otherwise the cdhash.
+- **A changed watchdog is unhealthy:** "the watchdog changed since it was turned on". It applies when the registration is enabled and the bundled watchdog's identity differs from the recorded one.
+  - It holds even while replies arrive, because the old watchdog can keep answering until it exits, and then launchd can't start the new one.
+  - It ranks after the registration problems and before the reply checks.
+  - With nothing recorded (a watchdog turned on before this fix), or an identity that can't be read, health comes from the replies alone. That isn't fail-open: the reply checks still apply, and the button below shows for a watchdog that isn't responding.
+- **"Turn On Watchdog Again"** shows for a changed watchdog and for one that isn't responding. It unregisters, registers and records the new identity, logging each step and stopping at the first failure. Health is left to the next heartbeat rounds. It's still the user's click: nothing registers the watchdog on its own.
+  - It registers only after the unregister completes. `SMAppService`'s synchronous unregister doesn't wait for the old watchdog to be reaped; once the asynchronous one completes, the SDK says re-registering is safe.
+  - A click acts only while the state still offers the fix, so a stale menu can't unregister the watchdog of an armed app. "Turn On Watchdog" checks the same way.
+  - Turning the item off and on in Login Items re-pins without updating the record, so the app then says the watchdog changed until the button is used once.
+- **Optional Team-ID signing for local builds.** Signing comes from a committed project-level xcconfig, ad hoc by default (ADR-0005). It optionally includes a gitignored local xcconfig that can set the signing identity and Team ID. The repo holds no Team ID. After switching signing either way, the watchdog must be turned on again once.
+
+Once the item had been switched off and on in Login Items, the same run passed AC1–AC5 with the real LaunchAgent:
+- a killed app was relaunched;
+- a hung app was killed and relaunched;
+- no heartbeat within the 20 s grace disarmed;
+- a crash loop disarmed with no 4th relaunch;
+- with the watchdog unregistered or unhealthy, the app refused to arm and showed why.
+
+That settles the first earlier open check (the kill, hang and crash-loop paths). The check on `createsNewApplicationInstance = false` handing back the dying instance still stands: the watchdog's own relaunches went six for six, but once a manual `open` straight after `kill -9` was swallowed.
+
+Not yet checked on hardware:
+- whether unregistering and registering again from the app re-pins the rebuilt watchdog, as switching it off and on in Login Items did;
+- a build signed with a Team ID surviving a rebuild without turning the watchdog on again.
 
 `AppleClamshellCausesSleep` reading `Yes` after a watchdog disarm is a diagnostic only, not proof (ADR-0007).

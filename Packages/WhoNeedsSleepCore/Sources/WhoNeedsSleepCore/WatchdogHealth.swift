@@ -33,16 +33,29 @@ public enum WatchdogHealth: Sendable, Equatable {
     /// out launchd restarting a watchdog that crashed.
     public static let replyWindow: Uptime = 25
 
-    /// Healthy when registered and enabled, with a reply within
-    /// `replyWindow` from a watchdog that can disarm. Anything else names the
-    /// first problem, registration first since that's what the user fixes.
-    public init(registration: WatchdogRegistration, lastReply: WatchdogReply?, at now: Uptime) {
+    /// Healthy when registered and enabled, unchanged since it was turned
+    /// on, with a reply within `replyWindow` from a watchdog that can disarm.
+    /// Anything else names the first problem, registration first since that's
+    /// what the user fixes.
+    ///
+    /// `recorded` is the identity registered when the user turned the
+    /// watchdog on, and `bundled` the bundled watchdog's identity now.
+    public init(
+        registration: WatchdogRegistration, recorded: WatchdogIdentity?, bundled: WatchdogIdentity?,
+        lastReply: WatchdogReply?, at now: Uptime
+    ) {
         switch registration {
         case .notRegistered, .notFound:
             self = .unhealthy(.notRegistered)
         case .requiresApproval:
             self = .unhealthy(.needsApproval)
         case .enabled:
+            // Unhealthy even while replies arrive: the old watchdog can answer
+            // until it exits, and then launchd can't start the changed one.
+            if let recorded, let bundled, recorded != bundled {
+                self = .unhealthy(.changedSinceTurnedOn)
+                return
+            }
             guard let reply = lastReply, now - reply.at < Self.replyWindow else {
                 self = .unhealthy(.notResponding)
                 return
@@ -58,6 +71,9 @@ public enum WatchdogProblem: Sendable, Equatable, CustomStringConvertible {
     case needsApproval
     case notResponding
     case cannotReachPowerManagement
+    /// The bundled watchdog isn't the one macOS registered, as after an
+    /// ad-hoc rebuild, so launchd can't start it.
+    case changedSinceTurnedOn
 
     public var description: String {
         switch self {
@@ -65,6 +81,35 @@ public enum WatchdogProblem: Sendable, Equatable, CustomStringConvertible {
         case .needsApproval: "the watchdog needs approval in System Settings > General > Login Items"
         case .notResponding: "the watchdog isn't responding"
         case .cannotReachPowerManagement: "the watchdog can't reach macOS power management"
+        case .changedSinceTurnedOn: "the watchdog changed since it was turned on"
+        }
+    }
+}
+
+/// The menu's fix for an unhealthy watchdog. Every one is the user's click;
+/// nothing registers the watchdog on its own.
+public enum WatchdogFix: Sendable, Equatable {
+    /// "Turn On Watchdog": registers it.
+    case turnOn
+    /// "Open Login Items Settings", to approve it.
+    case openLoginItemsSettings
+    /// "Turn On Watchdog Again": unregisters and registers it, so macOS pins
+    /// the bundled watchdog. Also offered when it isn't responding, which
+    /// covers a watchdog turned on before identities were recorded.
+    case turnOnAgain
+}
+
+extension Decision {
+    /// The fix offered while disarmed for an unhealthy watchdog; nil
+    /// otherwise. A click carries out its fix only while this still offers
+    /// it, so a stale menu can't unregister the watchdog of an armed app.
+    public var watchdogFix: WatchdogFix? {
+        guard case .disarmed(.watchdogUnhealthy(let problem)) = self else { return nil }
+        switch problem {
+        case .notRegistered: return .turnOn
+        case .needsApproval: return .openLoginItemsSettings
+        case .changedSinceTurnedOn, .notResponding: return .turnOnAgain
+        case .cannotReachPowerManagement: return nil
         }
     }
 }

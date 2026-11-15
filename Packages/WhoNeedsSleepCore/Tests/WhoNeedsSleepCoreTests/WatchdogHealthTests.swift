@@ -54,4 +54,112 @@ struct WatchdogHealthTests {
         #expect(
             WatchdogHealth(registration: .notRegistered, lastReply: nil, at: now) == .unhealthy(.notRegistered))
     }
+
+    // MARK: The watchdog changed since it was turned on
+
+    /// What macOS pinned at turn-on: an ad-hoc build's code hash.
+    let turnedOn = WatchdogIdentity.cdhash("5f1c0e2a")
+    /// The same watchdog rebuilt ad hoc: a new code hash.
+    let rebuilt = WatchdogIdentity.cdhash("9b3d47e0")
+
+    @Test("a bundled watchdog that differs from the one turned on is unhealthy, even while replies arrive")
+    func changedWithFreshReply() {
+        let reply = WatchdogReply(at: now - 3, canDisarm: true)
+
+        #expect(
+            WatchdogHealth(registration: .enabled, recorded: turnedOn, bundled: rebuilt, lastReply: reply, at: now)
+                == .unhealthy(.changedSinceTurnedOn))
+    }
+
+    @Test("a Team-ID watchdog is changed when its team or signing identifier is, not by a rebuild")
+    func teamIdentity() {
+        let reply = WatchdogReply(at: now - 3, canDisarm: true)
+        let team = WatchdogIdentity.team(id: "TEAM000001", signingIdentifier: "dev.who-needs-sleep.watchdog")
+
+        #expect(
+            WatchdogHealth(registration: .enabled, recorded: team, bundled: team, lastReply: reply, at: now)
+                == .healthy)
+        #expect(
+            WatchdogHealth(registration: .enabled, recorded: team, bundled: turnedOn, lastReply: reply, at: now)
+                == .unhealthy(.changedSinceTurnedOn))
+    }
+
+    /// Nothing recorded is an install turned on before identities were
+    /// recorded; an unreadable bundled identity can't be compared. Neither is
+    /// fail-open: the reply checks still apply, and "Turn On Watchdog Again"
+    /// shows for a watchdog that isn't responding.
+    @Test("with nothing recorded, or the bundled identity unreadable, health comes from the replies", arguments: [
+        (WatchdogIdentity?.none, WatchdogIdentity.cdhash("5f1c0e2a") as WatchdogIdentity?),
+        (nil, .cdhash("9b3d47e0")),
+        (nil, nil),
+        (.cdhash("5f1c0e2a"), .cdhash("5f1c0e2a")),
+        (.cdhash("5f1c0e2a"), nil),
+    ])
+    func unchangedOrUnknown(recorded: WatchdogIdentity?, bundled: WatchdogIdentity?) {
+        let fresh = WatchdogReply(at: now - 3, canDisarm: true)
+        let stale = WatchdogReply(at: now - 30, canDisarm: true)
+
+        #expect(
+            WatchdogHealth(registration: .enabled, recorded: recorded, bundled: bundled, lastReply: fresh, at: now)
+                == .healthy)
+        #expect(
+            WatchdogHealth(registration: .enabled, recorded: recorded, bundled: bundled, lastReply: stale, at: now)
+                == .unhealthy(.notResponding))
+    }
+
+    @Test("a registration problem outranks a changed watchdog", arguments: [
+        (WatchdogRegistration.notRegistered, WatchdogProblem.notRegistered),
+        (.notFound, .notRegistered),
+        (.requiresApproval, .needsApproval),
+    ])
+    func registrationOutranksChanged(registration: WatchdogRegistration, problem: WatchdogProblem) {
+        let reply = WatchdogReply(at: now - 3, canDisarm: true)
+
+        #expect(
+            WatchdogHealth(registration: registration, recorded: turnedOn, bundled: rebuilt, lastReply: reply, at: now)
+                == .unhealthy(problem))
+    }
+
+    @Test("a changed watchdog outranks the reply checks", arguments: [
+        WatchdogReply?.none,
+        WatchdogReply(at: 5_000 - 30, canDisarm: true),
+        WatchdogReply(at: 5_000 - 3, canDisarm: false),
+    ])
+    func changedOutranksReplies(reply: WatchdogReply?) {
+        #expect(
+            WatchdogHealth(registration: .enabled, recorded: turnedOn, bundled: rebuilt, lastReply: reply, at: now)
+                == .unhealthy(.changedSinceTurnedOn))
+    }
+}
+
+/// Which fix the menu offers for an unhealthy watchdog, and so which fix a
+/// click may still carry out once the state has moved on.
+@Suite("Watchdog fix")
+struct WatchdogFixTests {
+    @Test("each watchdog problem offers its fix, or none", arguments: [
+        (WatchdogProblem.notRegistered, WatchdogFix.turnOn as WatchdogFix?),
+        (.needsApproval, .openLoginItemsSettings),
+        (.changedSinceTurnedOn, .turnOnAgain),
+        (.notResponding, .turnOnAgain),
+        (.cannotReachPowerManagement, nil),
+    ])
+    func problemFix(problem: WatchdogProblem, fix: WatchdogFix?) {
+        #expect(Decision.disarmed(.watchdogUnhealthy(problem)).watchdogFix == fix)
+    }
+
+    @Test("armed, or disarmed for another reason, offers no watchdog fix", arguments: [
+        Decision.armed(.agent(name: "Claude Code", pid: 48962)),
+        .disarmed(.noBusyAgent),
+        .disarmed(.guardCannotConfirm(.connectionLost)),
+    ])
+    func noFix(decision: Decision) {
+        #expect(decision.watchdogFix == nil)
+    }
+}
+
+extension WatchdogHealth {
+    /// Health with no identity recorded and none read, as before identities.
+    init(registration: WatchdogRegistration, lastReply: WatchdogReply?, at now: Uptime) {
+        self.init(registration: registration, recorded: nil, bundled: nil, lastReply: lastReply, at: now)
+    }
 }

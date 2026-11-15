@@ -1,0 +1,22 @@
+// Optional signing with your own identity, for local builds. Copy this file
+// to Signing.local.xcconfig next to it (gitignored), then fill in your own
+// values. Without that file, builds are signed ad hoc.
+//
+// Why bother: turning the watchdog on pins it to its code identity. With no
+// Team ID, macOS pins the code hash, which every ad-hoc rebuild changes, and
+// launchd then won't start the rebuilt watchdog until it's turned on again.
+// With a Team ID, macOS pins the team and signing identifier, which survive
+// rebuilds.
+//
+// After switching signing, either way, turn the watchdog on again once: use
+// "Turn On Watchdog Again" in the menu.
+
+// A signing certificate in your keychain, such as "Apple Development" or
+// "Developer ID Application". Developer ID works with the Manual style the
+// project uses. Apple Development may need a provisioning profile under
+// Manual; if the build asks for one, also set CODE_SIGN_STYLE = Automatic.
+CODE_SIGN_IDENTITY = Apple Development
+
+// Your Team ID, shown under Membership details in your Apple Developer
+// account.
+DEVELOPMENT_TEAM = YOUR_TEAM_ID

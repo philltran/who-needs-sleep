@@ -11,6 +11,8 @@ public struct WatchdogMonitor: Sendable {
     private let journalFound: Bool
     private var launchPassed = false
     private var registration = WatchdogRegistration.notRegistered
+    private var recorded: WatchdogIdentity?
+    private var bundled: WatchdogIdentity?
     private var lastReply: WatchdogReply?
     /// When the current round's heartbeat went out; nil when none did.
     private var roundStartedAt: Uptime?
@@ -33,12 +35,16 @@ public struct WatchdogMonitor: Sendable {
         return launchPassed ? armed || disarmFailed : journalFound
     }
 
-    /// Starts a round with the registration just read. Returns what its
-    /// heartbeat says, or nil to send none.
+    /// Starts a round with the registration just read, the identity recorded
+    /// when the watchdog was turned on, and the bundled watchdog's identity
+    /// just read. Returns what its heartbeat says, or nil to send none.
     public mutating func beginRound(
-        registration: WatchdogRegistration, armed: Bool, disarmFailed: Bool, at now: Uptime
+        registration: WatchdogRegistration, recorded: WatchdogIdentity?, bundled: WatchdogIdentity?,
+        armed: Bool, disarmFailed: Bool, at now: Uptime
     ) -> Bool? {
         self.registration = registration
+        self.recorded = recorded
+        self.bundled = bundled
         roundStartedAt = registration == .enabled ? now : nil
         return report(armed: armed, disarmFailed: disarmFailed)
     }
@@ -53,6 +59,7 @@ public struct WatchdogMonitor: Sendable {
         if let start = roundStartedAt, now < start + Self.replyWait, (lastReply?.at ?? -.infinity) < start {
             return nil
         }
-        return WatchdogHealth(registration: registration, lastReply: lastReply, at: now)
+        return WatchdogHealth(
+            registration: registration, recorded: recorded, bundled: bundled, lastReply: lastReply, at: now)
     }
 }

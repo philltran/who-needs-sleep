@@ -71,6 +71,7 @@ struct PolicyTests {
         (.needsApproval, "disarmed: the watchdog needs approval in System Settings > General > Login Items"),
         (.notResponding, "disarmed: the watchdog isn't responding"),
         (.cannotReachPowerManagement, "disarmed: the watchdog can't reach macOS power management"),
+        (.changedSinceTurnedOn, "disarmed: the watchdog changed since it was turned on"),
     ])
     func unhealthyWatchdogDisarms(problem: WatchdogProblem, wording: String) {
         let busy = AgentActivity.read([BusyAgent(name: "Claude Code", pid: 48962)])

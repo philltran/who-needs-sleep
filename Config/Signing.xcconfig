@@ -1,0 +1,12 @@
+// Code signing for every target in the project. Builds are signed ad hoc, so
+// a fresh clone builds with no setup (ADR-0005). The app, the watchdog it
+// embeds and any later target all take their identity from here; targets
+// must not set their own.
+//
+// To sign with your own identity, copy Signing.local.xcconfig.example to
+// Signing.local.xcconfig next to this file. That file is gitignored.
+
+CODE_SIGN_IDENTITY = -
+CODE_SIGN_STYLE = Manual
+
+#include? "Signing.local.xcconfig"

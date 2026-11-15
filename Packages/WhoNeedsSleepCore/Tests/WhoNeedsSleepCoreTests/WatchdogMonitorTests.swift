@@ -107,6 +107,44 @@ struct WatchdogMonitorTests {
 
         #expect(monitor.health(at: now + 0.1) == .unhealthy(.cannotReachPowerManagement))
     }
+
+    @Test("a round reads the identities it began with: a rebuilt watchdog is changed even when it replies")
+    func roundCarriesIdentities() {
+        var monitor = launched()
+        _ = monitor.beginRound(
+            registration: .enabled, recorded: .cdhash("5f1c0e2a"), bundled: .cdhash("9b3d47e0"),
+            armed: false, disarmFailed: false, at: now)
+        monitor.replied(canDisarm: true, at: now + 0.1)
+
+        #expect(monitor.health(at: now + 0.1) == .unhealthy(.changedSinceTurnedOn))
+
+        _ = monitor.beginRound(
+            registration: .enabled, recorded: .cdhash("9b3d47e0"), bundled: .cdhash("9b3d47e0"),
+            armed: false, disarmFailed: false, at: now + 10)
+        monitor.replied(canDisarm: true, at: now + 10.1)
+
+        #expect(monitor.health(at: now + 10.1) == .healthy)
+    }
+
+    @Test("a changed watchdog is still sent heartbeats, so an old one still running knows the arming state")
+    func changedStillHeartbeats() {
+        var monitor = launched()
+
+        #expect(
+            monitor.beginRound(
+                registration: .enabled, recorded: .cdhash("5f1c0e2a"), bundled: .cdhash("9b3d47e0"),
+                armed: true, disarmFailed: false, at: now) == true)
+    }
+}
+
+extension WatchdogMonitor {
+    /// A round with no identity recorded and none read.
+    mutating func beginRound(
+        registration: WatchdogRegistration, armed: Bool, disarmFailed: Bool, at now: Uptime
+    ) -> Bool? {
+        beginRound(
+            registration: registration, recorded: nil, bundled: nil, armed: armed, disarmFailed: disarmFailed, at: now)
+    }
 }
 
 /// The journal's one answer that both the app and the watchdog need.
