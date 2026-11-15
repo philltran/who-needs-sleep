@@ -32,14 +32,28 @@ public enum UptimeClock {
 public final class WatchdogLink {
     private nonisolated static let logger = Logger(subsystem: "dev.who-needs-sleep.app", category: "watchdog")
 
+    private let machServiceName: String
     private var connection: NSXPCConnection?
 
-    public init() {}
+    /// Whether the link holds a connection. False until the first heartbeat,
+    /// and again once XPC has invalidated it.
+    package var isConnected: Bool { connection != nil }
+
+    public convenience init() {
+        self.init(machServiceName: WatchdogService.machServiceName)
+    }
+
+    package init(machServiceName: String) {
+        self.machServiceName = machServiceName
+    }
 
     /// Sends one heartbeat. `onReply` gets whether the watchdog can disarm,
     /// on the main actor; it isn't called when no reply comes.
+    ///
+    /// XPC calls every handler given to it on its own queue, so each is
+    /// `@Sendable`: a closure that inherited the main actor would trap there.
     public func heartbeat(armed: Bool, onReply: @escaping @MainActor (Bool) -> Void) {
-        let proxy = currentConnection().remoteObjectProxyWithErrorHandler { error in
+        let proxy = currentConnection().remoteObjectProxyWithErrorHandler { @Sendable error in
             Self.logger.error("heartbeat failed: \(String(describing: error), privacy: .public)")
         }
         guard let watchdog = proxy as? any WatchdogHeartbeat else { return }
@@ -58,11 +72,11 @@ public final class WatchdogLink {
 
     private func currentConnection() -> NSXPCConnection {
         if let connection { return connection }
-        let connection = NSXPCConnection(machServiceName: WatchdogService.machServiceName)
+        let connection = NSXPCConnection(machServiceName: machServiceName)
         connection.remoteObjectInterface = NSXPCInterface(with: WatchdogHeartbeat.self)
         // A watchdog that crashed is restarted by launchd on the next message,
         // so only an invalidated connection needs replacing.
-        connection.invalidationHandler = { [weak self] in
+        connection.invalidationHandler = { @Sendable [weak self] in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { self?.connection = nil }
             }

@@ -11,7 +11,7 @@ Amended in #8 (2026-11-14), recording how it was built:
   - The app sends a heartbeat every 10 s, armed or not. It says whether the app is armed, or whether a failed clear may have left the flag set. Before the launch pass, the journal stands in for that.
   - The watchdog takes the app's pid from the connection, not from the message. It replies from its own main queue, saying whether it can disarm.
   - This is separate from the `wns` socket (#14), which runs the other way.
-- **Only the app in its own bundle is heard.** The watchdog accepts a connection only when the peer's executable (`proc_pidpath` of the connection's pid) is the app executable of the bundle the watchdog lives in. So a second copy of the app, such as an Xcode build next to the installed one, can't heartbeat.
+- **Only the app in its own bundle is heard.** The watchdog accepts a connection only when the peer's executable (`proc_pidpath` of the connection's pid) is the app executable of the bundle the watchdog lives in, as that bundle's Info.plist names it (`CFBundleExecutable`). So a second copy of the app, such as an Xcode build next to the installed one, can't heartbeat.
   - A code-signing requirement isn't set, because it is weak under ad-hoc signing. It is worth adding with Developer ID.
   - Even from the app, a heartbeat from another pid never replaces an armed app that hasn't exited. That app keeps the watch until it exits, or until it is killed for missing its own heartbeat.
 - **Crash vs hang.** The watchdog watches the tracked app's process for an exit.
@@ -42,5 +42,11 @@ Not yet checked on hardware:
 - the kill, hang and crash-loop paths with the real LaunchAgent;
 - whether an ad-hoc rebuild needs the watchdog turning on or approving again;
 - whether, after the 2 s kill wait, `createsNewApplicationInstance = false` can hand back the dying instance instead of launching a new one. The grace would then expire and disarm: fail closed, but it strands the agent.
+
+Fixed (2026-11-15) after the first hardware run (2026-11-14). The watchdog started, but the app never armed:
+- **The watchdog refused the real app.** It asked `Bundle` for the app's executable. Inside the app's `Contents/MacOS`, the watchdog's own `Bundle.main` is the app's bundle, and `Bundle(url:)` hands that back, naming the watchdog as the executable. The same wrong executable also gated the hang kill, so a hung app would have counted as exited instead of being killed. The watchdog now reads `CFBundleExecutable` from the bundle's Info.plist, for both, and hears from and kills no one if it's missing.
+- **Each refused heartbeat crashed the app.** XPC calls the error handler on its own queue, and the handler had inherited the main actor, so Swift's runtime isolation check trapped. Every handler the app gives XPC is now `@Sendable`, so none inherits the main actor; those that touch app state hop to it.
+
+The checks above still stand.
 
 `AppleClamshellCausesSleep` reading `Yes` after a watchdog disarm is a diagnostic only, not proof (ADR-0007).

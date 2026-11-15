@@ -28,10 +28,12 @@ public final class WatchdogRunner {
     private var watchedPID: Int32?
     private var timer: (any DispatchSourceTimer)?
 
-    public init(journal: any ArmingJournal, openLidGuard: @escaping () -> (any LidGuard)?, appBundle: URL?) {
+    /// `watchdogExecutable` is the watchdog's own executable; the app is
+    /// found from the bundle around it.
+    public init(journal: any ArmingJournal, openLidGuard: @escaping () -> (any LidGuard)?, watchdogExecutable: URL) {
         self.journal = journal
-        self.appBundle = appBundle
-        appExecutable = appBundle.flatMap { Bundle(url: $0)?.executableURL }
+        appBundle = Self.appBundle(containing: watchdogExecutable)
+        appExecutable = Self.appExecutable(forWatchdogAt: watchdogExecutable)
         lidGuard = WatchdogLidGuard(open: openLidGuard)
         watchdog = Watchdog(journalFound: journal.recordsArming(), at: UptimeClock.now())
     }
@@ -41,7 +43,7 @@ public final class WatchdogRunner {
         let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
         return WatchdogRunner(
             journal: FileArmingJournal.standard(), openLidGuard: { try? ClamshellFlagLidGuard() },
-            appBundle: appBundle(containing: executable))
+            watchdogExecutable: executable)
     }
 
     /// The `.app` around an executable in its `Contents/MacOS`, or nil.
@@ -52,6 +54,25 @@ public final class WatchdogRunner {
         guard macOS.lastPathComponent == "MacOS", contents.lastPathComponent == "Contents", bundle.pathExtension == "app"
         else { return nil }
         return bundle
+    }
+
+    /// The executable an app bundle's Info.plist names, or nil. Read from the
+    /// file, not `Bundle`: the watchdog lives in the app's `Contents/MacOS`,
+    /// so `Bundle(url:)` hands back its own main bundle, whose executable is
+    /// the watchdog.
+    public nonisolated static func appExecutable(inBundle bundle: URL) -> URL? {
+        let contents = bundle.appendingPathComponent("Contents", isDirectory: true)
+        guard let data = try? Data(contentsOf: contents.appendingPathComponent("Info.plist")),
+            let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+            let name = info["CFBundleExecutable"] as? String, !name.isEmpty, !name.contains("/")
+        else { return nil }
+        return contents.appendingPathComponent("MacOS", isDirectory: true).appendingPathComponent(name)
+    }
+
+    /// The app's executable for a watchdog at `executable`: the one named by
+    /// the bundle the watchdog ships in, or nil outside a bundle.
+    public nonisolated static func appExecutable(forWatchdogAt executable: URL) -> URL? {
+        appBundle(containing: executable).flatMap(appExecutable(inBundle:))
     }
 
     /// Whether a process's executable is the app's. Nil on either side never
@@ -75,8 +96,10 @@ public final class WatchdogRunner {
         if !lidGuard.canDisarm {
             Self.logger.error("can't reach macOS power management; heartbeats will say the watchdog can't disarm")
         }
-        if appExecutable == nil {
+        if appBundle == nil {
             Self.logger.error("not inside the app bundle, so it can't hear from or relaunch the app")
+        } else if appExecutable == nil {
+            Self.logger.error("the app bundle's Info.plist names no executable, so it can't hear from the app")
         }
         let delegate = ListenerDelegate(runner: self, appExecutable: appExecutable)
         listenerDelegate = delegate

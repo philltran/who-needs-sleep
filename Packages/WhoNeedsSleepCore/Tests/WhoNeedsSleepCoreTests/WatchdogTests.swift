@@ -337,6 +337,75 @@ struct WatchdogRelaunchTargetTests {
     }
 }
 
+/// The app executable the watchdog hears from and kills: the one the app
+/// bundle's Info.plist names, read from a bundle on disk in a scratch
+/// directory per test. Both executables exist, so a derivation that guesses
+/// one from the bundle's name or layout is caught too. Why `Bundle` can't be
+/// asked (inside the app, the watchdog's `Bundle.main` is the app's bundle
+/// and names the watchdog as its executable) can't be reproduced in-process;
+/// it was confirmed with a probe tool and is a hardware check.
+@Suite("Watchdog's app executable")
+struct WatchdogAppExecutableTests {
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("WatchdogAppExecutableTests-\(UUID().uuidString)", isDirectory: true)
+    var bundle: URL { directory.appendingPathComponent("WhoNeedsSleep.app", isDirectory: true) }
+    var watchdog: URL { bundle.appendingPathComponent("Contents/MacOS/WhoNeedsSleepWatchdog") }
+    var app: URL { bundle.appendingPathComponent("Contents/MacOS/WhoNeedsSleep") }
+
+    /// An app bundle holding the app's and the watchdog's executables and,
+    /// if given, an Info.plist.
+    func makeBundle(infoPlist: [String: String]?) throws {
+        try FileManager.default.createDirectory(
+            at: watchdog.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: watchdog)
+        try Data().write(to: app)
+        if let infoPlist {
+            try PropertyListSerialization.data(fromPropertyList: infoPlist, format: .xml, options: 0)
+                .write(to: bundle.appendingPathComponent("Contents/Info.plist"))
+        }
+    }
+
+    @Test("the app's executable is the one the Info.plist names")
+    func namedByInfoPlist() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try makeBundle(infoPlist: ["CFBundleExecutable": "WhoNeedsSleep", "CFBundlePackageType": "APPL"])
+
+        #expect(WatchdogRunner.appExecutable(inBundle: bundle)?.path == app.path)
+    }
+
+    @Test("the watchdog finds the app's executable from its own path, in the bundle it ships in")
+    func fromWatchdogPath() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try makeBundle(infoPlist: ["CFBundleExecutable": "WhoNeedsSleep", "CFBundlePackageType": "APPL"])
+
+        #expect(WatchdogRunner.appExecutable(forWatchdogAt: watchdog)?.path == app.path)
+    }
+
+    @Test("an Info.plist that names no executable gives no app, so nothing is heard from or killed")
+    func noExecutableNamed() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try makeBundle(infoPlist: ["CFBundlePackageType": "APPL"])
+
+        #expect(WatchdogRunner.appExecutable(inBundle: bundle) == nil)
+    }
+
+    @Test("a bundle with no Info.plist gives no app")
+    func noInfoPlist() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try makeBundle(infoPlist: nil)
+
+        #expect(WatchdogRunner.appExecutable(inBundle: bundle) == nil)
+    }
+
+    @Test("an executable name that's a path gives no app")
+    func pathAsName() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try makeBundle(infoPlist: ["CFBundleExecutable": "../MacOS/WhoNeedsSleep", "CFBundlePackageType": "APPL"])
+
+        #expect(WatchdogRunner.appExecutable(inBundle: bundle) == nil)
+    }
+}
+
 /// The watchdog's hold on its own lid-guard connection: reopened whenever
 /// there's none or it went bad, so a lost connection can't block a disarm.
 @Suite("Watchdog lid guard")
