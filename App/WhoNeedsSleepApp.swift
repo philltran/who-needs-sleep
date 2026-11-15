@@ -49,21 +49,10 @@ struct StatusMenu: View {
             if case .guardCannotConfirm = reason {
                 Text("Relaunch who-needs-sleep to try arming again.")
             }
-            switch model.state.watchdogFix {
-            case .turnOn:
-                Button("Turn On Watchdog") {
-                    model.turnOnWatchdog()
-                }
-            case .openLoginItemsSettings:
-                Button("Open Login Items Settings") {
-                    model.openLoginItemsSettings()
-                }
-            case .turnOnAgain:
-                Button("Turn On Watchdog Again") {
-                    model.turnOnWatchdogAgain()
-                }
-            case nil:
-                EmptyView()
+            if model.turningWatchdogOn {
+                Text("Turning the watchdog on…")
+            } else {
+                watchdogFix
             }
         }
         if model.disarmFailed {
@@ -94,6 +83,26 @@ struct StatusMenu: View {
             NSApplication.shared.terminate(nil)
         }
         .keyboardShortcut("q")
+    }
+
+    /// The button for the watchdog problem the state names, if it has one.
+    @ViewBuilder private var watchdogFix: some View {
+        switch model.state.watchdogFix {
+        case .turnOn:
+            Button("Turn On Watchdog") {
+                model.turnOnWatchdog()
+            }
+        case .openLoginItemsSettings:
+            Button("Open Login Items Settings") {
+                model.openLoginItemsSettings()
+            }
+        case .turnOnAgain:
+            Button("Turn On Watchdog Again") {
+                model.turnOnWatchdogAgain()
+            }
+        case nil:
+            EmptyView()
+        }
     }
 }
 

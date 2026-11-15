@@ -89,13 +89,15 @@ public enum WatchdogProblem: Sendable, Equatable, CustomStringConvertible {
 /// The menu's fix for an unhealthy watchdog. Every one is the user's click;
 /// nothing registers the watchdog on its own.
 public enum WatchdogFix: Sendable, Equatable {
-    /// "Turn On Watchdog": registers it.
+    /// "Turn On Watchdog": registers it, turning it on once more if the new
+    /// watchdog doesn't reply.
     case turnOn
     /// "Open Login Items Settings", to approve it.
     case openLoginItemsSettings
     /// "Turn On Watchdog Again": unregisters and registers it, so macOS pins
-    /// the bundled watchdog. Also offered when it isn't responding, which
-    /// covers a watchdog turned on before identities were recorded.
+    /// the bundled watchdog, likewise once more without a reply. Also offered
+    /// when it isn't responding, which covers a watchdog turned on before
+    /// identities were recorded.
     case turnOnAgain
 }
 

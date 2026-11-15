@@ -14,6 +14,14 @@ public struct WatchdogMonitor: Sendable {
     private var recorded: WatchdogIdentity?
     private var bundled: WatchdogIdentity?
     private var lastReply: WatchdogReply?
+    /// Replies to heartbeats sent before this don't count. Infinite while a
+    /// turn-on flow hasn't registered yet, so none do.
+    private var repliesCountFrom: Uptime = -.infinity
+    /// Whether the watchdog registered last has replied. Unlike the reply
+    /// health is read from, a round reading the registration as not enabled
+    /// doesn't clear it, so a status that lags the register can't trigger a
+    /// needless retry.
+    public private(set) var heardSinceRegistered = false
     /// When the current round's heartbeat went out; nil when none did.
     private var roundStartedAt: Uptime?
 
@@ -32,7 +40,14 @@ public struct WatchdogMonitor: Sendable {
     /// the flag set. Nil when there's no enabled watchdog to send it to.
     public func report(armed: Bool, disarmFailed: Bool) -> Bool? {
         guard registration == .enabled else { return nil }
-        return launchPassed ? armed || disarmFailed : journalFound
+        return heartbeatSays(armed: armed, disarmFailed: disarmFailed)
+    }
+
+    /// What a heartbeat says, whatever registration the last round read. A
+    /// turn-on flow sends it as is, since it has just registered the
+    /// watchdog.
+    public func heartbeatSays(armed: Bool, disarmFailed: Bool) -> Bool {
+        launchPassed ? armed || disarmFailed : journalFound
     }
 
     /// Starts a round with the registration just read, the identity recorded
@@ -43,14 +58,54 @@ public struct WatchdogMonitor: Sendable {
         armed: Bool, disarmFailed: Bool, at now: Uptime
     ) -> Bool? {
         self.registration = registration
+        // A watchdog read as not enabled has stopped, so its replies mustn't
+        // vouch for the next one, as after switching it off and on in Login
+        // Items. A toggle between two rounds isn't seen: its old replies then
+        // count until the reply window passes, as after a crash.
+        if registration != .enabled {
+            lastReply = nil
+        }
         self.recorded = recorded
         self.bundled = bundled
         roundStartedAt = registration == .enabled ? now : nil
         return report(armed: armed, disarmFailed: disarmFailed)
     }
 
-    public mutating func replied(canDisarm: Bool, at now: Uptime) {
+    /// A reply to the heartbeat sent at `sentAt`. Ignored when that heartbeat
+    /// went out before the latest registration, since it may have reached the
+    /// watchdog that registration replaced.
+    public mutating func replied(canDisarm: Bool, heartbeatSentAt sentAt: Uptime, at now: Uptime) {
+        guard sentAt >= repliesCountFrom else { return }
         lastReply = WatchdogReply(at: now, canDisarm: canDisarm)
+        heardSinceRegistered = true
+    }
+
+    /// A turn-on flow is starting, or about to retry, before its unregister
+    /// or register: every reply so far stops counting, and none counts until
+    /// it registers. The old watchdog can still answer, and the record about
+    /// to match the bundled watchdog would otherwise let its replies arm the
+    /// app.
+    public mutating func discardReplies() {
+        lastReply = nil
+        repliesCountFrom = .infinity
+        heardSinceRegistered = false
+    }
+
+    /// The flow just registered the watchdog: only replies to heartbeats sent
+    /// from now on count, so a second registration discards the first's.
+    public mutating func registered(at now: Uptime) {
+        lastReply = nil
+        repliesCountFrom = now
+        heardSinceRegistered = false
+    }
+
+    /// The flow ended. If it never registered, replies to heartbeats sent
+    /// from now on count again, so a failed flow doesn't leave the app deaf
+    /// to the watchdog still registered; earlier ones still don't.
+    public mutating func turnOnEnded(at now: Uptime) {
+        if repliesCountFrom == .infinity {
+            repliesCountFrom = now
+        }
     }
 
     /// The round's health once its reply has arrived or `replyWait` has

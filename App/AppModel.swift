@@ -18,6 +18,8 @@ final class AppModel {
     private(set) var guardFailure: GuardFailure?
     private(set) var watchedAgentsUnreadable = false
     private(set) var displayStayedOn = false
+    /// A "Turn On Watchdog" or "Turn On Watchdog Again" click is running.
+    private(set) var turningWatchdogOn = false
 
     var indicator: MenuBarIndicator {
         MenuBarIndicator(
@@ -37,8 +39,6 @@ final class AppModel {
     @ObservationIgnored private let launchAgent = WatchdogLaunchAgent()
     @ObservationIgnored private let watchdogRegistrar = WatchdogRegistrar(
         service: WatchdogLaunchAgent(), defaults: .standard)
-    /// "Turn On Watchdog Again" is running, so a second click waits for it.
-    @ObservationIgnored private var turningOnAgain = false
     /// The launch pass has run.
     @ObservationIgnored private var launched = false
     /// Opts out of App Nap while armed, so heartbeats and re-applies run on
@@ -128,35 +128,17 @@ final class AppModel {
         reportToWatchdog()
     }
 
-    /// Registers the watchdog's LaunchAgent and records its identity. Only
-    /// ever from the user's "Turn On Watchdog", and only while the state
-    /// still offers it.
+    /// The user's "Turn On Watchdog". The registrar acts only while the
+    /// state it was clicked in still offers it.
     func turnOnWatchdog() {
-        guard state.watchdogFix == .turnOn else {
-            Self.logger.notice("not turning the watchdog on: \(self.state.description, privacy: .public)")
-            return
-        }
-        watchdogRegistrar.turnOn()
-        guard launched else { return }
-        Task { await checkWatchdog() }
+        let clickedIn = state
+        Task { await watchdogRegistrar.turnOn(offeredBy: clickedIn, link: self) }
     }
 
-    /// Unregisters and registers again, so macOS pins the bundled watchdog,
-    /// and records its identity. Only ever from the user's "Turn On Watchdog
-    /// Again", and only while the state still offers it, so a stale menu
-    /// can't unregister the watchdog of an armed app.
+    /// The user's "Turn On Watchdog Again", likewise.
     func turnOnWatchdogAgain() {
-        guard state.watchdogFix == .turnOnAgain, !turningOnAgain else {
-            Self.logger.notice("not turning the watchdog on again: \(self.state.description, privacy: .public)")
-            return
-        }
-        turningOnAgain = true
-        Task {
-            await watchdogRegistrar.turnOnAgain()
-            turningOnAgain = false
-            guard launched else { return }
-            await checkWatchdog()
-        }
+        let clickedIn = state
+        Task { await watchdogRegistrar.turnOnAgain(offeredBy: clickedIn, link: self) }
     }
 
     func openLoginItemsSettings() {
@@ -211,8 +193,9 @@ final class AppModel {
     }
 
     private func sendHeartbeat(armed: Bool) {
+        let sentAt = UptimeClock.now()
         watchdogLink.heartbeat(armed: armed) { [weak self] canDisarm in
-            self?.watchdog.replied(canDisarm: canDisarm, at: UptimeClock.now())
+            self?.watchdog.replied(canDisarm: canDisarm, heartbeatSentAt: sentAt, at: UptimeClock.now())
         }
     }
 
@@ -362,5 +345,37 @@ final class AppModel {
                 armed: self.isArmed, lidClosed: ClamshellFlagLidGuard.readLidClosed(), at: Date())
             self.publish()
         }
+    }
+}
+
+/// A turn-on flow's heartbeats and replies, kept in the watchdog monitor.
+extension AppModel: WatchdogTurnOnLink {
+    func turnOnStarted() {
+        turningWatchdogOn = true
+        watchdog.discardReplies()
+    }
+
+    func discardReplies() {
+        watchdog.discardReplies()
+    }
+
+    func registered() {
+        watchdog.registered(at: UptimeClock.now())
+    }
+
+    func sendHeartbeat() {
+        sendHeartbeat(armed: watchdog.heartbeatSays(armed: isArmed, disarmFailed: armDisarmFailed))
+    }
+
+    var heardSinceRegistered: Bool {
+        watchdog.heardSinceRegistered
+    }
+
+    /// Normal health rounds take over, starting with one now.
+    func turnOnEnded() {
+        turningWatchdogOn = false
+        watchdog.turnOnEnded(at: UptimeClock.now())
+        guard launched else { return }
+        Task { await checkWatchdog() }
     }
 }

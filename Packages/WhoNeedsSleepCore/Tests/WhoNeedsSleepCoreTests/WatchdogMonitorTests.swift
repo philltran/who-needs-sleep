@@ -137,7 +137,217 @@ struct WatchdogMonitorTests {
     }
 }
 
+/// Only replies from the watchdog registered last count. A turn-on flow
+/// unregisters and registers, and the old watchdog's replies must not make
+/// the new one look healthy (the 2026-11-15 hardware run armed for 24 s with
+/// no watchdog running).
+@Suite("Watchdog monitor: replies from before a registration")
+struct WatchdogMonitorRegistrationTests {
+    let now: Uptime = 9_000
+    let rebuilt = WatchdogIdentity.cdhash("9b3d47e0")
+
+    /// A launched monitor whose old watchdog replied 3 s ago, while the
+    /// rebuilt one was bundled and the old identity recorded.
+    func answeredByOldWatchdog() -> WatchdogMonitor {
+        var monitor = WatchdogMonitor(journalFound: false)
+        monitor.launched()
+        _ = monitor.beginRound(
+            registration: .enabled, recorded: .cdhash("5f1c0e2a"), bundled: rebuilt,
+            armed: false, disarmFailed: false, at: now - 3.2)
+        monitor.replied(canDisarm: true, heartbeatSentAt: now - 3.2, at: now - 3)
+        return monitor
+    }
+
+    @Test("after turning on again, the old watchdog's recent reply doesn't count, so it can't arm")
+    func oldReplyAfterTurnOnAgain() {
+        var monitor = answeredByOldWatchdog()
+        #expect(monitor.health(at: now) == .unhealthy(.changedSinceTurnedOn))
+
+        // Unregister, register, record: the record now matches, and no new
+        // watchdog replies.
+        monitor.discardReplies()
+        monitor.registered(at: now + 0.1)
+        _ = monitor.beginRound(
+            registration: .enabled, recorded: rebuilt, bundled: rebuilt, armed: false, disarmFailed: false,
+            at: now + 5)
+
+        let health = monitor.health(at: now + 5 + WatchdogMonitor.replyWait)
+        #expect(health == .unhealthy(.notResponding))
+        let busy = AgentActivity.read([BusyAgent(name: "Claude Code", pid: 48962)])
+        #expect(
+            Policy.decide(PolicySnapshot(agents: busy, watchdog: health ?? .healthy))
+                == .disarmed(.watchdogUnhealthy(.notResponding)))
+    }
+
+    @Test("a reply to a heartbeat sent before registering doesn't count, even arriving after it", arguments: [
+        -1.0,  // before the flow started
+        0.05,  // during the unregister, to the old watchdog
+    ])
+    func lateReplyToEarlierHeartbeat(sentAfterStart: Uptime) {
+        var monitor = answeredByOldWatchdog()
+        monitor.discardReplies()
+        monitor.registered(at: now + 0.1)
+        _ = monitor.beginRound(
+            registration: .enabled, recorded: rebuilt, bundled: rebuilt, armed: false, disarmFailed: false,
+            at: now + 0.2)
+
+        monitor.replied(canDisarm: true, heartbeatSentAt: now + sentAfterStart, at: now + 0.3)
+
+        #expect(!monitor.heardSinceRegistered)
+        #expect(monitor.health(at: now + 0.2 + WatchdogMonitor.replyWait) == .unhealthy(.notResponding))
+    }
+
+    @Test("a reply to a heartbeat sent after registering counts: heard, and healthy")
+    func replyFromNewRegistration() {
+        var monitor = answeredByOldWatchdog()
+        monitor.discardReplies()
+        monitor.registered(at: now + 0.1)
+        #expect(!monitor.heardSinceRegistered)
+
+        monitor.replied(canDisarm: true, heartbeatSentAt: now + 0.2, at: now + 0.25)
+        _ = monitor.beginRound(
+            registration: .enabled, recorded: rebuilt, bundled: rebuilt, armed: false, disarmFailed: false,
+            at: now + 1)
+        monitor.replied(canDisarm: true, heartbeatSentAt: now + 1, at: now + 1.1)
+
+        #expect(monitor.heardSinceRegistered)
+        #expect(monitor.health(at: now + 1.1) == .healthy)
+    }
+
+    @Test("registering again discards the replies from the registration before it")
+    func secondRegistration() {
+        var monitor = answeredByOldWatchdog()
+        monitor.discardReplies()
+        monitor.registered(at: now + 0.1)
+        // Recent enough to count at the health read below, if it still did.
+        monitor.replied(canDisarm: true, heartbeatSentAt: now + 18.9, at: now + 19)
+
+        monitor.registered(at: now + 20)
+
+        #expect(!monitor.heardSinceRegistered)
+        _ = monitor.beginRound(
+            registration: .enabled, recorded: rebuilt, bundled: rebuilt, armed: false, disarmFailed: false,
+            at: now + 20.5)
+        #expect(monitor.health(at: now + 20.5 + WatchdogMonitor.replyWait) == .unhealthy(.notResponding))
+    }
+
+    @Test("between a flow's start and its register, no reply counts, even to a heartbeat sent after the start")
+    func noReplyCountsBeforeRegistering() {
+        var monitor = answeredByOldWatchdog()
+        monitor.discardReplies()
+        _ = monitor.beginRound(
+            registration: .enabled, recorded: rebuilt, bundled: rebuilt, armed: false, disarmFailed: false,
+            at: now + 0.05)
+
+        // The old watchdog, still alive while the unregister completes.
+        monitor.replied(canDisarm: true, heartbeatSentAt: now + 0.05, at: now + 0.1)
+
+        #expect(!monitor.heardSinceRegistered)
+        #expect(monitor.health(at: now + 0.05 + WatchdogMonitor.replyWait) == .unhealthy(.notResponding))
+    }
+
+    /// The retry stops replies counting before its unregister, so a late
+    /// reply from the first registration can't make it healthy meanwhile.
+    @Test("discarding replies before a retry ignores a late reply to the first registration's heartbeat")
+    func retryDiscardsFirstRegistration() {
+        var monitor = answeredByOldWatchdog()
+        monitor.discardReplies()
+        monitor.registered(at: now + 0.1)
+        let heartbeat = now + 18
+
+        monitor.discardReplies()
+        monitor.replied(canDisarm: true, heartbeatSentAt: heartbeat, at: now + 21)
+        _ = monitor.beginRound(
+            registration: .enabled, recorded: rebuilt, bundled: rebuilt, armed: false, disarmFailed: false,
+            at: now + 21)
+
+        #expect(!monitor.heardSinceRegistered)
+        #expect(monitor.health(at: now + 21 + WatchdogMonitor.replyWait) == .unhealthy(.notResponding))
+    }
+
+    @Test("a flow that never registered hears replies again, to heartbeats sent after it ended")
+    func failedFlowHearsAgain() {
+        var monitor = answeredByOldWatchdog()
+        monitor.discardReplies()
+
+        monitor.turnOnEnded(at: now + 1)
+
+        // A late reply to a heartbeat from before the flow still doesn't count.
+        monitor.replied(canDisarm: true, heartbeatSentAt: now - 0.5, at: now + 1.5)
+        _ = monitor.beginRound(
+            registration: .enabled, recorded: .cdhash("5f1c0e2a"), bundled: .cdhash("5f1c0e2a"),
+            armed: false, disarmFailed: false, at: now + 2)
+        #expect(monitor.health(at: now + 2 + WatchdogMonitor.replyWait) == .unhealthy(.notResponding))
+
+        _ = monitor.beginRound(
+            registration: .enabled, recorded: .cdhash("5f1c0e2a"), bundled: .cdhash("5f1c0e2a"),
+            armed: false, disarmFailed: false, at: now + 10)
+        monitor.replied(canDisarm: true, heartbeatSentAt: now + 10, at: now + 10.1)
+        #expect(monitor.health(at: now + 10.1) == .healthy)
+    }
+
+    @Test("a flow that registered keeps counting from its register when it ends")
+    func endedFlowKeepsRegistration() {
+        var monitor = answeredByOldWatchdog()
+        monitor.discardReplies()
+        monitor.registered(at: now + 1)
+
+        monitor.turnOnEnded(at: now + 5)
+        monitor.replied(canDisarm: true, heartbeatSentAt: now + 2, at: now + 5.5)
+
+        #expect(monitor.heardSinceRegistered)
+    }
+
+    @Test("a round reading the registration as not enabled doesn't erase hearing from the new registration")
+    func heardSurvivesLaggingStatus() {
+        var monitor = answeredByOldWatchdog()
+        monitor.discardReplies()
+        monitor.registered(at: now + 0.1)
+        monitor.replied(canDisarm: true, heartbeatSentAt: now + 0.2, at: now + 0.3)
+
+        _ = monitor.beginRound(registration: .notRegistered, armed: false, disarmFailed: false, at: now + 1)
+
+        #expect(monitor.heardSinceRegistered)
+    }
+
+    @Test("a turn-on flow's heartbeat goes out whatever registration the last round read, saying what any heartbeat would", arguments: [
+        (false, false, false, false, true), (true, false, false, false, false),
+        (true, true, false, false, true), (true, false, true, false, true), (true, false, false, true, false),
+    ])
+    func turnOnHeartbeat(launched: Bool, armed: Bool, disarmFailed: Bool, journalFound: Bool, says: Bool) {
+        var monitor = WatchdogMonitor(journalFound: launched ? journalFound : true)
+        if launched { monitor.launched() }
+        _ = monitor.beginRound(registration: .notRegistered, armed: armed, disarmFailed: disarmFailed, at: now)
+
+        #expect(monitor.report(armed: armed, disarmFailed: disarmFailed) == nil)
+        #expect(monitor.heartbeatSays(armed: armed, disarmFailed: disarmFailed) == says)
+    }
+
+    /// Switching the item off and on in Login Items restarts the watchdog
+    /// without a turn-on flow; a reply from before mustn't vouch for the
+    /// restarted one.
+    @Test("replies from before the watchdog stopped being enabled don't count once it's enabled again", arguments: [
+        WatchdogRegistration.requiresApproval, .notRegistered, .notFound,
+    ])
+    func notEnabledDiscardsReplies(registration: WatchdogRegistration) {
+        var monitor = WatchdogMonitor(journalFound: false)
+        monitor.launched()
+        _ = monitor.beginRound(registration: .enabled, armed: false, disarmFailed: false, at: now)
+        monitor.replied(canDisarm: true, heartbeatSentAt: now, at: now + 0.1)
+        _ = monitor.beginRound(registration: registration, armed: false, disarmFailed: false, at: now + 2)
+
+        _ = monitor.beginRound(registration: .enabled, armed: false, disarmFailed: false, at: now + 4)
+
+        #expect(monitor.health(at: now + 4 + WatchdogMonitor.replyWait) == .unhealthy(.notResponding))
+    }
+}
+
 extension WatchdogMonitor {
+    /// A reply to a heartbeat sent just before it arrived.
+    mutating func replied(canDisarm: Bool, at now: Uptime) {
+        replied(canDisarm: canDisarm, heartbeatSentAt: now, at: now)
+    }
+
     /// A round with no identity recorded and none read.
     mutating func beginRound(
         registration: WatchdogRegistration, armed: Bool, disarmFailed: Bool, at now: Uptime

@@ -73,7 +73,24 @@ Once the item had been switched off and on in Login Items, the same run passed A
 That settles the first earlier open check (the kill, hang and crash-loop paths). The check on `createsNewApplicationInstance = false` handing back the dying instance still stands: the watchdog's own relaunches went six for six, but once a manual `open` straight after `kill -9` was swallowed.
 
 Not yet checked on hardware:
-- whether unregistering and registering again from the app re-pins the rebuilt watchdog, as switching it off and on in Login Items did;
+- whether unregistering and registering again from the app re-pins the rebuilt watchdog, as switching it off and on in Login Items did (partly confirmed, below);
 - a build signed with a Team ID surviving a rebuild without turning the watchdog on again.
+
+Fixed (2026-11-15) after the third hardware run, on an ad-hoc build with the identity check. The check worked: the app said the watchdog changed while the old one still answered. But "Turn On Watchdog Again" needed two clicks, and between them the app armed with no watchdog running:
+- **One click works after a failed spawn.** With nothing recorded, launchd had already refused the rebuilt watchdog, and about 10 s later the background task manager refreshed the stored launch item. One click then unregistered and registered, and launchd started the new watchdog. So the button does re-pin once the item has been refreshed.
+- **The first click misses while the old watchdog runs.** `register()` reuses the stored item, and its launch constraint seems to be refreshed only after launchd reports a failed spawn of the new binary, about 10 s later. With the old watchdog still running as the user clicks, nothing has failed yet. So the first register pins the stale constraint, the new watchdog fails to spawn, the item is refreshed, and a second click works. This is inferred from two runs' logs, not documented by Apple.
+- **Old replies armed the app (fail-open).** After that first click, the record matched the bundled watchdog. The old watchdog's last replies, still within 25 s, read as healthy, so the app armed for about 24 s with no watchdog running.
+- **Fix: only replies from the watchdog registered last count.** From the start of a turn-on flow, before its first unregister or register, no earlier reply counts. After each register, only replies to heartbeats sent after it count, so a late reply to an earlier heartbeat is ignored. Until a new reply arrives, the watchdog isn't responding, and the app can't arm.
+  - A flow that ends without registering hears replies again, but only to heartbeats sent after it ended, so it doesn't leave the app deaf to the watchdog still registered.
+  - A round that reads the registration as not enabled drops the replies, as after switching the item off and on in Login Items. A toggle between two rounds isn't seen, so the old replies then count until the 25 s reply window passes, the same bound as after a crash.
+- **Fix: one retry within the click.** After a register, the flow heartbeats every 2 s for up to 20 s, waiting for a reply from the new registration, then waits 1 s more for a reply still in flight. Without one, it logs it and turns the watchdog on once more: unregister (waiting for it to finish), register, record. It retries exactly once, then leaves health to the heartbeat rounds. If that fails too, the menu shows "isn't responding" with the button again.
+  - "Turn On Watchdog" does the same, since the stored item survives an unregister and a stale pin can hit it too.
+  - It retries only while the registration reads as enabled. Needing approval, or not being found, isn't a stale pin, and the menu then offers that problem's own fix.
+  - The retry is decided only when no reply has counted since the register, so the watchdog hasn't been healthy on it and the app hasn't armed on it. Replies stop counting again at that moment, before the retry's unregister, so a late reply landing during the retry can't make it healthy before the retry registers.
+  - Both registers come from the user's single click. Nothing registers at launch or on a timer.
+  - While a flow runs, the menu says "Turning the watchdog on…" instead of offering either button.
+
+Not yet checked on hardware:
+- repeating the failing case with the retry in place: a rebuild installed while the old watchdog runs with an identity recorded, then one click, should recover.
 
 `AppleClamshellCausesSleep` reading `Yes` after a watchdog disarm is a diagnostic only, not proof (ADR-0007).
