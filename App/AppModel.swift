@@ -30,6 +30,15 @@ final class AppModel {
     @ObservationIgnored private let events = ReapplyEventSources()
     @ObservationIgnored private let displayOff = DisplayOffController(display: PmsetDisplayPower())
     @ObservationIgnored private var displayCheckTimer: Task<Void, Never>?
+    @ObservationIgnored private let watchdogLink = WatchdogLink()
+    @ObservationIgnored private var heartbeatTimer: Task<Void, Never>?
+    @ObservationIgnored private var watchdog = WatchdogMonitor(journalFound: true)
+    @ObservationIgnored private var watchdogHealth = WatchdogHealth.unhealthy(.notResponding)
+    /// The launch pass has run.
+    @ObservationIgnored private var launched = false
+    /// Opts out of App Nap while armed, so heartbeats and re-applies run on
+    /// time and a napping app isn't killed as hung.
+    @ObservationIgnored private var armedActivity: (any NSObjectProtocol)?
 
     func start() {
         guard arming == nil else { return }
@@ -52,10 +61,12 @@ final class AppModel {
             watched = []
         }
 
+        let journal = FileArmingJournal.standard()
+        watchdog = WatchdogMonitor(journalFound: journal.recordsArming())
         let controller = ArmingController(
-            lidGuard: lidGuard, keepAwake: IOPMKeepAwakeRequest(name: "who-needs-sleep: armed"),
-            journal: FileArmingJournal.standard())
-        let arming = AgentArming(watched: watched, controller: controller)
+            lidGuard: lidGuard, keepAwake: IOPMKeepAwakeRequest(name: "who-needs-sleep: armed"), journal: journal)
+        // Not healthy until the watchdog has been heard from (fail closed).
+        let arming = AgentArming(watched: watched, controller: controller, watchdog: watchdogHealth)
         self.arming = arming
 
         let unwatched = events.start(
@@ -68,17 +79,24 @@ final class AppModel {
         publish()
 
         loop = Task { [weak self] in
-            var launched = false
             while !Task.isCancelled {
                 let snapshot = await Self.readSnapshot()
                 guard let self, !Task.isCancelled else { return }
-                if launched {
+                if self.launched {
                     arming.update(with: snapshot, at: Date())
                 } else {
+                    // Waits for the watchdog's reply first, so an app it
+                    // relaunched doesn't disarm before hearing back.
+                    let health = await self.watchdogRound()
+                    guard !Task.isCancelled else { return }
+                    self.watchdogHealth = health
+                    Self.logger.notice("watchdog at launch: \(String(describing: health), privacy: .public)")
                     // Launch-time cleanup: resume armed, or clear whatever an
                     // earlier run left behind.
-                    arming.launch(with: snapshot, at: Date())
-                    launched = true
+                    arming.launch(with: snapshot, watchdog: health, at: Date())
+                    self.watchdog.launched()
+                    self.launched = true
+                    self.startHeartbeat()
                 }
                 self.publish()
                 try? await Task.sleep(for: Self.pollInterval)
@@ -90,6 +108,8 @@ final class AppModel {
     func stop() {
         loop?.cancel()
         loop = nil
+        heartbeatTimer?.cancel()
+        heartbeatTimer = nil
         reapplyTimer?.cancel()
         reapplyTimer = nil
         displayCheckTimer?.cancel()
@@ -98,6 +118,86 @@ final class AppModel {
         guard let arming else { return }
         arming.controller.disarmForQuit()
         publish()
+        // Best effort: the watchdog tells a quit from a crash by the cleared
+        // journal, not by this.
+        reportToWatchdog()
+    }
+
+    /// Registers the watchdog's LaunchAgent. Only ever from the user's
+    /// "Turn On Watchdog".
+    func turnOnWatchdog() {
+        do {
+            try WatchdogLaunchAgent.register()
+        } catch {
+            Self.logger.error("couldn't register the watchdog: \(String(describing: error), privacy: .public)")
+        }
+        guard launched else { return }
+        Task { await checkWatchdog() }
+    }
+
+    func openLoginItemsSettings() {
+        WatchdogLaunchAgent.openLoginItemsSettings()
+    }
+
+    /// A heartbeat every 10 s, armed or not, each round re-reading the
+    /// watchdog's health.
+    private func startHeartbeat() {
+        heartbeatTimer?.cancel()
+        heartbeatTimer = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(Watchdog.heartbeatInterval))
+                guard let self, !Task.isCancelled else { return }
+                await self.checkWatchdog()
+            }
+        }
+    }
+
+    private func checkWatchdog() async {
+        let health = await watchdogRound()
+        guard let arming, !Task.isCancelled, health != watchdogHealth else { return }
+        Self.logger.notice("watchdog: \(String(describing: health), privacy: .public)")
+        watchdogHealth = health
+        arming.watchdogHealthChanged(health, at: Date())
+        publish()
+    }
+
+    /// One round: reads the registration, sends the heartbeat the monitor
+    /// says to, and waits (briefly, bounded by the monitor) for the round's
+    /// health.
+    private func watchdogRound() async -> WatchdogHealth {
+        let registration = await Self.readRegistration()
+        if let armed = watchdog.beginRound(
+            registration: registration, armed: isArmed, disarmFailed: armDisarmFailed, at: UptimeClock.now())
+        {
+            sendHeartbeat(armed: armed)
+        }
+        while !Task.isCancelled {
+            if let health = watchdog.health(at: UptimeClock.now()) { return health }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return .unhealthy(.notResponding)
+    }
+
+    /// Tells the watchdog the arming state now, outside a round.
+    private func reportToWatchdog() {
+        if let armed = watchdog.report(armed: isArmed, disarmFailed: armDisarmFailed) {
+            sendHeartbeat(armed: armed)
+        }
+    }
+
+    private func sendHeartbeat(armed: Bool) {
+        watchdogLink.heartbeat(armed: armed) { [weak self] canDisarm in
+            self?.watchdog.replied(canDisarm: canDisarm, at: UptimeClock.now())
+        }
+    }
+
+    private var armDisarmFailed: Bool {
+        arming?.controller.disarmFailed ?? false
+    }
+
+    @concurrent
+    private nonisolated static func readRegistration() async -> WatchdogRegistration {
+        WatchdogLaunchAgent.registration()
     }
 
     private func handle(_ event: ReapplyEventSources.Event) {
@@ -177,7 +277,10 @@ final class AppModel {
         if controller.state != state {
             Self.logger.notice("\(controller.state.description, privacy: .public)")
             state = controller.state
+            // Tell the watchdog at once, rather than at the next heartbeat.
+            if launched { reportToWatchdog() }
         }
+        updateArmedActivity()
         armedSince = controller.armedSince
         disarmFailed = controller.disarmFailed
         guardFailure = controller.guardFailure
@@ -192,6 +295,17 @@ final class AppModel {
         }
         scheduleReapply()
         scheduleDisplayCheck()
+    }
+
+    private func updateArmedActivity() {
+        if isArmed, armedActivity == nil {
+            armedActivity = ProcessInfo.processInfo.beginActivity(
+                options: .userInitiatedAllowingIdleSystemSleep,
+                reason: "Armed: the heartbeat and re-applies must run on time")
+        } else if !isArmed, let activity = armedActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            armedActivity = nil
+        }
     }
 
     /// Sleeps until the controller's next re-apply is due. Rescheduled after

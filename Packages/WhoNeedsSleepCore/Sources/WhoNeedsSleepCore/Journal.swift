@@ -63,3 +63,15 @@ public enum LaunchReconciliation {
         }
     }
 }
+
+extension ArmingJournal {
+    /// Whether the journal says the app armed. One that can't be read counts,
+    /// so callers err towards treating the flag as possibly set.
+    public func recordsArming() -> Bool {
+        do {
+            return try read() != nil
+        } catch {
+            return true
+        }
+    }
+}

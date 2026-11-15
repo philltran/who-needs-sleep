@@ -3,10 +3,14 @@
 public struct PolicySnapshot: Sendable, Equatable {
     public var agents: AgentActivity
     public var guardHealth: GuardHealth
+    /// No default: arming without a healthy watchdog must never be an
+    /// accident.
+    public var watchdog: WatchdogHealth
 
-    public init(agents: AgentActivity, guardHealth: GuardHealth = .ok) {
+    public init(agents: AgentActivity, guardHealth: GuardHealth = .ok, watchdog: WatchdogHealth) {
         self.agents = agents
         self.guardHealth = guardHealth
+        self.watchdog = watchdog
     }
 }
 
@@ -59,6 +63,8 @@ public enum DisarmReason: Sendable, Equatable, CustomStringConvertible {
     case journalUnwritable
     /// Fail closed: the guard can't confirm it keeps the flag set.
     case guardCannotConfirm(CannotConfirmReason)
+    /// No arming without a watchdog that could recover a crash (ADR-0003).
+    case watchdogUnhealthy(WatchdogProblem)
     /// The app quit.
     case quit
     /// Launch found the journal of an earlier run that ended while armed.
@@ -73,6 +79,7 @@ public enum DisarmReason: Sendable, Equatable, CustomStringConvertible {
         case .lidGuardUnavailable: "can't reach macOS power management, so the app can't arm"
         case .journalUnwritable: "couldn't write the arming journal"
         case .guardCannotConfirm(let reason): "can't keep the lid guard armed: \(reason)"
+        case .watchdogUnhealthy(let problem): "\(problem)"
         case .quit: "the app quit"
         case .recoveredAfterCrash: "cleared what an earlier run left armed"
         }
@@ -86,6 +93,10 @@ public enum Policy {
         // agent is busy.
         if case .cannotConfirm(let reason) = snapshot.guardHealth {
             return .disarmed(.guardCannotConfirm(reason))
+        }
+        // Also before the agents, so the user sees it before it matters.
+        if case .unhealthy(let problem) = snapshot.watchdog {
+            return .disarmed(.watchdogUnhealthy(problem))
         }
         switch snapshot.agents {
         case .unreadable:

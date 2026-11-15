@@ -27,7 +27,8 @@ extension DisarmReason {
     /// there was nothing to arm for.
     public var isFailure: Bool {
         switch self {
-        case .guardCannotConfirm, .journalUnwritable, .keepAwakeRequestFailed, .lidGuardFailed, .lidGuardUnavailable:
+        case .guardCannotConfirm, .journalUnwritable, .keepAwakeRequestFailed, .lidGuardFailed, .lidGuardUnavailable,
+            .watchdogUnhealthy:
             true
         case .noBusyAgent, .agentsUnreadable, .quit, .recoveredAfterCrash:
             false

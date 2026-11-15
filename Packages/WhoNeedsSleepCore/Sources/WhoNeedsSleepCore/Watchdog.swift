@@ -1,0 +1,143 @@
+/// Seconds of uptime from a clock that pauses while the Mac sleeps, so a wake
+/// never looks like a missed heartbeat.
+public typealias Uptime = Double
+
+/// The watchdog's state machine (ADR-0003). It watches the app's heartbeat and
+/// relaunches, kills or disarms; it holds no policy.
+public struct Watchdog: Sendable {
+    /// How often the app sends its heartbeat.
+    public static let heartbeatInterval: Uptime = 10
+    /// No heartbeat for this long while armed means the app hung. Two and a
+    /// half intervals, so timer coalescing alone can't trip it.
+    public static let missedHeartbeat: Uptime = 25
+    /// How long a killed app gets to be seen exiting before it's relaunched
+    /// anyway.
+    public static let killWait: Uptime = 2
+    /// How long a relaunched app, or an app the watchdog started without
+    /// hearing, gets to heartbeat before the watchdog disarms.
+    public static let grace: Uptime = 20
+    /// How soon a failed disarm is tried again.
+    public static let disarmRetry: Uptime = 1
+    /// Relaunches allowed within `crashLoopWindow`. The next one due is a
+    /// crash loop, so the watchdog disarms instead.
+    public static let crashLoopLimit = 3
+    public static let crashLoopWindow: Uptime = 5 * 60
+
+    public enum Event: Sendable, Equatable {
+        /// The app's heartbeat. `pid` comes from the connection, not the app.
+        case heartbeat(armed: Bool, pid: Int32)
+        /// The app's process ended. `journalFound` is whether the journal
+        /// still says it armed (or can't be read).
+        case appExited(pid: Int32, journalFound: Bool)
+        /// The timer reached `nextDeadline`, or any other moment.
+        case tick
+        /// The last disarm couldn't clear the flag.
+        case disarmFailed
+    }
+
+    public enum Action: Sendable, Equatable {
+        /// SIGKILL the hung app.
+        case kill(pid: Int32)
+        case relaunch
+        /// Clear the lid-sleep flag, unconditionally (ADR-0007).
+        case disarm
+    }
+
+    private enum State: Sendable {
+        case idle
+        case watching(lastHeartbeat: Uptime)
+        /// The hung app was killed; it's relaunched once it exits.
+        case killing(pid: Int32, since: Uptime)
+        /// Waiting for a heartbeat before disarming.
+        case grace(since: Uptime)
+        case retryingDisarm(since: Uptime)
+    }
+
+    private var state = State.idle
+    /// The app's process, from its latest heartbeat, armed or not; an armed
+    /// one keeps it until it exits. Nil after a relaunch or crash loop until
+    /// the app is heard again, so nothing is relaunched until then. The
+    /// adapter watches this process for its exit.
+    public private(set) var appPID: Int32?
+    /// When recent relaunches happened, for spotting a crash loop.
+    private var relaunches: [Uptime] = []
+
+    /// `journalFound` is whether the journal says the app armed (or can't be
+    /// read): the app may be armed without the watchdog having heard, so it
+    /// gets the grace before the watchdog disarms.
+    public init(journalFound: Bool, at now: Uptime) {
+        if journalFound { state = .grace(since: now) }
+    }
+
+    /// When a tick next has something to do; nil while there's nothing to
+    /// time.
+    public var nextDeadline: Uptime? {
+        switch state {
+        case .idle: nil
+        case .watching(let last): last + Self.missedHeartbeat
+        case .killing(_, let since): since + Self.killWait
+        case .grace(let since): since + Self.grace
+        case .retryingDisarm(let since): since + Self.disarmRetry
+        }
+    }
+
+    public mutating func handle(_ event: Event, at now: Uptime) -> [Action] {
+        switch (event, state) {
+        case (.heartbeat(_, let pid), .killing(let killed, _)) where pid == killed:
+            // Too late: it's being killed.
+            return []
+        case (.heartbeat(_, let pid), .watching) where pid != appPID:
+            // The armed app keeps the watch until it exits or is killed for
+            // missing its own heartbeat (fail closed). A kill that finds it
+            // gone counts as its exit.
+            return []
+        case (.heartbeat(let armed, let pid), _):
+            appPID = pid
+            state = armed ? .watching(lastHeartbeat: now) : .idle
+            return []
+        case (.appExited(let pid, _), .killing(let killed, _)) where pid == killed:
+            return relaunch(at: now)
+        case (.appExited(let pid, let journalFound), _):
+            guard pid == appPID else { return [] }
+            appPID = nil
+            state = .idle
+            // A cleared journal means the app disarmed before it went, whatever
+            // its last heartbeat said; one left behind means it may be armed.
+            return journalFound ? relaunch(at: now) : []
+        case (.tick, _):
+            return tick(at: now)
+        case (.disarmFailed, _):
+            state = .retryingDisarm(since: now)
+            return []
+        }
+    }
+
+    private mutating func tick(at now: Uptime) -> [Action] {
+        guard let deadline = nextDeadline, now >= deadline else { return [] }
+        switch state {
+        case .idle:
+            return []
+        case .watching:
+            guard let pid = appPID else { return relaunch(at: now) }
+            state = .killing(pid: pid, since: now)
+            return [.kill(pid: pid)]
+        case .killing:
+            return relaunch(at: now)
+        case .grace, .retryingDisarm:
+            state = .idle
+            return [.disarm]
+        }
+    }
+
+    private mutating func relaunch(at now: Uptime) -> [Action] {
+        appPID = nil
+        relaunches.removeAll { now - $0 >= Self.crashLoopWindow }
+        guard relaunches.count < Self.crashLoopLimit else {
+            state = .idle
+            return [.disarm]
+        }
+        relaunches.append(now)
+        state = .grace(since: now)
+        return [.relaunch]
+    }
+}

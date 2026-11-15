@@ -101,7 +101,14 @@ The separate companion that keeps watch over the app and, if the app stops respo
 _Avoid_: helper, daemon, backstop
 
 **Heartbeat**:
-The regular signal the app sends the watchdog to prove it is alive while armed.
+The regular signal the app sends the watchdog, armed or not, saying whether it is armed; while armed, it proves the app is alive.
+
+**Healthy watchdog**:
+A watchdog that is registered and enabled, has answered a heartbeat within the last 25 seconds, and can still reach macOS power management to disarm. The app refuses to arm, and disarms, without one.
+
+**Grace**:
+The 20 seconds the app has to send a heartbeat before the watchdog disarms: after the watchdog relaunches it, or when the watchdog starts and finds the journal saying the app armed.
+_Avoid_: hold-off (a watched agent's wait), timeout
 
 **Crash loop**:
 The app failing repeatedly within a short window, after which the watchdog disarms instead of relaunching again.

@@ -49,6 +49,20 @@ struct StatusMenu: View {
             if case .guardCannotConfirm = reason {
                 Text("Relaunch who-needs-sleep to try arming again.")
             }
+            if case .watchdogUnhealthy(let problem) = reason {
+                switch problem {
+                case .notRegistered:
+                    Button("Turn On Watchdog") {
+                        model.turnOnWatchdog()
+                    }
+                case .needsApproval:
+                    Button("Open Login Items Settings") {
+                        model.openLoginItemsSettings()
+                    }
+                case .notResponding, .cannotReachPowerManagement:
+                    EmptyView()
+                }
+            }
         }
         if model.disarmFailed {
             Text("Couldn't clear the lid-sleep flag. Retrying.")

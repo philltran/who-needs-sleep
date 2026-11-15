@@ -22,6 +22,10 @@ struct MenuBarIndicatorTests {
         .keepAwakeRequestFailed,
         .lidGuardFailed,
         .lidGuardUnavailable,
+        .watchdogUnhealthy(.notRegistered),
+        .watchdogUnhealthy(.needsApproval),
+        .watchdogUnhealthy(.notResponding),
+        .watchdogUnhealthy(.cannotReachPowerManagement),
     ])
     func failuresWarn(reason: DisarmReason) {
         #expect(MenuBarIndicator(state: .disarmed(reason), disarmFailed: false, guardFailure: nil, displayStayedOn: false) == .warning)
