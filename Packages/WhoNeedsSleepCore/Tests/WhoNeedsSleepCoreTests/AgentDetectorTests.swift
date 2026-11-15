@@ -156,6 +156,107 @@ struct AgentDetectorTests {
         #expect(detector.busyAgents(in: snapshot, at: Recorded.start) == [])
     }
 
+    @Test("an npm-installed Claude Code running a tool command is busy")
+    func npmToolCommand() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let shell = Recorded.npmClaudeShell(parent: Recorded.npmClaudeCode, command: "sleep 60")
+        let snapshot = SystemSnapshot(
+            processes: [
+                Recorded.npmLoginShell, Recorded.npmClaudeCode, shell,
+                Recorded.process(87396, parent: shell.pid, "/bin/sleep", ["60"]),
+            ],
+            assertions: [])
+
+        #expect(detector.busyAgents(in: snapshot, at: Recorded.start) == [BusyAgent(name: "Claude Code", pid: 82715)])
+    }
+
+    @Test("an npm-installed Claude Code holding its caffeinate request is busy")
+    func npmKeepAwakeRequest() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let snapshot = SystemSnapshot(
+            processes: [
+                Recorded.npmLoginShell, Recorded.npmClaudeCode,
+                Recorded.caffeinate(parent: Recorded.npmClaudeCode, pid: 87681),
+            ],
+            assertions: [PowerAssertion(pid: 87681, type: "PreventUserIdleSystemSleep")])
+
+        #expect(detector.busyAgents(in: snapshot, at: Recorded.start) == [BusyAgent(name: "Claude Code", pid: 82715)])
+    }
+
+    @Test(
+        "an npm-installed Claude Code idle at its prompt stops being busy once its hold-off passes",
+        arguments: [false, true])
+    func npmIdleAfterHoldOff(withMCPServer: Bool) {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let helpers = withMCPServer ? [Recorded.mcpServer(parent: Recorded.npmClaudeCode)] : []
+        let idle = [Recorded.npmLoginShell, Recorded.npmClaudeCode] + helpers
+        let shell = Recorded.npmClaudeShell(parent: Recorded.npmClaudeCode, command: "sleep 60")
+        let working = SystemSnapshot(
+            processes: idle + [
+                Recorded.caffeinate(parent: Recorded.npmClaudeCode, pid: 87286), shell,
+                Recorded.process(87396, parent: shell.pid, "/bin/sleep", ["60"]),
+            ],
+            assertions: [PowerAssertion(pid: 87286, type: "PreventUserIdleSystemSleep")])
+        // Just after the command, its request is renewed with nothing else running.
+        let renewed = SystemSnapshot(
+            processes: idle + [Recorded.caffeinate(parent: Recorded.npmClaudeCode, pid: 87681)],
+            assertions: [PowerAssertion(pid: 87681, type: "PreventUserIdleSystemSleep")])
+        let claudeCode = [BusyAgent(name: "Claude Code", pid: 82715)]
+
+        #expect(detector.busyAgents(in: working, at: Recorded.start) == claudeCode)
+        #expect(detector.busyAgents(in: renewed, at: Recorded.start + 60) == claudeCode)
+        #expect(detector.busyAgents(in: SystemSnapshot(processes: idle, assertions: []), at: Recorded.start + 149) == claudeCode)
+        #expect(detector.busyAgents(in: SystemSnapshot(processes: idle, assertions: []), at: Recorded.start + 151) == [])
+        #expect(detector.busyAgents(in: SystemSnapshot(processes: idle, assertions: []), at: Recorded.start + 600) == [])
+    }
+
+    @Test("the npm fallback launcher's platform binary is Claude Code and the node wrapping it isn't")
+    func npmFallbackLauncher() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let idle = [Recorded.npmLoginShell, Recorded.npmFallbackWrapper, Recorded.npmFallbackClaudeCode]
+        let working = SystemSnapshot(
+            processes: idle + [
+                Recorded.caffeinate(parent: Recorded.npmFallbackClaudeCode, pid: 82802),
+                Recorded.npmClaudeShell(parent: Recorded.npmFallbackClaudeCode, command: "make", pid: 82803),
+            ],
+            assertions: [PowerAssertion(pid: 82802, type: "PreventUserIdleSystemSleep")])
+
+        #expect(detector.busyAgents(in: working, at: Recorded.start) == [BusyAgent(name: "Claude Code", pid: 82801)])
+        #expect(detector.busyAgents(in: SystemSnapshot(processes: idle, assertions: []), at: Recorded.start + 91) == [])
+    }
+
+    @Test("node processes that aren't Claude Code don't count, even with claude in their arguments")
+    func nodeLookalikes() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let node = "\(Recorded.nodeBin)/node"
+        let lookalikes = [
+            Recorded.mcpServer(parent: Recorded.npmLoginShell, pid: 90001),
+            Recorded.process(90002, parent: Recorded.npmLoginShell.pid, node, ["\(Recorded.home)/src/site/node_modules/.bin/vite"]),
+            // Orphans like the ones seen beside the recorded npm install.
+            Recorded.process(
+                90003, parent: 1, node,
+                ["\(Recorded.home)/.claude/plugins/marketplaces/example/scripts/server.mjs", "--claude-session", "abc"]),
+            // The pre-native npm releases' Node-script shape, run through the
+            // `bin/claude` link: deliberately unmatched, since node never
+            // counts (ADR-0009's #22 amendment).
+            Recorded.process(90004, parent: 1, node, ["\(Recorded.nodeBin)/claude"]),
+            Recorded.process(90005, parent: 1, node, ["\(Recorded.npmPackage)/cli-wrapper.cjs"]),
+            // node, and the npm package's binary, inside app bundles.
+            Recorded.process(
+                90006, parent: Recorded.claudeDesktop.pid, "/Applications/Claude.app/Contents/Resources/node/bin/node",
+                ["\(Recorded.home)/Library/Application Support/Claude/extensions/claude-tools/server/index.js"]),
+            Recorded.process(
+                90007, parent: Recorded.claudeDesktop.pid,
+                "/Applications/Claude.app/Contents/Resources/app/node_modules/@anthropic-ai/claude-code/bin/claude.exe"),
+        ]
+        let snapshot = SystemSnapshot(
+            processes: [Recorded.npmLoginShell, Recorded.claudeDesktop] + lookalikes
+                + lookalikes.map { Recorded.claudeShell(parent: $0, command: "make", pid: $0.pid + 100) },
+            assertions: lookalikes.map { PowerAssertion(pid: $0.pid, type: "PreventUserIdleSystemSleep") })
+
+        #expect(detector.busyAgents(in: snapshot, at: Recorded.start) == [])
+    }
+
     @Test("Codex running a bare tool command under its app-server is busy with no request")
     func codexBareCommand() {
         var detector = AgentDetector(watched: WatchedAgent.defaults)

@@ -2,8 +2,8 @@ import Foundation
 import WhoNeedsSleepCore
 
 /// Process shapes recorded on the dev Macs (#3 tests 7 and 7b, and live
-/// `ps`/`lsof` captures for issue #7), with home directories replaced by
-/// `/Users/dev` and temporary paths shortened.
+/// `ps`/`lsof` captures for issues #7 and #22), with home directories replaced
+/// by `/Users/dev` and temporary paths shortened.
 enum Recorded {
     static let start = Date(timeIntervalSince1970: 1_800_000_000)
     static let home = "/Users/dev"
@@ -43,6 +43,42 @@ enum Recorded {
             pid, parent: parent.pid, "\(home)/.nvm/versions/node/v24.14.1/bin/node",
             ["\(home)/.nvm/versions/node/v24.14.1/bin/npm", "exec", "@shopify/dev-mcp@1.17.0"])
     }
+
+    // MARK: Claude Code installed with npm (issue #22, 2.1.325)
+
+    static let nodeBin = "\(home)/.nvm/versions/node/v24.14.1/bin"
+    static let npmPackage = "\(home)/.nvm/versions/node/v24.14.1/lib/node_modules/@anthropic-ai/claude-code"
+
+    static let npmLoginShell = process(56802, parent: 56801, "/bin/zsh")
+
+    /// The package's native binary. Its `argv[0]` is the `bin/claude` link it
+    /// was launched through, so it has no other arguments.
+    static let npmClaudeCode = process(82715, parent: npmLoginShell.pid, "\(npmPackage)/bin/claude.exe")
+
+    /// The recorded tool command shell, with its full shell-snapshot preamble.
+    static func npmClaudeShell(parent: ProcessRecord, command: String, pid: Int32 = 87395) -> ProcessRecord {
+        process(
+            pid, parent: parent.pid, "/bin/zsh",
+            [
+                "-c",
+                "source \(home)/.claude/shell-snapshots/snapshot-zsh-1794700181036-rrjxqo.sh 2>/dev/null || true"
+                    + " && \\builtin setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL NO_BRACE_CCL NO_MAGIC_EQUAL_SUBST 2>/dev/null || true"
+                    + " && { \\builtin unalias -- 'which'; \\builtin unset -f -- 'which'; } >/dev/null 2>&1 || true"
+                    + " && { \\builtin unalias -- 'unsetenv'; \\builtin unset -f -- 'unsetenv'; } >/dev/null 2>&1 || true"
+                    + " && eval '\(command)' < /dev/null && pwd -P >| /tmp/claude-44eb-cwd",
+            ])
+    }
+
+    /// The package's fallback launcher, used when npm skipped its install
+    /// script: `node` runs `cli-wrapper.cjs`, which starts the platform binary
+    /// as its child. Started through the `bin/claude` link's shebang, node's
+    /// argument is likely the link's path, `…/bin/claude`, rather than
+    /// `…/cli-wrapper.cjs`; neither form matches. Read from the installed
+    /// wrapper, not recorded.
+    static let npmFallbackWrapper = process(82800, parent: npmLoginShell.pid, "\(nodeBin)/node", ["\(npmPackage)/cli-wrapper.cjs"])
+
+    static let npmFallbackClaudeCode = process(
+        82801, parent: npmFallbackWrapper.pid, "\(npmPackage)/node_modules/@anthropic-ai/claude-code-darwin-arm64/claude")
 
     // MARK: Codex (#3 test 7b, Codex CLI 0.167.0 updating itself to 0.169.0)
 

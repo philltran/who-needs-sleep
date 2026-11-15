@@ -80,11 +80,16 @@ extension WatchedAgent {
 
     public static let claudeCode = WatchedAgent(
         name: "Claude Code",
-        // The native installer names its binary after the version; other
-        // installs run a binary named `claude`. The desktop app's embedded copy
+        // The native installer names its binary after the version, and the npm
+        // package's is `bin/claude.exe`. Other installs run a binary named
+        // `claude`, as does the npm package's fallback launcher; the `node`
+        // running that launcher never matches. The desktop app's embedded copy
         // sits inside a bundle, so it is left out.
         process: ProcessPattern(
-            executablePaths: ["*/.local/share/claude/versions/*", "*/claude"],
+            executablePaths: [
+                "*/.local/share/claude/versions/*", "*/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+                "*/claude",
+            ],
             excludedExecutablePaths: ["*.app/*"]),
         commandSignature: .namedCommands(commands: [
             ProcessPattern(executablePaths: ["*/sh", "*/bash", "*/zsh"], requiredArguments: ["-c"])
