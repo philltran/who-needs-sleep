@@ -74,7 +74,7 @@ That settles the first earlier open check (the kill, hang and crash-loop paths).
 
 Not yet checked on hardware:
 - whether unregistering and registering again from the app re-pins the rebuilt watchdog, as switching it off and on in Login Items did (confirmed, below, with one retry);
-- a build signed with a Team ID surviving a rebuild without turning the watchdog on again.
+- a build signed with a Team ID surviving a rebuild without turning the watchdog on again (confirmed, below).
 
 Fixed (2026-11-15) after the third hardware run, on an ad-hoc build with the identity check. The check worked: the app said the watchdog changed while the old one still answered. But "Turn On Watchdog Again" needed two clicks, and between them the app armed with no watchdog running:
 - **One click works after a failed spawn.** With nothing recorded, launchd had already refused the rebuilt watchdog, and about 10 s later the background task manager refreshed the stored launch item. One click then unregistered and registered, and launchd started the new watchdog. So the button does re-pin once the item has been refreshed.
@@ -91,5 +91,7 @@ Fixed (2026-11-15) after the third hardware run, on an ad-hoc build with the ide
   - While a flow runs, the menu says "Turning the watchdog on…" instead of offering either button.
 
 Checked on hardware (2026-11-15), with the retry in place: one click recovered the failing case. With the old watchdog running and its identity recorded, a rebuild was installed and "Turn On Watchdog Again" clicked once. launchd refused the first registration (the stale pin), and the item was refreshed about 10 s later. The retry, about 21 s after the click, started the new watchdog, and the app was healthy and armed about 2 s after that. It stayed disarmed from the click until the new watchdog's first reply.
+
+Checked on hardware (2026-11-15): a build signed with a Team ID survives a rebuild. A Developer ID signing identity was set in the local xcconfig. On the first signed install, the app said the watchdog changed (a code hash before, a team now). One click, through the retry, recorded the team and signing identifier. A second signed build (a new code hash, the same team and identifier) was then installed. The app was healthy and armed at launch with no click. When launchd was made to restart the watchdog, it started the rebuilt binary with no launch-constraint violation, and the app stayed healthy throughout.
 
 `AppleClamshellCausesSleep` reading `Yes` after a watchdog disarm is a diagnostic only, not proof (ADR-0007).
