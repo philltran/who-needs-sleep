@@ -73,7 +73,7 @@ Once the item had been switched off and on in Login Items, the same run passed A
 That settles the first earlier open check (the kill, hang and crash-loop paths). The check on `createsNewApplicationInstance = false` handing back the dying instance still stands: the watchdog's own relaunches went six for six, but once a manual `open` straight after `kill -9` was swallowed.
 
 Not yet checked on hardware:
-- whether unregistering and registering again from the app re-pins the rebuilt watchdog, as switching it off and on in Login Items did (partly confirmed, below);
+- whether unregistering and registering again from the app re-pins the rebuilt watchdog, as switching it off and on in Login Items did (confirmed, below, with one retry);
 - a build signed with a Team ID surviving a rebuild without turning the watchdog on again.
 
 Fixed (2026-11-15) after the third hardware run, on an ad-hoc build with the identity check. The check worked: the app said the watchdog changed while the old one still answered. But "Turn On Watchdog Again" needed two clicks, and between them the app armed with no watchdog running:
@@ -90,7 +90,6 @@ Fixed (2026-11-15) after the third hardware run, on an ad-hoc build with the ide
   - Both registers come from the user's single click. Nothing registers at launch or on a timer.
   - While a flow runs, the menu says "Turning the watchdog on…" instead of offering either button.
 
-Not yet checked on hardware:
-- repeating the failing case with the retry in place: a rebuild installed while the old watchdog runs with an identity recorded, then one click, should recover.
+Checked on hardware (2026-11-15), with the retry in place: one click recovered the failing case. With the old watchdog running and its identity recorded, a rebuild was installed and "Turn On Watchdog Again" clicked once. launchd refused the first registration (the stale pin), and the item was refreshed about 10 s later. The retry, about 21 s after the click, started the new watchdog, and the app was healthy and armed about 2 s after that. It stayed disarmed from the click until the new watchdog's first reply.
 
 `AppleClamshellCausesSleep` reading `Yes` after a watchdog disarm is a diagnostic only, not proof (ADR-0007).
