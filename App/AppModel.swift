@@ -3,8 +3,9 @@ import Observation
 import os
 import WhoNeedsSleepCore
 
-/// Polls the system and drives the core's agent-armed path. All decisions live
-/// in `WhoNeedsSleepCore`; this only schedules them and publishes the result.
+/// Polls the system and drives the core's arming path, agent-armed or manual
+/// override. All decisions live in `WhoNeedsSleepCore`; this only schedules
+/// them, passes on the user's choices and publishes the result.
 @MainActor
 @Observable
 final class AppModel {
@@ -14,6 +15,8 @@ final class AppModel {
 
     private(set) var state: Decision = .disarmed(.noBusyAgent)
     private(set) var armedSince: Date?
+    /// The manual override, while it still arms, even behind a busy agent.
+    private(set) var override: ManualOverride?
     private(set) var disarmFailed = false
     private(set) var guardFailure: GuardFailure?
     private(set) var watchedAgentsUnreadable = false
@@ -71,7 +74,8 @@ final class AppModel {
         let controller = ArmingController(
             lidGuard: lidGuard, keepAwake: IOPMKeepAwakeRequest(name: "who-needs-sleep: armed"), journal: journal)
         // Not healthy until the watchdog has been heard from (fail closed).
-        let arming = AgentArming(watched: watched, controller: controller, watchdog: watchdogHealth)
+        let arming = AgentArming(
+            watched: watched, controller: controller, watchdog: watchdogHealth, bootTime: SysctlBootTime())
         self.arming = arming
 
         let unwatched = events.start(
@@ -139,6 +143,24 @@ final class AppModel {
     func turnOnWatchdogAgain() {
         let clickedIn = state
         Task { await watchdogRegistrar.turnOnAgain(offeredBy: clickedIn, link: self) }
+    }
+
+    /// The user's "Keep Awake Manually" for `duration`, or until they turn it
+    /// off when nil.
+    func keepAwakeManually(for duration: TimeInterval?) {
+        guard let arming else { return }
+        let length = duration.map { "for \(Int($0)) s" } ?? "until turned off"
+        Self.logger.notice("manual override chosen \(length, privacy: .public)")
+        arming.startOverride(for: duration, at: Date())
+        publish()
+    }
+
+    /// The user's "Disarm".
+    func disarm() {
+        guard let arming else { return }
+        Self.logger.notice("disarm chosen")
+        arming.disarmManually(at: Date())
+        publish()
     }
 
     func openLoginItemsSettings() {
@@ -292,6 +314,7 @@ final class AppModel {
         }
         updateArmedActivity()
         armedSince = controller.armedSince
+        override = arming.activeOverride(at: Date())
         disarmFailed = controller.disarmFailed
         guardFailure = controller.guardFailure
         if case .disarmed = controller.state {

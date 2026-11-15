@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import WhoNeedsSleepCore
 
@@ -175,7 +176,7 @@ struct WatchdogMonitorRegistrationTests {
         #expect(health == .unhealthy(.notResponding))
         let busy = AgentActivity.read([BusyAgent(name: "Claude Code", pid: 48962)])
         #expect(
-            Policy.decide(PolicySnapshot(agents: busy, watchdog: health ?? .healthy))
+            Policy.decide(PolicySnapshot(agents: busy, watchdog: health ?? .healthy, now: Date(timeIntervalSince1970: 1_800_000_000)))
                 == .disarmed(.watchdogUnhealthy(.notResponding)))
     }
 

@@ -207,7 +207,7 @@ struct ReapplyHealthPolicyTests {
         arming = AgentArming(
             watched: WatchedAgent.defaults,
             controller: ArmingController(lidGuard: lidGuard, keepAwake: FakeKeepAwake(calls), journal: FakeJournal(calls)),
-            watchdog: .healthy)
+            watchdog: .healthy, bootTime: FakeBootTime(booted: Recorded.start - 86400))
         arming.update(
             with: SystemSnapshot(
                 processes: [

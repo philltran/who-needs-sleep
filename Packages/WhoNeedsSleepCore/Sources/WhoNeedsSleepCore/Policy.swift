@@ -1,17 +1,44 @@
-/// Everything Policy decides from. Later slices add power, battery, thermal,
-/// lid and override inputs.
+import Foundation
+
+/// Everything Policy decides from. Later slices add power, battery, thermal
+/// and lid inputs.
 public struct PolicySnapshot: Sendable, Equatable {
     public var agents: AgentActivity
     public var guardHealth: GuardHealth
     /// No default: arming without a healthy watchdog must never be an
     /// accident.
     public var watchdog: WatchdogHealth
+    /// The manual override the user last chose, kept after it expires so
+    /// the disarm reason says so.
+    public var override: ManualOverride?
+    /// Set from the user's "Disarm" until the app next arms.
+    public var userDisarm: UserDisarm?
+    /// No default: an override must never outlast its end because a caller
+    /// forgot the time.
+    public var now: Date
 
-    public init(agents: AgentActivity, guardHealth: GuardHealth = .ok, watchdog: WatchdogHealth) {
+    public init(
+        agents: AgentActivity, guardHealth: GuardHealth = .ok, watchdog: WatchdogHealth,
+        override: ManualOverride? = nil, userDisarm: UserDisarm? = nil, now: Date
+    ) {
         self.agents = agents
         self.guardHealth = guardHealth
         self.watchdog = watchdog
+        self.override = override
+        self.userDisarm = userDisarm
+        self.now = now
     }
+}
+
+/// Where the user's "Disarm" stands. Without it, the next reading would arm
+/// again for an agent that's still busy.
+public enum UserDisarm: Sendable, Equatable {
+    /// No reading since the disarm has shown every watched agent idle, so a
+    /// busy agent doesn't arm.
+    case suppressingAgents
+    /// A reading has shown no busy agent since, so the next busy stretch
+    /// arms; until then "you disarmed" stays the reason.
+    case agentsAllowed
 }
 
 /// What AgentDetector could see.
@@ -39,10 +66,15 @@ public enum Decision: Sendable, Equatable, CustomStringConvertible {
 public enum ArmingReason: Sendable, Equatable, Codable, CustomStringConvertible {
     /// A watched agent is busy.
     case agent(name: String, pid: Int32)
+    /// The user chose to keep the Mac armed until `until`, or until they turn
+    /// it off when nil.
+    case manualOverride(until: Date?)
 
     public var description: String {
         switch self {
         case .agent(let name, let pid): "agent-armed: \(name) (\(pid))"
+        case .manualOverride(let end?): "manual override until \(end.clockTime)"
+        case .manualOverride(nil): "manual override until you turn it off"
         }
     }
 }
@@ -50,6 +82,10 @@ public enum ArmingReason: Sendable, Equatable, Codable, CustomStringConvertible 
 /// Why the app is disarmed.
 public enum DisarmReason: Sendable, Equatable, CustomStringConvertible {
     case noBusyAgent
+    /// The manual override reached the end the user chose.
+    case overrideExpired(at: Date)
+    /// The user chose "Disarm".
+    case userDisarmed
     /// Fail closed: agent activity couldn't be read.
     case agentsUnreadable
     /// The app's own keep-awake request couldn't be created, so it didn't arm.
@@ -73,6 +109,8 @@ public enum DisarmReason: Sendable, Equatable, CustomStringConvertible {
     public var description: String {
         switch self {
         case .noBusyAgent: "no watched agent is busy"
+        case .overrideExpired(let end): "manual override ended at \(end.clockTime)"
+        case .userDisarmed: "you disarmed"
         case .agentsUnreadable: "can't read which agents are running"
         case .keepAwakeRequestFailed: "couldn't create the app's keep-awake request"
         case .lidGuardFailed: "couldn't set the lid-sleep flag"
@@ -98,12 +136,19 @@ public enum Policy {
         if case .unhealthy(let problem) = snapshot.watchdog {
             return .disarmed(.watchdogUnhealthy(problem))
         }
-        switch snapshot.agents {
-        case .unreadable:
-            return .disarmed(.agentsUnreadable)
-        case .read(let busy):
-            guard let first = busy.first else { return .disarmed(.noBusyAgent) }
+        // A busy agent outranks the override, so hotspot failover still runs
+        // for it; the override takes over with no gap when the agent finishes.
+        if case .read(let busy) = snapshot.agents, let first = busy.first, snapshot.userDisarm != .suppressingAgents {
             return .armed(.agent(name: first.name, pid: first.pid))
         }
+        if let override = snapshot.override, override.isActive(at: snapshot.now) {
+            return .armed(.manualOverride(until: override.end))
+        }
+        guard case .read = snapshot.agents else { return .disarmed(.agentsUnreadable) }
+        // A manual disarm ends the override, so one that's here was chosen
+        // after it and is the newer reason.
+        if let end = snapshot.override?.end { return .disarmed(.overrideExpired(at: end)) }
+        if snapshot.userDisarm != nil { return .disarmed(.userDisarmed) }
+        return .disarmed(.noBusyAgent)
     }
 }

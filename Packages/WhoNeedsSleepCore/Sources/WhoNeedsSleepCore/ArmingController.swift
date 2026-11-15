@@ -63,6 +63,8 @@ public final class ArmingController {
     private var flagMayBeSet = false
     /// True from a journal write (or launch) until the journal is cleared.
     private var journalMayExist = false
+    /// The last entry written, or found at launch.
+    private var journaled: JournalEntry?
     private var pendingBurst: [Date] = []
     private var nextBackstop: Date?
     /// The last re-apply event or timer tick while armed, for spotting a wake.
@@ -77,33 +79,47 @@ public final class ArmingController {
         self.journal = journal
     }
 
-    public func apply(_ decision: Decision, at now: Date) {
+    /// `override` is the manual override that hasn't ended, journaled even
+    /// while a busy agent is the reason.
+    public func apply(_ decision: Decision, override: ManualOverride? = nil, at now: Date) {
         switch decision {
         case .armed(let reason):
-            arm(reason, at: now)
+            arm(reason, override: override, at: now)
         case .disarmed(let reason):
             disarm(reason)
         }
     }
 
+    /// What an earlier run left in the journal, read at launch before the
+    /// first decision, since an override in it can be the arming reason.
+    public func readJournalAtLaunch() -> LaunchJournal {
+        do {
+            return try journal.read().map(LaunchJournal.found) ?? .empty
+        } catch {
+            return .unreadable
+        }
+    }
+
+    /// Launch-time cleanup for a decision that doesn't need the journal.
+    public func launch(_ decision: Decision, at now: Date) {
+        launch(decision, journal: readJournalAtLaunch(), at: now)
+    }
+
     /// Launch-time cleanup (ADR-0007), from the first decision and whatever
-    /// an earlier run left in the journal. Disarming here clears the flag
+    /// an earlier run left in the journal (`stale`, from
+    /// `readJournalAtLaunch()`). Disarming here clears the flag
     /// unconditionally, in case an earlier run crashed while armed; clearing
     /// a flag that isn't set changes nothing.
-    public func launch(_ decision: Decision, at now: Date) {
-        let stale: LaunchJournal
-        do {
-            stale = try journal.read().map(LaunchJournal.found) ?? .empty
-        } catch {
-            stale = .unreadable
-        }
+    public func launch(_ decision: Decision, override: ManualOverride? = nil, journal stale: LaunchJournal, at now: Date) {
         // An earlier run may have left the flag set either way.
         flagMayBeSet = true
         journalMayExist = true
+        // So a clear that fails can still take an override out of it.
+        if case .found(let entry) = stale { journaled = entry }
         switch LaunchReconciliation.decide(journal: stale, decision: decision, at: now) {
         case .arm(let reason, let since):
             armedSince = since
-            arm(reason, at: now)
+            arm(reason, override: override, at: now)
         case .disarm(let reason):
             disarm(reason)
         }
@@ -171,14 +187,16 @@ public final class ArmingController {
         disarm(.quit)
     }
 
-    private func arm(_ reason: ArmingReason, at now: Date) {
+    private func arm(_ reason: ArmingReason, override: ManualOverride?, at now: Date) {
         if case .armed = state {
-            // Already armed: the schedule re-applies, so only a new reason
-            // needs recording.
-            if state != .armed(reason), record(reason, at: now) { state = .armed(reason) }
+            // Already armed: the schedule re-applies, so only a new reason or
+            // override needs recording.
+            if state != .armed(reason) || override != journaled?.override, record(reason, override: override, at: now) {
+                state = .armed(reason)
+            }
             return
         }
-        guard record(reason, at: now) else { return }
+        guard record(reason, override: override, at: now) else { return }
         if !holdsRequest {
             guard keepAwake.acquire() else {
                 disarm(.keepAwakeRequestFailed)
@@ -201,14 +219,16 @@ public final class ArmingController {
 
     /// Writes the journal; if it can't, disarms (fail closed).
     @discardableResult
-    private func record(_ reason: ArmingReason, at now: Date) -> Bool {
+    private func record(_ reason: ArmingReason, override: ManualOverride?, at now: Date) -> Bool {
+        let entry = JournalEntry(armedAt: armedSince ?? now, reason: reason, expectedEnd: reason.end, override: override)
         do {
-            try journal.write(JournalEntry(armedAt: armedSince ?? now, reason: reason))
+            try journal.write(entry)
         } catch {
             disarm(.journalUnwritable)
             return false
         }
         journalMayExist = true
+        journaled = entry
         return true
     }
 
@@ -249,13 +269,39 @@ public final class ArmingController {
             do {
                 try journal.clear()
                 journalMayExist = false
+                journaled = nil
             } catch {
                 // A journal left behind only makes the next launch disarm,
                 // which it does anyway, so the clear is retried, not fatal.
                 Self.logger.error("couldn't clear the arming journal: \(String(describing: error), privacy: .public)")
+                forgetJournaledOverride()
             }
         }
         armedSince = nil
         state = .disarmed(reason)
+    }
+
+    /// A journaled override would resume at the next launch, so one that
+    /// can't be cleared is written out of the entry instead (fail closed).
+    private func forgetJournaledOverride() {
+        guard var entry = journaled, entry.override != nil else { return }
+        entry.override = nil
+        do {
+            try journal.write(entry)
+            journaled = entry
+        } catch {
+            Self.logger.error("couldn't remove the manual override from the arming journal either")
+        }
+    }
+}
+
+extension ArmingReason {
+    /// When arming for this reason ends on its own; nil while it lasts as
+    /// long as its reason.
+    var end: Date? {
+        switch self {
+        case .agent: nil
+        case .manualOverride(let end): end
+        }
     }
 }

@@ -1,12 +1,15 @@
+import Foundation
 import Testing
 import WhoNeedsSleepCore
 
 /// The Policy seam: a snapshot in, a decision with its reason out.
 @Suite("Policy")
 struct PolicyTests {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+
     @Test("a busy watched agent arms, naming the agent and its pid")
     func busyAgentArms() {
-        let decision = Policy.decide(PolicySnapshot(agents: .read([BusyAgent(name: "Claude Code", pid: 48962)]), watchdog: .healthy))
+        let decision = Policy.decide(PolicySnapshot(agents: .read([BusyAgent(name: "Claude Code", pid: 48962)]), watchdog: .healthy, now: now))
 
         #expect(decision == .armed(.agent(name: "Claude Code", pid: 48962)))
         #expect(decision.description == "agent-armed: Claude Code (48962)")
@@ -16,12 +19,12 @@ struct PolicyTests {
     func firstBusyAgentIsTheReason() {
         let busy = [BusyAgent(name: "Codex", pid: 81000), BusyAgent(name: "Claude Code", pid: 48962)]
 
-        #expect(Policy.decide(PolicySnapshot(agents: .read(busy), watchdog: .healthy)) == .armed(.agent(name: "Codex", pid: 81000)))
+        #expect(Policy.decide(PolicySnapshot(agents: .read(busy), watchdog: .healthy, now: now)) == .armed(.agent(name: "Codex", pid: 81000)))
     }
 
     @Test("no busy watched agent disarms")
     func noBusyAgentDisarms() {
-        let decision = Policy.decide(PolicySnapshot(agents: .read([]), watchdog: .healthy))
+        let decision = Policy.decide(PolicySnapshot(agents: .read([]), watchdog: .healthy, now: now))
 
         #expect(decision == .disarmed(.noBusyAgent))
         #expect(decision.description == "disarmed: no watched agent is busy")
@@ -29,7 +32,7 @@ struct PolicyTests {
 
     @Test("agent activity that can't be read disarms (fail closed)")
     func unreadableAgentsDisarm() {
-        let decision = Policy.decide(PolicySnapshot(agents: .unreadable, watchdog: .healthy))
+        let decision = Policy.decide(PolicySnapshot(agents: .unreadable, watchdog: .healthy, now: now))
 
         #expect(decision == .disarmed(.agentsUnreadable))
         #expect(decision.description == "disarmed: can't read which agents are running")
@@ -39,7 +42,7 @@ struct PolicyTests {
     func unconfirmedGuardDisarms() {
         let busy = AgentActivity.read([BusyAgent(name: "Claude Code", pid: 48962)])
 
-        let decision = Policy.decide(PolicySnapshot(agents: busy, guardHealth: .cannotConfirm(.reapplyFailed), watchdog: .healthy))
+        let decision = Policy.decide(PolicySnapshot(agents: busy, guardHealth: .cannotConfirm(.reapplyFailed), watchdog: .healthy, now: now))
 
         #expect(decision == .disarmed(.guardCannotConfirm(.reapplyFailed)))
         #expect(
@@ -52,7 +55,7 @@ struct PolicyTests {
         let decision = Policy.decide(
             PolicySnapshot(
                 agents: .read([]), guardHealth: .cannotConfirm(.eventSourceUnregistered("display changes")),
-                watchdog: .healthy))
+                watchdog: .healthy, now: now))
 
         #expect(decision == .disarmed(.guardCannotConfirm(.eventSourceUnregistered("display changes"))))
         #expect(decision.description == "disarmed: can't keep the lid guard armed: couldn't watch for display changes")
@@ -76,7 +79,7 @@ struct PolicyTests {
     func unhealthyWatchdogDisarms(problem: WatchdogProblem, wording: String) {
         let busy = AgentActivity.read([BusyAgent(name: "Claude Code", pid: 48962)])
 
-        let decision = Policy.decide(PolicySnapshot(agents: busy, watchdog: .unhealthy(problem)))
+        let decision = Policy.decide(PolicySnapshot(agents: busy, watchdog: .unhealthy(problem), now: now))
 
         #expect(decision == .disarmed(.watchdogUnhealthy(problem)))
         #expect(decision.description == wording)
@@ -84,14 +87,14 @@ struct PolicyTests {
 
     @Test("an unhealthy watchdog is the disarm reason even when no agent is busy, so it shows")
     func unhealthyWatchdogOutranksIdleAgents() {
-        let decision = Policy.decide(PolicySnapshot(agents: .read([]), watchdog: .unhealthy(.notRegistered)))
+        let decision = Policy.decide(PolicySnapshot(agents: .read([]), watchdog: .unhealthy(.notRegistered), now: now))
 
         #expect(decision == .disarmed(.watchdogUnhealthy(.notRegistered)))
     }
 
     @Test("an unhealthy watchdog outranks unreadable agents")
     func unhealthyWatchdogOutranksUnreadableAgents() {
-        let decision = Policy.decide(PolicySnapshot(agents: .unreadable, watchdog: .unhealthy(.notResponding)))
+        let decision = Policy.decide(PolicySnapshot(agents: .unreadable, watchdog: .unhealthy(.notResponding), now: now))
 
         #expect(decision == .disarmed(.watchdogUnhealthy(.notResponding)))
     }
@@ -100,7 +103,7 @@ struct PolicyTests {
     func unconfirmedGuardOutranksWatchdog() {
         let decision = Policy.decide(
             PolicySnapshot(
-                agents: .read([]), guardHealth: .cannotConfirm(.connectionLost), watchdog: .unhealthy(.notRegistered)))
+                agents: .read([]), guardHealth: .cannotConfirm(.connectionLost), watchdog: .unhealthy(.notRegistered), now: now))
 
         #expect(decision == .disarmed(.guardCannotConfirm(.connectionLost)))
     }

@@ -44,4 +44,29 @@ struct FileArmingJournalTests {
 
         #expect(throws: JournalError.unreadable) { try journal.read() }
     }
+
+    @Test("a manual override round-trips, with or without an end")
+    func overrideRoundTrip() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let end = Date(timeIntervalSince1970: 1_800_003_600)
+        let timed = JournalEntry(
+            armedAt: entry.armedAt, reason: .manualOverride(until: end), expectedEnd: end,
+            override: ManualOverride(until: end))
+        let untilOff = JournalEntry(armedAt: entry.armedAt, reason: entry.reason, override: ManualOverride(until: nil))
+
+        try journal.write(timed)
+        #expect(try journal.read() == timed)
+        try journal.write(untilOff)
+        #expect(try journal.read() == untilOff)
+    }
+
+    @Test("a journal written before the manual override existed still reads, with no override")
+    func journalWithoutOverrideReads() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data(#"{"armedAt":821692800,"reason":{"agent":{"name":"Claude Code","pid":48962}}}"#.utf8)
+            .write(to: directory.appendingPathComponent("journal.json"))
+
+        #expect(try journal.read() == entry)
+    }
 }

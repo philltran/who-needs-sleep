@@ -18,7 +18,7 @@ struct AgentArmingTests {
         AgentArming(
             watched: WatchedAgent.defaults,
             controller: ArmingController(lidGuard: FakeLidGuard(calls), keepAwake: FakeKeepAwake(calls), journal: journal),
-            watchdog: watchdog)
+            watchdog: watchdog, bootTime: FakeBootTime(booted: Recorded.start - 86400))
     }
 
     var working: SystemSnapshot {

@@ -9,11 +9,15 @@ public struct JournalEntry: Sendable, Equatable, Codable {
     /// When the arming should end on its own; nil while it lasts as long as
     /// its reason, as agent-armed does.
     public var expectedEnd: Date?
+    /// The manual override that hasn't ended, even while a busy agent is the
+    /// reason, so a relaunch after a crash can restore it.
+    public var override: ManualOverride?
 
-    public init(armedAt: Date, reason: ArmingReason, expectedEnd: Date? = nil) {
+    public init(armedAt: Date, reason: ArmingReason, expectedEnd: Date? = nil, override: ManualOverride? = nil) {
         self.armedAt = armedAt
         self.reason = reason
         self.expectedEnd = expectedEnd
+        self.override = override
     }
 }
 
@@ -36,6 +40,18 @@ public enum LaunchJournal: Sendable, Equatable {
     case found(JournalEntry)
     /// Something is there but can't be read; treated as stale.
     case unreadable
+}
+
+extension LaunchJournal {
+    /// The journaled manual override, if it was chosen in this boot (since
+    /// `bootedAt`) and still arms at `now`; launch resumes it. Nothing
+    /// resumes when the boot time can't be read (fail closed).
+    public func unexpiredOverride(at now: Date, bootedAt: Date?) -> ManualOverride? {
+        guard case .found(let entry) = self, let override = entry.override, override.isActive(at: now),
+            let bootedAt, let chosenAt = override.chosenAt, chosenAt >= bootedAt
+        else { return nil }
+        return override
+    }
 }
 
 /// What launch does about a possibly leftover flag.

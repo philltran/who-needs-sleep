@@ -1,8 +1,10 @@
-/// The menu-bar icon's state. The manual-override state comes with the
-/// override itself.
+/// The menu-bar icon's state.
 public enum MenuBarIndicator: Sendable, Equatable {
     case disarmed
     case agentArmed
+    /// Armed for a manual override. A busy agent under the override shows
+    /// agent-armed, as it's then the arming reason.
+    case manualOverride
     /// The app can't keep itself armed, couldn't clear the flag, the Mac
     /// slept while armed with the lid closed (a guard failure), or the
     /// display couldn't be turned off with the lid closed.
@@ -14,8 +16,10 @@ public enum MenuBarIndicator: Sendable, Equatable {
             return
         }
         switch state {
-        case .armed:
+        case .armed(.agent):
             self = .agentArmed
+        case .armed(.manualOverride):
+            self = .manualOverride
         case .disarmed(let reason):
             self = reason.isFailure ? .warning : .disarmed
         }
@@ -30,7 +34,7 @@ extension DisarmReason {
         case .guardCannotConfirm, .journalUnwritable, .keepAwakeRequestFailed, .lidGuardFailed, .lidGuardUnavailable,
             .watchdogUnhealthy:
             true
-        case .noBusyAgent, .agentsUnreadable, .quit, .recoveredAfterCrash:
+        case .noBusyAgent, .overrideExpired, .userDisarmed, .agentsUnreadable, .quit, .recoveredAfterCrash:
             false
         }
     }

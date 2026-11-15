@@ -2,7 +2,8 @@ import Foundation
 import Testing
 import WhoNeedsSleepCore
 
-/// Which menu-bar icon state the app shows: disarmed, agent-armed or warning.
+/// Which menu-bar icon state the app shows: disarmed, agent-armed, manual
+/// override or warning.
 @Suite("Menu-bar indicator")
 struct MenuBarIndicatorTests {
     let claudeCode = ArmingReason.agent(name: "Claude Code", pid: 48962)
@@ -12,6 +13,31 @@ struct MenuBarIndicatorTests {
         #expect(MenuBarIndicator(state: .armed(claudeCode), disarmFailed: false, guardFailure: nil, displayStayedOn: false) == .agentArmed)
         #expect(MenuBarIndicator(state: .disarmed(.noBusyAgent), disarmFailed: false, guardFailure: nil, displayStayedOn: false) == .disarmed)
         #expect(MenuBarIndicator(state: .disarmed(.quit), disarmFailed: false, guardFailure: nil, displayStayedOn: false) == .disarmed)
+    }
+
+    @Test("a manual override has its own state, distinct from agent-armed", arguments: [
+        Date(timeIntervalSince1970: 1_800_003_600), nil,
+    ])
+    func manualOverrideState(end: Date?) {
+        #expect(
+            MenuBarIndicator(
+                state: .armed(.manualOverride(until: end)), disarmFailed: false, guardFailure: nil,
+                displayStayedOn: false) == .manualOverride)
+    }
+
+    @Test("an expired override and a manual disarm are plainly disarmed", arguments: [
+        DisarmReason.overrideExpired(at: Date(timeIntervalSince1970: 1_800_003_600)), .userDisarmed,
+    ])
+    func overrideEndingIsPlainlyDisarmed(reason: DisarmReason) {
+        #expect(MenuBarIndicator(state: .disarmed(reason), disarmFailed: false, guardFailure: nil, displayStayedOn: false) == .disarmed)
+    }
+
+    @Test("a guard failure under a manual override shows the warning")
+    func guardFailureUnderOverrideWarns() {
+        let override = ArmingReason.manualOverride(until: nil)
+        let failure = GuardFailure(sleptAt: Date(timeIntervalSince1970: 1_800_000_000), reason: override, lidState: .closed)
+
+        #expect(MenuBarIndicator(state: .armed(override), disarmFailed: false, guardFailure: failure, displayStayedOn: false) == .warning)
     }
 
     @Test("disarming because the app can't keep itself armed shows the warning", arguments: [

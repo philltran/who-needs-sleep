@@ -284,6 +284,7 @@ final class FakeJournal: ArmingJournal {
     private struct Stored {
         var entry: JournalEntry?
         var failsWrite = false
+        var failsClear = false
         var unreadable = false
     }
 
@@ -327,10 +328,27 @@ final class FakeJournal: ArmingJournal {
         if !written { throw .unwritable }
     }
 
+    var failsClear: Bool {
+        get { stored.withLock { $0.failsClear } }
+        set { stored.withLock { $0.failsClear = newValue } }
+    }
+
     func clear() throws(JournalError) {
         calls.record("clear journal")
-        stored.withLock { $0.entry = nil }
+        let cleared = stored.withLock { stored in
+            guard !stored.failsClear else { return false }
+            stored.entry = nil
+            return true
+        }
+        if !cleared { throw .unwritable }
     }
+}
+
+/// When the Mac booted, as the test says; nil when it can't be read.
+struct FakeBootTime: BootTime {
+    var booted: Date?
+
+    func bootedAt() -> Date? { booted }
 }
 
 final class FakeKeepAwake: KeepAwakeRequest {

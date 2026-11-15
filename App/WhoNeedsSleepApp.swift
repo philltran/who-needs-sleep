@@ -14,7 +14,7 @@ struct WhoNeedsSleepApp: App {
     }
 }
 
-/// Disarmed, agent-armed or warning at a glance.
+/// Disarmed, agent-armed, manual override or warning at a glance.
 struct MenuBarIcon: View {
     let indicator: MenuBarIndicator
 
@@ -23,6 +23,9 @@ struct MenuBarIcon: View {
         case .agentArmed:
             Image(systemName: "cup.and.heat.waves.fill")
                 .accessibilityLabel("who-needs-sleep: agent-armed")
+        case .manualOverride:
+            Image(systemName: "timer")
+                .accessibilityLabel("who-needs-sleep: manual override")
         case .disarmed:
             Image(systemName: "moon.zzz")
                 .accessibilityLabel("who-needs-sleep: disarmed")
@@ -34,14 +37,22 @@ struct MenuBarIcon: View {
 }
 
 struct StatusMenu: View {
+    /// The manual override's durations. Settings make them configurable
+    /// later.
+    static let overrideHours = [1, 2, 4]
+
     let model: AppModel
 
     var body: some View {
         Text(model.state.description)
         switch model.state {
-        case .armed:
+        case .armed(let reason):
             if let since = model.armedSince {
                 Text("Armed since \(since.menuTime).")
+            }
+            // A busy agent is the reason; the override takes over after it.
+            if case .agent = reason, let override = model.override {
+                Text("Then \(ArmingReason.manualOverride(until: override.end).description).")
             }
             Text("Closing the lid won't sleep the Mac.")
         case .disarmed(let reason):
@@ -79,6 +90,22 @@ struct StatusMenu: View {
             Text("The watched-agent setting can't be read, so no agent is watched.")
         }
         Divider()
+        Menu("Keep Awake Manually") {
+            ForEach(StatusMenu.overrideHours, id: \.self) { hours in
+                Button(hours == 1 ? "1 Hour" : "\(hours) Hours") {
+                    model.keepAwakeManually(for: TimeInterval(hours) * 3600)
+                }
+            }
+            Button("Until I Turn It Off") {
+                model.keepAwakeManually(for: nil)
+            }
+        }
+        if model.state.isArmed || model.override != nil {
+            Button("Disarm") {
+                model.disarm()
+            }
+        }
+        Divider()
         Button("Quit who-needs-sleep") {
             NSApplication.shared.terminate(nil)
         }
@@ -107,10 +134,15 @@ struct StatusMenu: View {
 }
 
 extension Date {
-    /// The time, with the date too when it isn't today, as for an arming
-    /// resumed from an earlier run.
+    /// The 24-hour time, as in the arming reasons, with the date too when it
+    /// isn't today, as for an arming resumed from an earlier run.
     var menuTime: String {
-        Calendar.current.isDateInToday(self)
-            ? formatted(date: .omitted, time: .shortened) : formatted(date: .abbreviated, time: .shortened)
+        Calendar.current.isDateInToday(self) ? clockTime : "\(formatted(date: .abbreviated, time: .omitted)) \(clockTime)"
+    }
+}
+
+extension Decision {
+    var isArmed: Bool {
+        if case .armed = self { true } else { false }
     }
 }
