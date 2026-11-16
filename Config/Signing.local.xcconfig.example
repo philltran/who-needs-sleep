@@ -15,6 +15,8 @@
 // "Developer ID Application". Developer ID works with the Manual style the
 // project uses. Apple Development may need a provisioning profile under
 // Manual; if the build asks for one, also set CODE_SIGN_STYLE = Automatic.
+// Only a Developer ID Application build can be notarized with
+// `make notarize`.
 CODE_SIGN_IDENTITY = Apple Development
 
 // Your Team ID, shown under Membership details in your Apple Developer

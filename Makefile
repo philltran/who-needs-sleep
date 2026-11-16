@@ -1,0 +1,72 @@
+# Builds, tests and packages who-needs-sleep. Plain make, so macOS's own
+# /usr/bin/make runs it.
+#
+#   make build      builds the core package (the Command Line Tools are enough)
+#   make test       runs the core package's tests (needs Xcode)
+#   make app        builds build/WhoNeedsSleep.app (needs Xcode)
+#   make notarize   notarizes and staples a Developer ID build of the app
+#   make clean      removes what these targets built
+#
+# Signing comes from Config/Signing.xcconfig: ad hoc unless you add
+# Config/Signing.local.xcconfig (see the README).
+
+PACKAGE = Packages/WhoNeedsSleepCore
+PROJECT = WhoNeedsSleep.xcodeproj
+SCHEME = WhoNeedsSleep
+CONFIGURATION = Release
+BUILD_DIR = build
+DERIVED_DATA = $(BUILD_DIR)/DerivedData
+APP = $(BUILD_DIR)/WhoNeedsSleep.app
+NOTARY_ZIP = $(BUILD_DIR)/WhoNeedsSleep.zip
+# The keychain profile `xcrun notarytool store-credentials` saved.
+NOTARY_PROFILE = who-needs-sleep
+
+.PHONY: build test app notarize clean
+
+# notarize must never run alongside the app build it notarizes, even under -j.
+.NOTPARALLEL:
+
+build:
+	swift build --package-path $(PACKAGE)
+
+test:
+	swift test --package-path $(PACKAGE)
+
+# xcodebuild makes the scheme itself, since the project has no shared one.
+# The build is one notarization accepts: no debugger entitlement
+# (get-task-allow) and a secure timestamp, which a Developer ID build fetches
+# from Apple, so it needs the network. An ad-hoc build skips the timestamp.
+# Any flags set in Signing.local.xcconfig are kept. The app is copied out of
+# DerivedData so it has a fixed path, and the old copy goes first, so a failed
+# build leaves no app to install or notarize.
+app:
+	rm -rf $(APP)
+	xcodebuild build -quiet -project $(PROJECT) -scheme $(SCHEME) \
+		-configuration $(CONFIGURATION) -destination 'generic/platform=macOS' \
+		-derivedDataPath $(DERIVED_DATA) \
+		CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO OTHER_CODE_SIGN_FLAGS='$$(inherited) --timestamp'
+	ditto $(DERIVED_DATA)/Build/Products/$(CONFIGURATION)/WhoNeedsSleep.app $(APP)
+	@codesign -dv $(APP) 2>&1 | grep -E '^(Identifier|Signature|TeamIdentifier)='
+
+# Apple notarizes only Developer ID builds, so an ad-hoc or Apple Development
+# build is refused before anything is uploaded. The requirement is Apple's own
+# for Developer ID: a chain to Apple's root through the Developer ID CA, with a
+# Developer ID Application leaf, so a look-alike certificate doesn't pass.
+DEVELOPER_ID = anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
+	and certificate leaf[field.1.2.840.113635.100.6.1.13] exists
+
+notarize:
+	@test -d $(APP) || { echo "$(APP) is missing. Run make app first." >&2; exit 1; }
+	@codesign --verify -R='$(DEVELOPER_ID)' $(APP) 2>/dev/null || { \
+		echo "$(APP) isn't signed with a Developer ID Application identity, so Apple won't notarize it." >&2; \
+		echo "Set one in Config/Signing.local.xcconfig (see the README), then run make app again." >&2; \
+		exit 1; }
+	rm -f $(NOTARY_ZIP)
+	ditto -c -k --keepParent $(APP) $(NOTARY_ZIP)
+	xcrun notarytool submit $(NOTARY_ZIP) --keychain-profile "$(NOTARY_PROFILE)" --wait
+	xcrun stapler staple $(APP)
+	spctl --assess --type execute --verbose $(APP)
+
+clean:
+	rm -rf $(BUILD_DIR)
+	swift package --package-path $(PACKAGE) clean

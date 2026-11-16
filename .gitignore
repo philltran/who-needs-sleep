@@ -3,3 +3,4 @@
 .swiftpm/
 xcuserdata/
 Config/Signing.local.xcconfig
+/build/

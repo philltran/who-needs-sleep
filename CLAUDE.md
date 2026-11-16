@@ -23,6 +23,7 @@ A personal, open-source (MIT) macOS menu-bar app that keeps a lid-closed MacBook
 - **Thin Xcode project:** app, watchdog and `wns` CLI targets, plus entitlements, assets and embedding.
   - **App sources live in `App/`.** It's a group synchronized with the file system, so adding a file there needs no `project.pbxproj` edit.
   - **Build-only check:** `xcodebuild build -project WhoNeedsSleep.xcodeproj -scheme WhoNeedsSleep -derivedDataPath <scratch>`. There's no shared scheme; xcodebuild generates one.
+  - **Make targets** (`Makefile`, run with `/usr/bin/make`): `build`, `test`, `app` (to `build/WhoNeedsSleep.app`) and `clean`. Agents never run a real `make notarize`: it uploads to Apple with the maintainer's credentials. Check it with `make -n notarize`, or its refusal on an ad-hoc build.
   - **Icons and glyphs** (design and geometry: `docs/design/icons.md`). The menu-bar glyphs are template SVG image sets in `App/Assets.xcassets`; the code loads them through the generated asset symbols (`NSImage(resource: .menuBarDisarmed)` and so on), never by string name. The app icon is the hand-written Icon Composer file `App/AppIcon.icon`:
     - **The asset name comes from the file name,** so `AppIcon.icon` is `AppIcon`. The app target's `ASSETCATALOG_COMPILER_APPICON_NAME` must match.
     - **Write stroke coordinates in the layer's native 1024 space.** The icon renderer (actool and `ictool`) clips a stroke under a scaling `transform` or `viewBox` to the path's un-stroked bounds. Fills are unaffected.
