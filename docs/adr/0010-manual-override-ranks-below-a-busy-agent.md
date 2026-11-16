@@ -6,6 +6,8 @@ status: accepted
 
 The manual override (#12) is the second arming reason. The spec says what it does on its own: 1, 2 or 4 hours, or "until I turn it off", ending by itself at expiry, plus a manual disarm available at any time. It doesn't say how the override meets agent-armed, or what "Disarm" means while an agent is still busy. Both matter. Hotspot failover (#17, ADR-0006) runs only while Policy says agent-armed with the lid closed. And without a rule, the next 2 s reading would arm again for a busy agent, so "Disarm" would do nothing.
 
+Amended by ADR-0012 (#23, 2026-11-15): the manual-override icon is `◷_`, not the `timer` symbol.
+
 ## Decision
 
 - **A busy agent is the arming reason, even under an override.** The icon shows agent-armed, and the menu adds "Then manual override until HH:MM". When the agent finishes, the override becomes the reason with no disarm in between. So failover still covers an agent carried lid-closed under an override.

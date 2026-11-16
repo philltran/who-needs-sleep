@@ -6,6 +6,8 @@ status: accepted
 
 The `wns` command (#14) has to reach the running app, which holds every arming decision. A Unix domain socket at `~/Library/Application Support/who-needs-sleep/wns.sock` needs no registration, and any shell script can use it. The socket's directory is 0700 and the socket itself 0600. The app checks each connection with `getpeereid` and drops any peer whose uid isn't the user's, unanswered (fail closed). The socket is separate from the watchdog's XPC link (ADR-0003), and runs the other way: there the app is the client, here it is the server.
 
+Amended by ADR-0012 (#23, 2026-11-15): while starting up, the menu is no longer unchanged. The icon is dimmed and the menu's first line says the lid's behaviour isn't confirmed yet. The status also gains an always-present `indicator` key.
+
 ## Decision
 
 - **One request and one answer per connection,** each a single line of JSON, documented in `docs/cli.md`. `status`, `arm` (with seconds, or null for "until I turn it off") and `disarm`. Every answer is the app's status after the request, or an error.
