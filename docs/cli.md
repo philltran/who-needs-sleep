@@ -45,6 +45,7 @@ Every key is always present. A value that isn't built yet, or can't be read, is 
   "battery" : null,
   "endsAt" : null,
   "flagCleared" : false,
+  "indicator" : "agentArmed",
   "lid" : "closed",
   "network" : null,
   "override" : { "until" : "2026-11-15T18:00:00Z" },
@@ -66,6 +67,7 @@ Every key is always present. A value that isn't built yet, or can't be read, is 
 | `battery` | null | Not built yet (#10, #15). |
 | `thermal` | null | Not built yet (#10, #15). |
 | `network` | null | Not built yet (#17). |
+| `indicator` | string | The menu-bar icon's look, which says what closing the lid will do (ADR-0012). One of `agentArmed`, `manualOverride`, `disarmed`, `starting` (the launch pass hasn't finished, so it isn't confirmed yet), `warningWillSleep` (a warning, with the lid-sleep flag confirmed cleared) or `warningMayNotSleep` (a warning, with the flag set or not confirmed cleared). A warning outranks the other looks, so it can be a warning while `armed` is `true`. These six names change only with a new ADR. |
 | `warnings` | array of strings | What the menu warns about: a guard failure, a display that stayed on with the lid closed, or an unreadable watched-agent setting. While the app is still starting up and hasn't confirmed its state, also `still starting up; state not confirmed yet`. A flag that couldn't be cleared shows in `flagCleared` instead. Empty when there's nothing. |
 
 Times are ISO 8601 in UTC, such as `2026-11-15T18:00:00Z`. The keys come out sorted, and the layout (indentation, line breaks) isn't part of the shape.

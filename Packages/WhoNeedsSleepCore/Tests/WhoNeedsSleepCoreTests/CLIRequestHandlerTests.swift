@@ -92,7 +92,7 @@ struct CLIRequestHandlerTests {
                 lidClosed: false)
                 == AppStatus(
                     armed: false, reason: WatchdogProblem.notResponding.description, override: .init(until: end),
-                    lid: .open))
+                    lid: .open, indicator: .warningWillSleep))
     }
 
     @Test("the flag counts as cleared only while disarmed with no failed clear")
@@ -115,6 +115,29 @@ struct CLIRequestHandlerTests {
     @Test("with no lid guard, nothing can confirm the flag is cleared")
     func lidGuardUnavailable() {
         #expect(!AppStatus(state: .disarmed(.lidGuardUnavailable), override: nil, lidClosed: nil).flagCleared)
+    }
+
+    @Test("the status's indicator is the menu-bar icon's look, from the same inputs")
+    func indicator() {
+        let slept = Date(timeIntervalSince1970: 1_763_200_000)
+        let failure = GuardFailure(sleptAt: slept, reason: .manualOverride(until: nil), lidState: .closed)
+        let cases: [(AppStatus, MenuBarIndicator.Look)] = [
+            (AppStatus(state: .armed(.agent(name: "Claude Code", pid: 48962)), override: nil, lidClosed: nil), .agentArmed),
+            (AppStatus(state: .armed(.manualOverride(until: end)), override: ManualOverride(until: end), lidClosed: nil),
+             .manualOverride),
+            (AppStatus(state: .disarmed(.noBusyAgent), override: nil, lidClosed: nil), .disarmed),
+            (AppStatus(state: .disarmed(.noBusyAgent), override: nil, lidClosed: nil, starting: true), .starting),
+            (AppStatus(state: .disarmed(.noBusyAgent), override: nil, lidClosed: nil, guardFailure: failure),
+             .warningWillSleep),
+            (AppStatus(state: .disarmed(.noBusyAgent), override: nil, lidClosed: nil, disarmFailed: true),
+             .warningMayNotSleep),
+            (AppStatus(state: .disarmed(.noBusyAgent), override: nil, lidClosed: nil, watchedAgentsUnreadable: true),
+             .warningWillSleep),
+            (AppStatus(state: .disarmed(.lidGuardUnavailable), override: nil, lidClosed: nil), .warningMayNotSleep),
+        ]
+        for (status, look) in cases {
+            #expect(status.indicator == look, "\(status.reason)")
+        }
     }
 
     @Test("the status carries the menu's warnings")

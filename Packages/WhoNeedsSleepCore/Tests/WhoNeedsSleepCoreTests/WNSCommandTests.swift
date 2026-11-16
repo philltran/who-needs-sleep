@@ -31,9 +31,10 @@ struct WNSCommandTests {
             Set(printed.keys)
                 == [
                     "armed", "reason", "agent", "override", "endsAt", "lid", "battery", "thermal", "network",
-                    "flagCleared", "warnings",
+                    "flagCleared", "warnings", "indicator",
                 ])
         #expect(printed["armed"] as? Bool == false)
+        #expect(printed["indicator"] as? String == "disarmed")
         #expect(printed["flagCleared"] as? Bool == true)
         #expect(printed["reason"] as? String == "no watched agent is busy")
         for key in ["agent", "override", "endsAt", "lid", "battery", "thermal", "network"] {
@@ -60,6 +61,41 @@ struct WNSCommandTests {
         #expect(printed["endsAt"] is NSNull)
         #expect(printed["lid"] as? String == "closed")
         #expect(printed["warnings"] as? [String] == ["the display couldn't be turned off with the lid closed"])
+    }
+
+    @Test("status --json's indicator is the look's name, one of six pinned names")
+    func statusJSONIndicator() throws {
+        #expect(
+            MenuBarIndicator.Look.allCases.map(\.rawValue) == [
+                "agentArmed", "manualOverride", "disarmed", "starting", "warningWillSleep", "warningMayNotSleep",
+            ])
+        for look in MenuBarIndicator.Look.allCases {
+            let app = FakeApp(replying: .status(AppStatus(armed: false, reason: "you disarmed", indicator: look)))
+
+            let printed = try json(WNSCommandLine.run(["status", "--json"], endpoint: app).output)
+
+            #expect(printed["indicator"] as? String == look.rawValue)
+        }
+    }
+
+    @Test("the human status is unchanged by the indicator")
+    func statusHumanIgnoresIndicator() {
+        let status = AppStatus(
+            state: .disarmed(.watchdogUnhealthy(.notResponding)), override: nil, lidClosed: false, starting: true)
+
+        #expect(status.indicator == .warningMayNotSleep)
+        #expect(
+            WNSCommandLine.run(["status"], endpoint: FakeApp(replying: .status(status))).output == """
+                Disarmed: closing the lid sleeps the Mac.
+                Reason: the watchdog isn't responding
+                Lid-sleep flag: not confirmed cleared yet (starting up)
+                Lid: open
+                Battery: unknown
+                Thermal: unknown
+                Network: unknown
+                Warning: still starting up; state not confirmed yet
+
+                """)
     }
 
     @Test("an override until the user turns it off prints a null end")

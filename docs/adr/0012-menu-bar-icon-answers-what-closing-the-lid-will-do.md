@@ -6,6 +6,8 @@ status: accepted
 
 The spec (#1, story 44) asks for a four-state icon, so the user can tell at a glance what closing the lid will do. By #23 the four SF Symbols (`moon.zzz`, `cup.and.heat.waves.fill`, `timer`, `exclamationmark.triangle`) had drifted from that question. The icon showed plain disarmed while the launch pass waited for the watchdog, even though a crashed run's flag might still be set. It showed plain disarmed when the watched-agent setting couldn't be read. And one warning glyph covered both "the lid will sleep, though you expect it not to" and "the flag may still be set". The glyphs shared no shape, and `moon.zzz` sat close to macOS's own Focus moon. The visual design is in `docs/design/icons.md`; this records the rules.
 
+Detail settled in #24 (2026-11-16, the maintainer's decision): the sentence names first the warning that sets its kind. With the flag not confirmed cleared because of a warning (a failed flag clear, or a disarm because the app can't reach macOS power management), that warning comes first. Otherwise the order is a failure disarm reason, a failed flag clear, a guard failure, a display that stayed on, then an unreadable watched-agent setting. The disarm reason leads the rest because it's the one warning without a menu line of its own. When "may not sleep" comes from being armed or starting up, there's no warning to name it: while a warning takes the menu's first line, a second line gives the plain state ("Armed, Claude Code is busy.", "Still starting up.").
+
 ## Decision
 
 - **Six looks, one question.** Each look says what closing the lid will do, and whether to look at the menu first:

@@ -25,6 +25,8 @@ public struct AppStatus: Sendable, Equatable, Codable {
     /// What the menu warns about, such as a guard failure, plus a launch
     /// that hasn't finished.
     public var warnings: [String]
+    /// The menu-bar icon's look, from the same inputs (ADR-0012).
+    public var indicator: MenuBarIndicator.Look
 
     public struct Agent: Sendable, Equatable, Codable {
         public var name: String
@@ -58,10 +60,11 @@ public struct AppStatus: Sendable, Equatable, Codable {
         case open, closed
     }
 
-    /// `flagCleared` defaults to whether it's disarmed.
+    /// `flagCleared` defaults to whether it's disarmed, and `indicator` to
+    /// the plain look for `armed` and `agent`.
     public init(
         armed: Bool, reason: String, agent: Agent? = nil, override: Override? = nil, endsAt: Date? = nil,
-        lid: Lid? = nil, flagCleared: Bool? = nil, warnings: [String] = []
+        lid: Lid? = nil, flagCleared: Bool? = nil, warnings: [String] = [], indicator: MenuBarIndicator.Look? = nil
     ) {
         self.armed = armed
         self.reason = reason
@@ -71,10 +74,11 @@ public struct AppStatus: Sendable, Equatable, Codable {
         self.lid = lid
         self.flagCleared = flagCleared ?? !armed
         self.warnings = warnings
+        self.indicator = indicator ?? (armed ? (agent == nil ? .manualOverride : .agentArmed) : .disarmed)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case armed, reason, agent, override, endsAt, lid, battery, thermal, network, flagCleared, warnings
+        case armed, reason, agent, override, endsAt, lid, battery, thermal, network, flagCleared, warnings, indicator
     }
 
     public init(from decoder: any Decoder) throws {
@@ -87,6 +91,7 @@ public struct AppStatus: Sendable, Equatable, Codable {
         lid = try container.decodeIfPresent(Lid.self, forKey: .lid)
         flagCleared = try container.decode(Bool.self, forKey: .flagCleared)
         warnings = try container.decode([String].self, forKey: .warnings)
+        indicator = try container.decode(MenuBarIndicator.Look.self, forKey: .indicator)
     }
 
     /// Writes nulls rather than leaving keys out, so the shape never changes.
@@ -105,6 +110,7 @@ public struct AppStatus: Sendable, Equatable, Codable {
         try container.encodeNil(forKey: .network)
         try container.encode(flagCleared, forKey: .flagCleared)
         try container.encode(warnings, forKey: .warnings)
+        try container.encode(indicator, forKey: .indicator)
     }
 }
 
@@ -119,31 +125,31 @@ extension AppStatus {
         guardFailure: GuardFailure? = nil, displayStayedOn: Bool = false, watchedAgentsUnreadable: Bool = false,
         starting: Bool = false
     ) {
-        var warnings: [String] = []
-        if starting { warnings.append(Self.startingWarning) }
-        if let guardFailure {
-            let lid = guardFailure.lidState == .closed ? "with the lid closed" : "(lid state unknown)"
-            warnings.append("guard failure: the Mac slept at \(guardFailure.sleptAt.clockTime) while armed \(lid)")
-        }
-        if displayStayedOn { warnings.append("the display couldn't be turned off with the lid closed") }
-        if watchedAgentsUnreadable { warnings.append("the watched-agent setting can't be read, so no agent is watched") }
+        let warnings =
+            (starting ? [Self.startingWarning] : [])
+            + MenuBarIndicator.listedWarnings(
+                guardFailure: guardFailure, displayStayedOn: displayStayedOn,
+                watchedAgentsUnreadable: watchedAgentsUnreadable)
         let lid = lidClosed.map { $0 ? Lid.closed : .open }
         let pending = override.map { Override(until: $0.end) }
-        // Fail closed: cleared only once launch or a successful clear says so.
-        let flagCleared =
-            !state.isArmed && !disarmFailed && !starting && state != .disarmed(.lidGuardUnavailable)
+        let flagCleared = Self.flagCleared(state: state, disarmFailed: disarmFailed, starting: starting)
+        let indicator = MenuBarIndicator(
+            state: state, disarmFailed: disarmFailed, guardFailure: guardFailure, displayStayedOn: displayStayedOn,
+            watchedAgentsUnreadable: watchedAgentsUnreadable, starting: starting
+        ).look
         switch state {
         case .armed(.agent(let name, let pid)):
             self.init(
                 armed: true, reason: state.description, agent: Agent(name: name, pid: pid), override: pending, lid: lid,
-                warnings: warnings)
+                flagCleared: flagCleared, warnings: warnings, indicator: indicator)
         case .armed(.manualOverride(let end)):
             self.init(
-                armed: true, reason: state.description, override: pending, endsAt: end, lid: lid, warnings: warnings)
+                armed: true, reason: state.description, override: pending, endsAt: end, lid: lid,
+                flagCleared: flagCleared, warnings: warnings, indicator: indicator)
         case .disarmed(let reason):
             self.init(
                 armed: false, reason: reason.description, override: pending, lid: lid, flagCleared: flagCleared,
-                warnings: warnings)
+                warnings: warnings, indicator: indicator)
         }
     }
 
@@ -189,6 +195,13 @@ extension AppStatus {
 }
 
 extension AppStatus {
+    /// Whether the lid-sleep flag is confirmed cleared, shared with the
+    /// menu-bar indicator's warning kind. Fail closed: cleared only once
+    /// launch or a successful clear says so.
+    static func flagCleared(state: Decision, disarmFailed: Bool, starting: Bool) -> Bool {
+        !state.isArmed && !disarmFailed && !starting && state != .disarmed(.lidGuardUnavailable)
+    }
+
     static let startingWarning = "still starting up; state not confirmed yet"
 
     /// Why a disarmed app can't say the flag is cleared.

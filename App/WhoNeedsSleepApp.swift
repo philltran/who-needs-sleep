@@ -14,25 +14,47 @@ struct WhoNeedsSleepApp: App {
     }
 }
 
-/// Disarmed, agent-armed, manual override or warning at a glance.
+/// What closing the lid will do, at a glance (ADR-0012). Interim SF Symbols
+/// until the custom glyphs land, with starting up as the disarmed symbol,
+/// dimmed.
 struct MenuBarIcon: View {
     let indicator: MenuBarIndicator
 
     var body: some View {
-        switch indicator {
-        case .agentArmed:
-            Image(systemName: "cup.and.heat.waves.fill")
-                .accessibilityLabel("who-needs-sleep: agent-armed")
-        case .manualOverride:
-            Image(systemName: "timer")
-                .accessibilityLabel("who-needs-sleep: manual override")
-        case .disarmed:
-            Image(systemName: "moon.zzz")
-                .accessibilityLabel("who-needs-sleep: disarmed")
-        case .warning:
-            Image(systemName: "exclamationmark.triangle")
-                .accessibilityLabel("who-needs-sleep: warning")
+        Image(nsImage: Self.image(for: indicator.look))
+            .accessibilityLabel(indicator.sentence)
+            .help(indicator.sentence)
+    }
+
+    private static func symbolName(for look: MenuBarIndicator.Look) -> String {
+        switch look {
+        case .agentArmed: "cup.and.heat.waves.fill"
+        case .manualOverride: "timer"
+        case .disarmed, .starting: "moon.zzz"
+        case .warningWillSleep: "exclamationmark.triangle"
+        case .warningMayNotSleep: "exclamationmark.triangle.fill"
         }
+    }
+
+    /// A template image, so it follows light, dark and tinted menu bars.
+    /// Every look goes through here at the same point size, but the symbols
+    /// don't share a canvas, so the width can still change between looks.
+    /// ADR-0012's fixed 16×16 canvas comes with the custom glyphs. Starting up
+    /// is drawn at reduced alpha, since a template image is drawn from its
+    /// alpha alone; a SwiftUI opacity may not survive the status item.
+    private static func image(for look: MenuBarIndicator.Look) -> NSImage {
+        let configuration = NSImage.SymbolConfiguration(pointSize: NSFont.menuBarFont(ofSize: 0).pointSize, weight: .regular)
+        guard
+            let symbol = NSImage(systemSymbolName: symbolName(for: look), accessibilityDescription: nil)?
+                .withSymbolConfiguration(configuration)
+        else { return NSImage() }
+        guard look == .starting else { return symbol }
+        let dimmed = NSImage(size: symbol.size, flipped: false) { rect in
+            symbol.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 0.4)
+            return true
+        }
+        dimmed.isTemplate = true
+        return dimmed
     }
 }
 
@@ -44,7 +66,10 @@ struct StatusMenu: View {
     let model: AppModel
 
     var body: some View {
-        Text(model.state.description)
+        Text(model.indicator.menuLine)
+        if let stateLine = model.indicator.stateLine {
+            Text(stateLine)
+        }
         switch model.state {
         case .armed(let reason):
             if let since = model.armedSince {
@@ -54,9 +79,7 @@ struct StatusMenu: View {
             if case .agent = reason, let override = model.override {
                 Text("Then \(ArmingReason.manualOverride(until: override.end).description).")
             }
-            Text("Closing the lid won't sleep the Mac.")
         case .disarmed(let reason):
-            Text("Closing the lid sleeps the Mac.")
             if case .guardCannotConfirm = reason {
                 Text("Relaunch who-needs-sleep to try arming again.")
             }

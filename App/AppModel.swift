@@ -21,12 +21,17 @@ final class AppModel {
     private(set) var guardFailure: GuardFailure?
     private(set) var watchedAgentsUnreadable = false
     private(set) var displayStayedOn = false
+    /// A launch pass is still to come, so the lid's behaviour isn't confirmed
+    /// yet. Without a lid guard, none ever runs, and the state says that
+    /// instead.
+    private(set) var starting = true
     /// A "Turn On Watchdog" or "Turn On Watchdog Again" click is running.
     private(set) var turningWatchdogOn = false
 
     var indicator: MenuBarIndicator {
         MenuBarIndicator(
-            state: state, disarmFailed: disarmFailed, guardFailure: guardFailure, displayStayedOn: displayStayedOn)
+            state: state, disarmFailed: disarmFailed, guardFailure: guardFailure, displayStayedOn: displayStayedOn,
+            watchedAgentsUnreadable: watchedAgentsUnreadable, starting: starting)
     }
 
     @ObservationIgnored private var arming: AgentArming?
@@ -62,6 +67,7 @@ final class AppModel {
         } catch {
             Self.logger.error("can't open the lid guard: \(String(describing: error), privacy: .public)")
             state = .disarmed(.lidGuardUnavailable)
+            starting = false
             return
         }
 
@@ -110,6 +116,7 @@ final class AppModel {
                     arming.launch(with: snapshot, watchdog: health, at: Date())
                     self.watchdog.launched()
                     self.launched = true
+                    self.starting = false
                     self.startHeartbeat()
                 }
                 self.publish()
@@ -431,15 +438,13 @@ extension AppModel: WatchdogTurnOnLink {
 /// `disarm()`.
 extension AppModel: CLIApp {
     /// Runs Policy again first, so an override that ended since the last
-    /// reading isn't reported as armed. It's starting only while a launch
-    /// pass is still to come: without a lid guard, none ever runs, and the
-    /// status says that instead.
+    /// reading isn't reported as armed.
     func status() -> AppStatus {
         arming?.recheckPolicy(at: Date())
         publish()
         return AppStatus(
             state: state, override: override, lidClosed: ClamshellFlagLidGuard.readLidClosed(),
             disarmFailed: disarmFailed, guardFailure: guardFailure, displayStayedOn: displayStayedOn,
-            watchedAgentsUnreadable: watchedAgentsUnreadable, starting: arming != nil && !launched)
+            watchedAgentsUnreadable: watchedAgentsUnreadable, starting: starting)
     }
 }

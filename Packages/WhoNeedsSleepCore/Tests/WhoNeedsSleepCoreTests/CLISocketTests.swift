@@ -249,7 +249,7 @@ struct CLISocketTests {
             .status(
                 AppStatus(
                     armed: false, reason: "you disarmed", override: .init(until: Date(timeIntervalSince1970: 1_763_222_400)),
-                    lid: .open, flagCleared: false))
+                    lid: .open, flagCleared: false, indicator: .warningMayNotSleep))
         }
         try server.start()
         defer { server.stop() }
@@ -259,7 +259,7 @@ struct CLISocketTests {
         #expect(
             reply
                 == "{\"status\":{\"agent\":null,\"armed\":false,\"battery\":null,\"endsAt\":null,\"flagCleared\":false,"
-                + "\"lid\":\"open\",\"network\":null,\"override\":{\"until\":\"2025-11-15T16:00:00Z\"},"
+                + "\"indicator\":\"warningMayNotSleep\",\"lid\":\"open\",\"network\":null,\"override\":{\"until\":\"2025-11-15T16:00:00Z\"},"
                 + "\"reason\":\"you disarmed\",\"thermal\":null,\"warnings\":[]}}\n")
     }
 
@@ -273,7 +273,8 @@ struct CLISocketTests {
         ])
     func sentBytes(request: CLIRequest, line: String) async throws {
         defer { cleanUp() }
-        let reply = "{\"status\":{\"armed\":false,\"reason\":\"you disarmed\",\"flagCleared\":true,\"warnings\":[]}}\n"
+        let reply = "{\"status\":{\"armed\":false,\"reason\":\"you disarmed\",\"flagCleared\":true,\"warnings\":[],"
+            + "\"indicator\":\"disarmed\"}}\n"
         let received = try Self.answerOnce(at: path, in: directory, with: reply)
 
         #expect(await send(request) == .success(.status(AppStatus(armed: false, reason: "you disarmed"))))
@@ -285,7 +286,7 @@ struct CLISocketTests {
         defer { cleanUp() }
         let reply =
             "{\"status\":{\"agent\":{\"name\":\"Claude Code\",\"pid\":48962},\"armed\":true,\"battery\":null,"
-            + "\"endsAt\":null,\"flagCleared\":false,\"lid\":\"closed\",\"network\":null,"
+            + "\"endsAt\":null,\"flagCleared\":false,\"indicator\":\"starting\",\"lid\":\"closed\",\"network\":null,"
             + "\"override\":{\"until\":\"2025-11-15T16:00:00Z\"},\"reason\":\"agent-armed: Claude Code (48962)\","
             + "\"thermal\":null,\"warnings\":[\"still starting up; state not confirmed yet\"]}}\n"
         _ = try Self.answerOnce(at: path, in: directory, with: reply)
@@ -298,7 +299,16 @@ struct CLISocketTests {
                             armed: true, reason: "agent-armed: Claude Code (48962)",
                             agent: .init(name: "Claude Code", pid: 48962),
                             override: .init(until: Date(timeIntervalSince1970: 1_763_222_400)), lid: .closed,
-                            warnings: ["still starting up; state not confirmed yet"]))))
+                            warnings: ["still starting up; state not confirmed yet"], indicator: .starting))))
+    }
+
+    @Test("a status answer with no indicator is refused as broken, not read as disarmed")
+    func missingIndicatorRefused() async throws {
+        defer { cleanUp() }
+        let reply = "{\"status\":{\"armed\":false,\"reason\":\"you disarmed\",\"flagCleared\":true,\"warnings\":[]}}\n"
+        _ = try Self.answerOnce(at: path, in: directory, with: reply)
+
+        #expect(await send(.status) == .failure(.brokenAnswer))
     }
 
     @Test("a refusal reads as one")
