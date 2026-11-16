@@ -309,6 +309,56 @@ struct CLISocketTests {
         #expect(await send(.status) == .success(.refused("no")))
     }
 
+    @Test("after accept fails, the app pauses and then serves the waiting request")
+    func acceptFailureBacksOff() async throws {
+        defer { cleanUp() }
+        let failures = Mutex(1)
+        let server = CLISocketServer(
+            path: path,
+            accept: { fd in
+                let fail = failures.withLock { left in
+                    defer { left = max(0, left - 1) }
+                    return left > 0
+                }
+                guard !fail else {
+                    errno = EMFILE
+                    return -1
+                }
+                return Darwin.accept(fd, nil, nil)
+            }
+        ) { [answer] _ in .status(answer) }
+        try server.start()
+        defer { server.stop() }
+
+        #expect(await send(.status, timeout: 3) == .success(.status(answer)))
+        #expect(failures.withLock { $0 } == 0)
+    }
+
+    @Test("stopping while paused after a failed accept is safe, and nothing resumes afterwards", arguments: 0..<10)
+    func stopWhileBackingOff(round: Int) async throws {
+        defer { cleanUp() }
+        let failed = Mutex(false)
+        let server = CLISocketServer(
+            path: path,
+            accept: { _ in
+                failed.withLock { $0 = true }
+                errno = EMFILE
+                return -1
+            }
+        ) { _ in .refused("") }
+        try server.start()
+        let fd = try #require(Self.connected(to: path))
+        defer { close(fd) }
+        while !failed.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+        // Anywhere in or around the pause, varying by round.
+        try await Task.sleep(for: .milliseconds(round * 7))
+
+        server.stop()
+        try await Task.sleep(for: .milliseconds(600))
+
+        #expect(!FileManager.default.fileExists(atPath: path))
+    }
+
     @Test("a path too long for a socket is refused at start")
     func pathTooLong() {
         let server = CLISocketServer(path: directory + "/" + String(repeating: "x", count: 104)) { _ in .refused("") }

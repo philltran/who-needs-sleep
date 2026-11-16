@@ -37,6 +37,16 @@ struct CLIInstallerTests {
         #expect(files.items[link] == .symlink(to: binary))
     }
 
+    @Test("the precheck catches what fails before any PATH is read")
+    func precheck() {
+        #expect(CLIInstaller.precheck(binary: binary, fileSystem: FakeFileSystem(executables: [binary])) == nil)
+        #expect(CLIInstaller.precheck(binary: binary, fileSystem: FakeFileSystem(executables: [])) == .binaryMissing)
+        let translocated = "/private/var/folders/ab/T/AppTranslocation/1/d/WhoNeedsSleep.app/Contents/Helpers/wns"
+        #expect(
+            CLIInstaller.precheck(binary: translocated, fileSystem: FakeFileSystem(executables: [translocated]))
+                == .translocated)
+    }
+
     @Test("a link that's already right is left alone")
     func alreadyInstalled() {
         let files = FakeFileSystem(

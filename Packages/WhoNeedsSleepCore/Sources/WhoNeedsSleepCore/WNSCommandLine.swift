@@ -34,7 +34,8 @@ public enum WNSCommandLine {
                     override then stays set and arms when the reason clears.
           disarm    Disarm now, whatever the reason, and end any manual
                     override, as the menu's Disarm does. Exits 1 if the
-                    lid-sleep flag couldn't be cleared.
+                    lid-sleep flag couldn't be cleared, or can't be
+                    confirmed cleared yet.
 
         Exits 1 when who-needs-sleep isn't running or the command didn't take
         effect, and 2 for a usage error.
@@ -111,7 +112,14 @@ public enum WNSCommandLine {
             return WNSOutcome(exitCode: 0, output: output, errors: warnings)
         case .disarm:
             guard !status.armed else { return failure("still armed: \(status.reason)", warnings: warnings) }
-            guard status.flagCleared else {
+            switch status.flagProblem {
+            case nil:
+                break
+            case .starting:
+                return failure("can't confirm the lid-sleep flag is cleared yet: still starting up", warnings: warnings)
+            case .unconfirmable:
+                return failure("can't confirm the lid-sleep flag is cleared: \(status.reason)", warnings: warnings)
+            case .retrying:
                 return failure("couldn't clear the lid-sleep flag; retrying", warnings: warnings)
             }
             return WNSOutcome(exitCode: 0, output: "Disarmed: \(status.reason).\n", errors: warnings)

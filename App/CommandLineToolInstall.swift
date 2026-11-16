@@ -8,15 +8,27 @@ import WhoNeedsSleepCore
 @MainActor
 enum CommandLineToolInstall {
     private static let logger = Logger(subsystem: "dev.who-needs-sleep.app", category: "wns")
+    /// An install is running, so a second click does nothing.
+    private static var installing = false
 
     static func run() async {
+        guard !installing else { return }
+        installing = true
+        defer { installing = false }
         let binary = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/wns").path
-        let path = await LoginShellPath.read()
-        if path == nil {
-            logger.error("couldn't read the login shell's PATH")
+        let files = LocalFileSystem()
+        let result: CLIInstallResult
+        // What would fail anyway fails before the PATH read, which can take
+        // seconds.
+        if let failure = CLIInstaller.precheck(binary: binary, fileSystem: files) {
+            result = CLIInstallResult(outcome: .failed(failure), link: "", onPath: nil)
+        } else {
+            let path = await LoginShellPath.read()
+            if path == nil {
+                logger.error("couldn't read the login shell's PATH")
+            }
+            result = CLIInstaller.install(binary: binary, home: NSHomeDirectory(), pathVariable: path, fileSystem: files)
         }
-        let result = CLIInstaller.install(
-            binary: binary, home: NSHomeDirectory(), pathVariable: path, fileSystem: LocalFileSystem())
         logger.notice("install wns: \(String(describing: result.outcome), privacy: .public)")
 
         let alert = NSAlert()

@@ -17,8 +17,10 @@ public struct AppStatus: Sendable, Equatable, Codable {
     public var endsAt: Date?
     /// Nil when the lid state can't be read.
     public var lid: Lid?
-    /// False while the lid-sleep flag may still be set: while armed, or after
-    /// a clear that failed and is being retried.
+    /// True only once the app has confirmed the lid-sleep flag is clear.
+    /// False while armed, after a clear that failed and is being retried,
+    /// before the launch pass has run, and while the lid guard is
+    /// unavailable, when a crashed run may have left the flag set.
     public var flagCleared: Bool
     /// What the menu warns about, such as a guard failure, plus a launch
     /// that hasn't finished.
@@ -118,7 +120,7 @@ extension AppStatus {
         starting: Bool = false
     ) {
         var warnings: [String] = []
-        if starting { warnings.append("still starting up; state not confirmed yet") }
+        if starting { warnings.append(Self.startingWarning) }
         if let guardFailure {
             let lid = guardFailure.lidState == .closed ? "with the lid closed" : "(lid state unknown)"
             warnings.append("guard failure: the Mac slept at \(guardFailure.sleptAt.clockTime) while armed \(lid)")
@@ -127,7 +129,9 @@ extension AppStatus {
         if watchedAgentsUnreadable { warnings.append("the watched-agent setting can't be read, so no agent is watched") }
         let lid = lidClosed.map { $0 ? Lid.closed : .open }
         let pending = override.map { Override(until: $0.end) }
-        let flagCleared = !state.isArmed && !disarmFailed
+        // Fail closed: cleared only once launch or a successful clear says so.
+        let flagCleared =
+            !state.isArmed && !disarmFailed && !starting && state != .disarmed(.lidGuardUnavailable)
         switch state {
         case .armed(.agent(let name, let pid)):
             self.init(
@@ -166,8 +170,11 @@ extension AppStatus {
             if let override {
                 lines.append("Override: pending \(override.untilText)")
             }
-            if !flagCleared {
-                lines.append("Lid-sleep flag: may still be set (retrying)")
+            switch flagProblem {
+            case nil: break
+            case .starting: lines.append("Lid-sleep flag: not confirmed cleared yet (starting up)")
+            case .unconfirmable: lines.append("Lid-sleep flag: can't be confirmed cleared")
+            case .retrying: lines.append("Lid-sleep flag: may still be set (retrying)")
             }
         }
         lines += [
@@ -178,6 +185,28 @@ extension AppStatus {
         ]
         lines += warnings.map { "Warning: \($0)" }
         return lines.joined(separator: "\n") + "\n"
+    }
+}
+
+extension AppStatus {
+    static let startingWarning = "still starting up; state not confirmed yet"
+
+    /// Why a disarmed app can't say the flag is cleared.
+    enum FlagProblem {
+        /// The launch pass hasn't run.
+        case starting
+        /// No lid guard, so nothing can clear it.
+        case unconfirmable
+        /// A clear failed and is being retried.
+        case retrying
+    }
+
+    /// Nil when cleared, or while armed.
+    var flagProblem: FlagProblem? {
+        guard !armed, !flagCleared else { return nil }
+        if warnings.contains(Self.startingWarning) { return .starting }
+        if reason == DisarmReason.lidGuardUnavailable.description { return .unconfirmable }
+        return .retrying
     }
 }
 

@@ -107,6 +107,14 @@ public struct CLIInstallResult: Sendable, Equatable {
 /// symlink, never a real file, and checks the user's PATH for it. It
 /// refuses a translocated app, whose path goes away.
 public enum CLIInstaller {
+    /// What would fail before anything is touched, checked before the PATH
+    /// is read, which can take seconds.
+    public static func precheck(binary: String, fileSystem files: some InstallerFileSystem) -> CLIInstallResult.Failure? {
+        if binary.contains("/AppTranslocation/") { return .translocated }
+        if !files.isExecutableFile(at: binary) { return .binaryMissing }
+        return nil
+    }
+
     /// `pathVariable` is the user's PATH, or nil when it couldn't be read.
     public static func install(
         binary: String, home: String, pathVariable: String?, fileSystem files: some InstallerFileSystem
@@ -117,8 +125,7 @@ public enum CLIInstaller {
             CLIInstallResult(outcome: .failed(failure), link: link, onPath: nil)
         }
 
-        guard !binary.contains("/AppTranslocation/") else { return failed(.translocated) }
-        guard files.isExecutableFile(at: binary) else { return failed(.binaryMissing) }
+        if let failure = precheck(binary: binary, fileSystem: files) { return failed(failure) }
         switch files.item(at: bin) {
         case .missing:
             do {

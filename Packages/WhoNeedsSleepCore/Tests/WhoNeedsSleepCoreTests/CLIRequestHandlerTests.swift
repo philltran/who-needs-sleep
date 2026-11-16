@@ -103,12 +103,18 @@ struct CLIRequestHandlerTests {
         #expect(!AppStatus(state: .armed(.manualOverride(until: nil)), override: nil, lidClosed: nil).flagCleared)
     }
 
-    @Test("before the launch pass finishes, the status warns that it isn't confirmed yet")
+    @Test("before the launch pass finishes, the status warns that it isn't confirmed yet, and the flag isn't cleared")
     func starting() {
         let status = AppStatus(state: .disarmed(.noBusyAgent), override: nil, lidClosed: nil, starting: true)
 
+        #expect(!status.flagCleared)
         #expect(status.warnings == ["still starting up; state not confirmed yet"])
         #expect(status.humanReadable.hasSuffix("Warning: still starting up; state not confirmed yet\n"))
+    }
+
+    @Test("with no lid guard, nothing can confirm the flag is cleared")
+    func lidGuardUnavailable() {
+        #expect(!AppStatus(state: .disarmed(.lidGuardUnavailable), override: nil, lidClosed: nil).flagCleared)
     }
 
     @Test("the status carries the menu's warnings")

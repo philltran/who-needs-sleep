@@ -19,10 +19,10 @@ wns arm [--for <duration>]
 wns disarm
 ```
 
-- **`wns status`** prints the state for a person. Anything that can't be read, or isn't built yet, reads `unknown`. While disarmed, it also shows an override that's set but waiting to arm ("Override: pending until 18:00"), and a lid-sleep flag that may still be set ("Lid-sleep flag: may still be set (retrying)").
+- **`wns status`** prints the state for a person. Anything that can't be read, or isn't built yet, reads `unknown`. While disarmed, it also shows an override that's set but waiting to arm ("Override: pending until 18:00"), and a lid-sleep flag that may still be set ("Lid-sleep flag: may still be set (retrying)", "not confirmed cleared yet (starting up)" or "can't be confirmed cleared").
 - **`wns status --json`** prints the JSON below, for scripts and agents.
 - **`wns arm`** starts a manual override until you turn it off. **`wns arm --for <duration>`** starts one for that long. A duration is whole hours and minutes: `2h`, `90m`, `1h30m` or `45m`. It must be longer than zero and at most `24h`. This is the menu's "Keep Awake Manually", so a busy watched agent still outranks the override (ADR-0010). If something keeps the app from arming, such as a watchdog that isn't healthy, the override stays set and arms once that clears: `wns: not armed yet: <reason>; the override stays set and arms when that clears`, exit 1.
-- **`wns disarm`** is the menu's "Disarm": it disarms now, whatever the arming reason, and ends any manual override (ADR-0010). If the lid-sleep flag couldn't be cleared, it says `wns: couldn't clear the lid-sleep flag; retrying` and exits 1; the app keeps retrying.
+- **`wns disarm`** is the menu's "Disarm": it disarms now, whatever the arming reason, and ends any manual override (ADR-0010). If the lid-sleep flag couldn't be cleared, it says `wns: couldn't clear the lid-sleep flag; retrying` and exits 1; the app keeps retrying. It also exits 1 when the app can't confirm the flag is cleared yet: while still starting up, or with no access to macOS power management.
 
 `arm` and `disarm` print the arming or disarm reason that follows, and print the menu's warnings, if any, on stderr.
 
@@ -31,7 +31,7 @@ wns disarm
 | Code | Meaning |
 | --- | --- |
 | 0 | The command did what it asked. |
-| 1 | It didn't. The app isn't running, didn't answer, or refused. Or `arm` left the Mac disarmed (for example, with no healthy watchdog), or `disarm` left it armed or couldn't clear the lid-sleep flag. |
+| 1 | It didn't. The app isn't running, didn't answer, or refused. Or `arm` left the Mac disarmed (for example, with no healthy watchdog), or `disarm` left it armed, couldn't clear the lid-sleep flag, or can't confirm it's cleared yet. |
 | 2 | A usage error, such as an unknown command or a bad duration. Nothing was sent to the app. |
 
 ## `wns status --json`
@@ -57,7 +57,7 @@ Every key is always present. A value that isn't built yet, or can't be read, is 
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `armed` | boolean | `true` when the app is armed, so closing the lid won't sleep the Mac. |
-| `flagCleared` | boolean | `false` while the lid-sleep flag may still be set: while armed, and after a disarm whose clear failed and is being retried. Disarmed with `flagCleared` false, closing the lid may still not sleep the Mac. |
+| `flagCleared` | boolean | `true` only once the app has confirmed the lid-sleep flag is clear. `false` while armed, after a disarm whose clear failed and is being retried, while the app is still starting up, and while it can't reach macOS power management, since a run that crashed may have left the flag set. Disarmed with `flagCleared` false, closing the lid may still not sleep the Mac. |
 | `reason` | string | The arming reason when armed, otherwise the disarm reason, in the menu's words. Meant for people; don't parse it. |
 | `agent` | object or null | The busy watched agent, `{"name": string, "pid": number}`, when agent-armed. Otherwise `null`. |
 | `override` | object or null | The manual override while it still arms, even behind a busy agent, or set but waiting while disarmed: `{"until": time}`, with `until` set to `null` for "until I turn it off". `null` when there's no override. |

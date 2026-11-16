@@ -181,13 +181,23 @@ public final class CLISocketServer: Sendable {
         label: "dev.who-needs-sleep.app.wns-connections", attributes: .concurrent)
     private let listening = Mutex<Listening?>(nil)
     private let connections = Mutex(0)
+    /// accept(2), or a stand-in that fails in tests.
+    private let accept: @Sendable (Int32) -> Int32
 
-    public init(
+    public convenience init(
         path: String = CLISocket.standardPath(), allowedUser: uid_t = geteuid(),
+        handler: @escaping @MainActor @Sendable (CLIRequest) -> CLIResponse
+    ) {
+        self.init(path: path, allowedUser: allowedUser, accept: { Darwin.accept($0, nil, nil) }, handler: handler)
+    }
+
+    package init(
+        path: String, allowedUser: uid_t = geteuid(), accept: @escaping @Sendable (Int32) -> Int32,
         handler: @escaping @MainActor @Sendable (CLIRequest) -> CLIResponse
     ) {
         self.path = path
         self.allowedUser = allowedUser
+        self.accept = accept
         self.handler = handler
     }
 
@@ -229,20 +239,28 @@ public final class CLISocketServer: Sendable {
         source.resume()
     }
 
+    deinit {
+        // A dispatch source must never be released while suspended.
+        stop()
+    }
+
     /// Stops listening and removes the socket, unless another copy of the
     /// app has replaced it since. Safe to call more than once.
     public func stop() {
+        // Cancelled and resumed under the lock that guards `suspended`, so a
+        // back-off can't suspend or resume it in between.
         guard let stopped = listening.withLock({ state -> Listening? in
-            defer { state = nil }
-            return state
+            guard let current = state else { return nil }
+            state = nil
+            current.source.cancel()
+            // A suspended source delivers its cancellation only once resumed.
+            if current.suspended { current.source.resume() }
+            return current
         }) else { return }
         var info = stat()
         if lstat(path, &info) == 0, info.st_dev == stopped.device, info.st_ino == stopped.inode {
             unlink(path)
         }
-        stopped.source.cancel()
-        // A suspended source delivers its cancellation only once resumed.
-        if stopped.suspended { stopped.source.resume() }
     }
 
     /// Makes the socket's directory, or tightens an existing one, to 0700,
@@ -288,7 +306,7 @@ public final class CLISocketServer: Sendable {
 
     private func acceptConnections(on listener: Int32) {
         while true {
-            let fd = accept(listener, nil, nil)
+            let fd = accept(listener)
             guard fd >= 0 else {
                 let error = errno
                 switch error {
@@ -308,21 +326,26 @@ public final class CLISocketServer: Sendable {
 
     /// Stops accepting for a moment, so a failing `accept` (out of
     /// descriptors, say) doesn't spin the queue.
+    ///
+    /// The flag and the dispatch call change together under the lock, so
+    /// `stop()` never resumes a source that isn't suspended, or misses one
+    /// that is.
     private func backOff() {
         guard let source = listening.withLock({ state -> (any DispatchSourceRead)? in
-            guard state != nil, state?.suspended == false else { return nil }
-            state?.suspended = true
-            return state?.source
+            guard var current = state, !current.suspended else { return nil }
+            current.source.suspend()
+            current.suspended = true
+            state = current
+            return current.source
         }) else { return }
-        source.suspend()
         acceptQueue.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            let resume = self?.listening.withLock { state -> Bool in
-                // Stopped since, or another server's source: stop() resumes it.
-                guard state?.suspended == true, state?.source === source else { return false }
-                state?.suspended = false
-                return true
+            self?.listening.withLock { state in
+                // Stopped since, which resumed it, or a later start's source.
+                guard var current = state, current.suspended, current.source === source else { return }
+                current.source.resume()
+                current.suspended = false
+                state = current
             }
-            if resume == true { source.resume() }
         }
     }
 

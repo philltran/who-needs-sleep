@@ -13,6 +13,7 @@ The `wns` command (#14) has to reach the running app, which holds every arming d
 - **The app checks the duration again.** `wns` accepts whole hours and minutes, longer than zero and at most 24 h. The app refuses any other length, since anything running as the user can write to the socket.
 - **The status shape is stable.** Every documented key is always present. A field that isn't built yet (battery, thermal, network) or can't be read (an unreadable lid) is `null`, and `unknown` in the human output. Beyond the issue's fields, it deliberately keeps `agent`, `override` and `warnings`, so a script needn't parse the reason text.
 - **`flagCleared` reports a failed clear.** `armed` keeps meaning "armed by the app". `flagCleared` is false while the lid-sleep flag may still be set: while armed, and after a disarm whose clear failed and is retried. `wns disarm` then says `couldn't clear the lid-sleep flag; retrying` and exits 1, and the human status shows the flag may still be set.
+  - It is true only once confirmed (fail closed). Before the launch pass has run, a crashed run's flag may still be set, and with the lid guard unavailable nothing can clear it. So both read false, and `wns disarm` exits 1 with "can't confirm the lid-sleep flag is cleared".
 - **An override that can't arm yet stays set.** `wns arm` that Policy leaves disarmed (an unhealthy watchdog, say) exits 1 with `not armed yet: <reason>; the override stays set and arms when that clears`, and the human status shows "Override: pending until HH:MM" while disarmed.
 - **Status is fresh, and says when it can't be yet.** Before answering, the app runs Policy again on the last agent activity, so an override that has just ended isn't reported as armed. Until the launch pass has finished, `warnings` includes `still starting up; state not confirmed yet`. The menu is unchanged.
 - **The socket is served even when the app can't arm,** so `wns status` can say why.
@@ -24,12 +25,14 @@ The `wns` command (#14) has to reach the running app, which holds every arming d
   - It refuses an app macOS has translocated (a path under `/AppTranslocation/`), which the link would outlive, and says to move the app to Applications first.
 - **The PATH comes from the user's login shell,** because an app opened from Finder only has the system PATH. On the click only, the app runs the user's shell, taken from the user database (`getpwuid`'s `pw_shell`, the same shell `$SHELL` names), as `-i -l -c`, so `.zshrc` counts too.
   - Its stdin is `/dev/null` and its stderr is dropped. It prints the PATH between markers, so whatever the startup files print is ignored.
-  - It runs in its own process group with none of the app's descriptors. After 5 s, the group gets SIGTERM and then SIGKILL, since an interactive zsh ignores SIGTERM.
+  - It runs in its own process group with none of the app's descriptors, and with every signal at its default and unblocked. The app ignores SIGTERM and friends for its own handlers, and the GCD thread that spawns the shell blocks most signals, and a child would inherit both.
+  - After 5 s, the group gets SIGTERM. Everything in it then gets the whole grace to clean up and exit, however soon the shell itself goes. Then SIGKILL goes to whatever is left, and to the shell itself in case it left the group, since an interactive zsh or something it started may ignore SIGTERM.
   - If the read fails, the install still links `wns` and says the PATH couldn't be checked.
 
 ## Consequences
 
 - **Any process running as the user can arm the Mac.** Same-uid is the boundary, as it is for the menu, which any such process could also script. A code-signing check on the peer is worth adding with Developer ID, as for the watchdog.
+- **A back-off after a failed `accept` and `stop()` share one lock** with the suspended flag, so the source is never resumed unsuspended or released suspended.
 - **More than 8 same-user peers at once are turned away** unanswered, and each can hold its place for up to 2 s.
 - **Two copies of the app starting at the same instant can race** for the socket: both can find it stale, and the second to bind wins. This is accepted. The loser's `wns` requests then go to the winner, and running two copies is already unsupported.
 - **Reading the PATH runs the user's shell startup files.** That happens only when the user clicks "Install Command-Line Tool…", and gives up after 5 s.

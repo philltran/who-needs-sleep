@@ -431,13 +431,15 @@ extension AppModel: WatchdogTurnOnLink {
 /// `disarm()`.
 extension AppModel: CLIApp {
     /// Runs Policy again first, so an override that ended since the last
-    /// reading isn't reported as armed.
+    /// reading isn't reported as armed. It's starting only while a launch
+    /// pass is still to come: without a lid guard, none ever runs, and the
+    /// status says that instead.
     func status() -> AppStatus {
         arming?.recheckPolicy(at: Date())
         publish()
         return AppStatus(
             state: state, override: override, lidClosed: ClamshellFlagLidGuard.readLidClosed(),
             disarmFailed: disarmFailed, guardFailure: guardFailure, displayStayedOn: displayStayedOn,
-            watchedAgentsUnreadable: watchedAgentsUnreadable, starting: !launched)
+            watchedAgentsUnreadable: watchedAgentsUnreadable, starting: arming != nil && !launched)
     }
 }

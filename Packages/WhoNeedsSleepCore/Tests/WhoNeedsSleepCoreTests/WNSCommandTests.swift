@@ -263,6 +263,36 @@ struct WNSCommandTests {
         #expect(outcome == WNSOutcome(exitCode: 1, errors: "wns: couldn't clear the lid-sleep flag; retrying\n"))
     }
 
+    @Test("disarm before the app has confirmed the flag is cleared exits non-zero, saying why")
+    func disarmFlagUnconfirmed() {
+        let starting = AppStatus(
+            state: .disarmed(.userDisarmed), override: nil, lidClosed: nil, starting: true)
+        let noGuard = AppStatus(state: .disarmed(.lidGuardUnavailable), override: nil, lidClosed: nil)
+
+        #expect(
+            WNSCommandLine.run(["disarm"], endpoint: FakeApp(replying: .status(starting)))
+                == WNSOutcome(
+                    exitCode: 1,
+                    errors: "wns: can't confirm the lid-sleep flag is cleared yet: still starting up\n"
+                        + "wns: warning: still starting up; state not confirmed yet\n"))
+        #expect(
+            WNSCommandLine.run(["disarm"], endpoint: FakeApp(replying: .status(noGuard)))
+                == WNSOutcome(
+                    exitCode: 1,
+                    errors:
+                        "wns: can't confirm the lid-sleep flag is cleared: can't reach macOS power management, so the app can't arm\n"
+                ))
+    }
+
+    @Test("status says why the flag isn't confirmed cleared")
+    func statusFlagUnconfirmed() {
+        let starting = AppStatus(state: .disarmed(.noBusyAgent), override: nil, lidClosed: nil, starting: true)
+        let noGuard = AppStatus(state: .disarmed(.lidGuardUnavailable), override: nil, lidClosed: nil)
+
+        #expect(starting.humanReadable.contains("\nLid-sleep flag: not confirmed cleared yet (starting up)\n"))
+        #expect(noGuard.humanReadable.contains("\nLid-sleep flag: can't be confirmed cleared\n"))
+    }
+
     @Test("status shows a lid-sleep flag that may still be set, in both forms")
     func statusFlagNotCleared() throws {
         let app = FakeApp(replying: .status(AppStatus(armed: false, reason: "you disarmed", flagCleared: false)))
