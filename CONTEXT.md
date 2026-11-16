@@ -78,7 +78,7 @@ Leaving desk mode by disconnecting power or the external display.
 A condition that forces the app to disarm (and so lets a closed Mac sleep) regardless of the arming reason.
 
 **Battery cap**:
-The longest a lid-closed session may last on battery before the app disarms; restarts whenever power is connected.
+The longest a lid-closed session may last on battery before the app disarms, counted from the session's start or the last switch from power to battery, whichever is later. Opening the lid or connecting power restarts it.
 _Avoid_: timeout, max time
 
 **Battery floor**:
@@ -89,6 +89,10 @@ Disarming when macOS reports the Mac is running seriously hot.
 
 **Hot bag**:
 A lid-closed session on battery during which the Mac has stayed warm for several minutes; treated as a sign it is in an enclosed space and disarmed.
+
+**Safety latch**:
+What keeps the app from arming, for any arming reason, after a safety rule (other than fail closed) disarmed it with the lid closed, until the lid is seen open (ADR-0013).
+_Avoid_: lockout, cooldown
 
 **Fail closed**:
 The principle that when the app cannot read a condition it depends on, or can no longer keep itself armed, it disarms. The one deliberate exception is a display that won't turn off, which warns instead.
