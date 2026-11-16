@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- MenuBarDisarmed.svg's crescent, unchanged, on its 16-unit canvas scaled 58x: (x, y) -> (71.2 + 58x, 48 + 58y),
+       which centres the mark's visible extent (crescent plus prompt) on the canvas. -->
+  <g transform="translate(71.2 48) scale(58)">
+    <path d="M12.883 12.281A6.8 6.8 0 1 1 7.345 1.205A6.2 6.2 0 0 0 12.883 12.281Z" fill="#F4EBD9"/>
+  </g>
+</svg>

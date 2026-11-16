@@ -53,12 +53,24 @@ At 1x the knockouts in both triangles, and the `>_` in the crescent's bite, blur
 - **Crescent:** warm cream, `#F4EBD9`.
 - **Prompt:** amber, `#FFB23F`. It's drawn bolder than in the menu-bar crescent, heavy enough to hold at 16 px. There's no per-size art.
 - **Layers,** for Liquid Glass: the background, the crescent and the prompt, back to front.
-- **Format:** a single Icon Composer file, `App/AppIcon.icon`, written by an agent as three layer SVGs plus `icon.json`. Xcode 26 generates the flattened fallback that macOS 15 shows. If writing `icon.json` by hand proves unreliable, the maintainer assembles the three SVGs in Icon Composer.
+- **Format:** a single Icon Composer file, `App/AppIcon.icon`, written by hand by an agent as three layer SVGs plus `icon.json`. Xcode 26 compiles it as written and generates the flattened fallback that macOS 15 shows, so it never needed assembling in Icon Composer.
 - **No stars, laptop or lid:** they turn to clutter at 16 and 32 px.
+
+### How the icon is made
+
+`App/AppIcon.icon` is `icon.json` plus three SVGs in `Assets/`, each on Icon Composer's 1024×1024 canvas. The app target's `ASSETCATALOG_COMPILER_APPICON_NAME` is `AppIcon`, so actool compiles it into `Assets.car` (with `CFBundleIconName`) and an `AppIcon.icns` (with `CFBundleIconFile`). The macOS 15 fallback renditions in `Assets.car` are generated from the same file.
+
+- **Mapping:** the disarmed glyph is scaled 58× and centred on the mark's visible extent, so (x, y) on its 16-unit canvas is (71.2 + 58x, 48 + 58y) on the icon. That extent, the crescent plus the prompt, runs from x 0.8 to 14.4 and y 1.2 to 14.8. The mark spans about 77% of the canvas, which is also the tile the system masks. The sheet-6 concept spans about 69%, and a first build at 48× spanned 65% and sat 14 px left of centre, because it was centred on the glyph's canvas rather than on the mark.
+- **Background (`background.svg`):** a full-bleed square with the petrol gradient. No rounded corners: the system masks the shape. Its layer has Liquid Glass off.
+- **Crescent (`crescent.svg`):** `MenuBarDisarmed.svg`'s crescent path, copied unchanged, under `translate(71.2 48) scale(58)`.
+- **Prompt (`prompt.svg`):** `MenuBarDisarmed.svg`'s chevron (6.6, 4.7) → (8.6, 6.7) → (6.6, 8.7) and underscore 10 → 13.4 at y 8.7, with the same mapping, at 2 units instead of the menu bar's 1.8. Its coordinates are pre-scaled: chevron (454, 320.6) → (570, 436.6) → (454, 552.6), underscore 651.2 → 848.4 at y 552.6, stroke 116. That's because Icon Composer's renderer, which also renders the fallback, clips a stroke under a scaling transform (a `transform` or a scaled `viewBox`) to the path's un-stroked bounds. The chevron comes out cut flat, and the underscore keeps only its top half. The fill-only crescent is unaffected.
+- **Weight:** 2 units, a little bolder than the menu bar's 1.8, as the notes ask. It was picked by eye from 1.8, 2.0 and 2.2 at this scale, after the maintainer asked for a lighter prompt than 2.2. At 2.2 the amber crowds the cream crescent at large sizes. At 16 px, 2.0 and 1.8 render the same handful of amber pixels, and at 32 px both still read as `>_`. 1.8 would no longer be bolder than the menu bar. At 2.8 and above (tried at 48×), the round join closes the chevron's notch. At 2 the chevron's ends keep about 0.9 unit clear of the bite.
+- **Liquid Glass:** the crescent and prompt layers have `glass` on. Their groups keep the default neutral shadow, with translucency off. With translucency on (the default), the background showed through and turned the cream to pewter. With it off, the fallback's colours come within a few levels of the notes' colours.
+- **Checked on macOS 15 with Xcode 26.3:** `xcodebuild build` compiles it, and the built app shows it (sheet 8). Icon Composer's command-line renderer, `ictool`, renders the macOS 26 default, dark, tinted and clear appearances without error. The Liquid Glass appearances are still to be checked on macOS 26 hardware.
 
 ## Why these, from the contact sheets
 
-The renders are in `icon-sheets/`. Each magnifies real 1x and 2x pixels, nearest-neighbour, on light and dark menu bars, beside the Focus moon, Wi‑Fi and battery. Sheets 1 to 6 are rough sketches, not the final art. The magnification printed on sheets 2 and 4 is wrong: those sheets are 3.5× and 3× respectively. Sheet 7 is the final art.
+The renders are in `icon-sheets/`. Each magnifies real 1x and 2x pixels, nearest-neighbour, on light and dark menu bars, beside the Focus moon, Wi‑Fi and battery. Sheets 1 to 6 are rough sketches, not the final art. The magnification printed on sheets 2 and 4 is wrong: those sheets are 3.5× and 3× respectively. Sheets 7 and 8 are the final art.
 
 1. **Base glyph** (`1-base-glyph.png`):
    - **A moon was rejected:** it's taken. macOS's own Focus status item is a crescent, and at 1x a crescent's inner detail is lost, leaving the Focus moon.
@@ -84,3 +96,4 @@ The renders are in `icon-sheets/`. Each magnifies real 1x and 2x pixels, nearest
      - forest reads as outdoors;
      - a navy-to-ember gradient blurs the crescent at 32 and 16 px.
 7. **Final glyphs** (`7-final-glyphs.png`): all six looks, rasterised by AppKit from the built app's asset catalog as template images, with starting up dimmed the way the app dims it. The last row puts the six side by side, each in the same 16-point slot. The sheet prints its true magnification: 4× per point, so a 1x pixel is 4×4 sheet pixels and a 2x pixel 2×2. Still to check on hardware: each look in light and dark mode, the width staying steady across changes of state, and whether the status item shows the sentence as a tooltip.
+8. **App icon** (`8-app-icon.png`): the final app icon, rasterised by AppKit from the built app's compiled icon (the macOS 15 fallback), at 512, 64, 32 and 16 px on light and dark, with 16 px magnified 4× and 32 px 2×, nearest-neighbour.

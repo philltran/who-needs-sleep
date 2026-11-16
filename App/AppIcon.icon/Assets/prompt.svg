@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- MenuBarDisarmed.svg's prompt, chevron (6.6, 4.7) -> (8.6, 6.7) -> (6.6, 8.7) and underscore 10 -> 13.4 at y 8.7,
+       mapped (x, y) -> (71.2 + 58x, 48 + 58y) like the crescent, at 2 units instead of 1.8.
+       The coordinates are pre-scaled because the icon renderer clips a stroke under a scaling transform to the path's
+       un-stroked bounds: the chevron is cut flat and the underscore keeps only its top half. -->
+  <path d="M454 320.6L570 436.6L454 552.6" fill="none" stroke="#FFB23F" stroke-width="116" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M651.2 552.6H848.4" fill="none" stroke="#FFB23F" stroke-width="116" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
