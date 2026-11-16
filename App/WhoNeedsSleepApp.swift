@@ -14,9 +14,8 @@ struct WhoNeedsSleepApp: App {
     }
 }
 
-/// What closing the lid will do, at a glance (ADR-0012). Interim SF Symbols
-/// until the custom glyphs land, with starting up as the disarmed symbol,
-/// dimmed.
+/// What closing the lid will do, at a glance (ADR-0012): the app's own glyphs
+/// (docs/design/icons.md), with starting up as the disarmed glyph, dimmed.
 struct MenuBarIcon: View {
     let indicator: MenuBarIndicator
 
@@ -26,31 +25,28 @@ struct MenuBarIcon: View {
             .help(indicator.sentence)
     }
 
-    private static func symbolName(for look: MenuBarIndicator.Look) -> String {
+    /// The generated asset symbols, so a missing glyph fails the build rather
+    /// than blanking the status item.
+    private static func resource(for look: MenuBarIndicator.Look) -> ImageResource {
         switch look {
-        case .agentArmed: "cup.and.heat.waves.fill"
-        case .manualOverride: "timer"
-        case .disarmed, .starting: "moon.zzz"
-        case .warningWillSleep: "exclamationmark.triangle"
-        case .warningMayNotSleep: "exclamationmark.triangle.fill"
+        case .agentArmed: .menuBarAgentArmed
+        case .manualOverride: .menuBarManualOverride
+        case .disarmed, .starting: .menuBarDisarmed
+        case .warningWillSleep: .menuBarWarningWillSleep
+        case .warningMayNotSleep: .menuBarWarningMayNotSleep
         }
     }
 
-    /// A template image, so it follows light, dark and tinted menu bars.
-    /// Every look goes through here at the same point size, but the symbols
-    /// don't share a canvas, so the width can still change between looks.
-    /// ADR-0012's fixed 16×16 canvas comes with the custom glyphs. Starting up
-    /// is drawn at reduced alpha, since a template image is drawn from its
-    /// alpha alone; a SwiftUI opacity may not survive the status item.
+    /// A template image from the asset catalog, so it follows light, dark and
+    /// tinted menu bars. Every glyph is on the same 16×16 canvas, so the
+    /// status item's width doesn't change between looks. Starting up is drawn
+    /// at reduced alpha, since a template image is drawn from its alpha alone;
+    /// a SwiftUI opacity may not survive the status item.
     private static func image(for look: MenuBarIndicator.Look) -> NSImage {
-        let configuration = NSImage.SymbolConfiguration(pointSize: NSFont.menuBarFont(ofSize: 0).pointSize, weight: .regular)
-        guard
-            let symbol = NSImage(systemSymbolName: symbolName(for: look), accessibilityDescription: nil)?
-                .withSymbolConfiguration(configuration)
-        else { return NSImage() }
-        guard look == .starting else { return symbol }
-        let dimmed = NSImage(size: symbol.size, flipped: false) { rect in
-            symbol.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 0.4)
+        let glyph = NSImage(resource: resource(for: look))
+        guard look == .starting else { return glyph }
+        let dimmed = NSImage(size: glyph.size, flipped: false) { rect in
+            glyph.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 0.4)
             return true
         }
         dimmed.isTemplate = true

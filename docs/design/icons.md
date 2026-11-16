@@ -17,20 +17,34 @@ At a glance, **open strokes mean awake** (`>_`, `◷_`), and **a solid shape mea
 
 ## Menu-bar glyphs
 
-- **Format:** plain template SVG image sets in `App/Assets.xcassets`, one per glyph, set to "Render As: Template Image" with "Preserve Vector Data". Not custom SF Symbols: there are no weight or scale variants to use, and the custom-symbol template format is fragile to write by hand.
+- **Format:** plain template SVG image sets in `App/Assets.xcassets`, one per glyph, set to "Render As: Template Image" with "Preserve Vector Data". Not custom SF Symbols: there are no weight or scale variants to use, and the custom-symbol template format is fragile to write by hand. The sets are `MenuBarAgentArmed`, `MenuBarManualOverride`, `MenuBarDisarmed` (also starting up, dimmed), `MenuBarWarningWillSleep` and `MenuBarWarningMayNotSleep`.
 - **Canvas:** every glyph on the same 16×16 canvas, so the status item's width never changes.
-- **Weight:** strokes at about 2.8 units on the 16-unit canvas, with round caps and joins. That matches the neighbouring Wi‑Fi and battery symbols at 1x. Knockouts inside the solid shapes use about 1.5 units.
+- **Weight:** strokes at about 2.8 units on the 16-unit canvas, with round caps and joins. That matches the neighbouring Wi‑Fi and battery symbols at 1x. Knockouts inside the solid shapes use about 1.5 units. Two exceptions, so the detail survives: the clock ring is 2.2 with 1.6 hands, and the `>_` in the crescent's bite is 1.8.
+- **Knockouts are cut, not painted:** each solid shape and its knockouts are one path, filled even-odd, with the knocked-out `>_` drawn as its outline. That keeps the hole transparent, so the menu bar shows through it.
 - **Original artwork,** drawn by an agent as SVG. Apple's SF Symbols licence doesn't allow its symbols, modified or not, in an app icon or logo, and the menu-bar mark and app icon share art.
 - **No colour, no animation.** Dimming is the only effect (ADR-0012).
 
-### Placement
+### Starting points
+
+These were the starting points from the design session's rough renders, to be tuned by eye. They aren't the spec; the final geometry below is.
 
 - **`>_`:** the chevron fills the left half, from the top to the bottom of the canvas, and the underscore sits on the bottom edge of the right half.
 - **`◷_`:** the clock ring fills the left two-thirds, with hands at 12 and 3. The underscore sits on the same baseline as in `>_`.
 - **The crescent:** a full-canvas disc, minus a disc offset toward the top right, with a small `>_` in the bite.
 - **The triangles:** full-canvas, with rounded corners.
 
-These are starting points from rough renders. Tune them by eye in the implementation slice, especially the gap between the crescent's tip and the knocked-out underscore.
+### Final geometry
+
+Tuned by eye from the pixels at 1x and 2x (sheet 7). Coordinates are on the 16×16 canvas, y down:
+
+- **`>_`:** chevron (2.2, 3) → (7, 7.8) → (2.2, 12.6); underscore 9.4 → 14.2 at y 12.6. Its bottom edge lands on the pixel row at 14, so it's crisp at 1x, and the chevron's ends share that baseline.
+- **`◷_`:** ring centred at (5.6, 7.4), radius 4.5; hands 2.4 up and 2 right from the centre; underscore 11.6 → 14.2 at y 12.6, the same baseline and right end as `>_`. The ring is as big as it can be and still leave a gap before the underscore.
+- **The crescent:** a true crescent, after concept E on sheet 2: disc centred at (7.6, 8), radius 6.8, minus a disc centred at (10.4, 6.6), radius 6.2. The bite opens to the right, the horns end near (7.3, 1.2) and (12.9, 12.3), and the crescent is about 3.7 units at its thickest. The `>_` sits at mid-height in the bite: chevron (6.6, 4.7) → (8.6, 6.7) → (6.6, 8.7) and underscore 10 → 13.4 at y 8.7, at 1.8. It keeps about 1 unit clear of the bite's edge. A fuller disc with a shallow bite at the top right was tried first and rejected: at 2x it read as a pac-man or a pie chart.
+- **The triangles:** corners at (8, −0.4), (15.4, 15) and (0.6, 15), rounded at radius 1.6. The apex corner sits above the canvas so that, once rounded, the top lands near `>_`'s top. The base lands on the pixel row at 15, crisp at 1x.
+  - **Holding a crescent:** disc centred at (7.7, 10.4), radius 3.4, minus a disc centred at (9.1, 9.7), radius 3.1. It's the disarmed glyph's crescent at half the size, so its bite also opens to the right, cut into the triangle's wide lower half. Its thickest part is about 1.9, near a knockout's weight.
+  - **Holding `>_`:** chevron (5.5, 8.8) → (7.5, 10.8) → (5.5, 12.8) and underscore 8.8 → 10.8 at y 12.8. The chevron keeps about 1 unit of solid between it and the triangle's left edge. Any closer and it broke through at 2x.
+
+At 1x the knockouts in both triangles, and the `>_` in the crescent's bite, blur into a smudge, as the contact sheets from the design session predicted. ADR-0012 accepts that: the shape alone says what to do.
 
 ## App icon
 
@@ -44,7 +58,7 @@ These are starting points from rough renders. Tune them by eye in the implementa
 
 ## Why these, from the contact sheets
 
-The renders are in `icon-sheets/`. Each magnifies real 1x and 2x pixels, nearest-neighbour, on light and dark menu bars, beside the Focus moon, Wi‑Fi and battery. They're rough sketches, not the final art. The magnification printed on sheets 2 and 4 is wrong: those sheets are 3.5× and 3× respectively.
+The renders are in `icon-sheets/`. Each magnifies real 1x and 2x pixels, nearest-neighbour, on light and dark menu bars, beside the Focus moon, Wi‑Fi and battery. Sheets 1 to 6 are rough sketches, not the final art. The magnification printed on sheets 2 and 4 is wrong: those sheets are 3.5× and 3× respectively. Sheet 7 is the final art.
 
 1. **Base glyph** (`1-base-glyph.png`):
    - **A moon was rejected:** it's taken. macOS's own Focus status item is a crescent, and at 1x a crescent's inner detail is lost, leaving the Focus moon.
@@ -69,3 +83,4 @@ The renders are in `icon-sheets/`. Each magnifies real 1x and 2x pixels, nearest
      - navy is the safe, common choice;
      - forest reads as outdoors;
      - a navy-to-ember gradient blurs the crescent at 32 and 16 px.
+7. **Final glyphs** (`7-final-glyphs.png`): all six looks, rasterised by AppKit from the built app's asset catalog as template images, with starting up dimmed the way the app dims it. The last row puts the six side by side, each in the same 16-point slot. The sheet prints its true magnification: 4× per point, so a 1x pixel is 4×4 sheet pixels and a 2x pixel 2×2. Still to check on hardware: each look in light and dark mode, the width staying steady across changes of state, and whether the status item shows the sentence as a tooltip.
