@@ -296,6 +296,85 @@ struct SafetyPolicyTests {
         }
     }
 
+    // MARK: Which rule latches, apart from the reason shown (R4)
+
+    /// The latching rule Policy finds from the readings that can be read, with
+    /// a busy agent and, unless a test says otherwise, the lid closed.
+    func latchingRule(
+        lidClosed: Bool? = true, guardHealth: GuardHealth = .ok, watchdog: WatchdogHealth = .healthy,
+        power: PowerReading? = PowerReading(onAC: false, batteryPercent: 80), thermal: ThermalLevel? = .nominal,
+        settings: SafetySettings? = .defaults, capClockStart: Date? = nil, thermalSeriousSince: Date? = nil,
+        warmSince: Date? = nil
+    ) -> DisarmReason? {
+        Policy.latchingRule(
+            PolicySnapshot(
+                agents: busy, guardHealth: guardHealth, watchdog: watchdog, lidClosed: lidClosed, power: power,
+                thermal: thermal, settings: settings, capClockStart: capClockStart,
+                thermalSeriousSince: thermalSeriousSince, warmSince: warmSince, now: now))
+    }
+
+    @Test("a critical reading latches behind every higher-ranked failure, needing only the thermal reading")
+    func criticalLatchesBehindFailures() {
+        #expect(latchingRule(watchdog: .unhealthy(.notResponding), thermal: .critical) == .thermal(.critical))
+        #expect(latchingRule(guardHealth: .cannotConfirm(.connectionLost), thermal: .critical) == .thermal(.critical))
+        #expect(latchingRule(power: nil, thermal: .critical) == .thermal(.critical))
+        #expect(latchingRule(thermal: .critical, settings: nil) == .thermal(.critical))
+        #expect(latchingRule(lidClosed: nil, power: nil, thermal: .critical, settings: nil) == .thermal(.critical))
+    }
+
+    @Test("serious needs the settings for its debounce, so it doesn't latch while they can't be read")
+    func seriousNeedsSettings() {
+        #expect(latchingRule(power: nil, thermal: .serious, thermalSeriousSince: now - 30) == .thermal(.serious))
+        #expect(latchingRule(thermal: .serious, settings: nil, thermalSeriousSince: now - 600) == nil)
+    }
+
+    @Test("the floor needs the power reading and the settings")
+    func floorNeedsPowerAndSettings() {
+        let low = PowerReading(onAC: false, batteryPercent: 10)
+
+        #expect(latchingRule(watchdog: .unhealthy(.notRegistered), power: low, thermal: nil) == .batteryFloor(percent: 10, floor: 15))
+        #expect(latchingRule(power: low, settings: nil) == nil)
+    }
+
+    @Test("the battery cap and the hot bag need the power reading, the settings and their clocks")
+    func capAndHotBagNeedPowerAndSettings() {
+        #expect(latchingRule(watchdog: .unhealthy(.notResponding), thermal: nil, capClockStart: now - 7200) == .batteryCap(.seconds(7200)))
+        #expect(latchingRule(power: nil, capClockStart: now - 7200) == nil)
+        #expect(latchingRule(settings: nil, capClockStart: now - 7200) == nil)
+        #expect(latchingRule(watchdog: .unhealthy(.notResponding), thermal: .fair, warmSince: now - 300) == .hotBag(.seconds(300)))
+        #expect(latchingRule(power: nil, thermal: .fair, warmSince: now - 300) == nil)
+        // The warm clock is enough: the hot bag needs no current thermal reading.
+        #expect(latchingRule(thermal: nil, warmSince: now - 300) == .hotBag(.seconds(300)))
+        #expect(latchingRule(lidClosed: false, thermal: nil, warmSince: now - 300) == nil)
+        #expect(latchingRule(thermal: .fair, settings: nil, warmSince: now - 300) == nil)
+    }
+
+    @Test("nothing latches with the lid open, or when no rule fires")
+    func noLatchWithLidOpenOrCalm() {
+        #expect(latchingRule(lidClosed: false, watchdog: .unhealthy(.notResponding), thermal: .critical) == nil)
+        #expect(latchingRule(lidClosed: false, power: PowerReading(onAC: false, batteryPercent: 10)) == nil)
+        #expect(latchingRule(watchdog: .unhealthy(.notResponding)) == nil)
+    }
+
+    @Test("the latching rule follows the ranking: critical, serious, floor, hot bag, cap")
+    func latchingRuleRanking() {
+        let low = PowerReading(onAC: false, batteryPercent: 10)
+
+        #expect(latchingRule(power: low, thermal: .critical, capClockStart: now - 7200, warmSince: now - 300) == .thermal(.critical))
+        #expect(latchingRule(power: low, thermal: .fair, capClockStart: now - 7200, warmSince: now - 300) == .batteryFloor(percent: 10, floor: 15))
+        #expect(latchingRule(thermal: .fair, capClockStart: now - 7200, warmSince: now - 300) == .hotBag(.seconds(300)))
+    }
+
+    @Test("the reason shown keeps the ranking: a higher-ranked failure shows over a rule that latches behind it")
+    func failureShowsOverHiddenRule() {
+        let decision = Policy.decide(
+            PolicySnapshot(
+                agents: busy, watchdog: .unhealthy(.notResponding), lidClosed: true, power: onBattery,
+                thermal: .critical, settings: .defaults, now: now))
+
+        #expect(decision == .disarmed(.watchdogUnhealthy(.notResponding)))
+    }
+
     @Test("desk mode only labels: every decision is the same with it on or off")
     func deskModeOnlyLabels() {
         let cases: [(Bool?, PowerReading?, ThermalLevel?, Date?, Date?, DisarmReason?)] = [

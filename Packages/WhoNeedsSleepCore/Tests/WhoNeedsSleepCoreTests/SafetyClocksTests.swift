@@ -141,6 +141,50 @@ struct SafetyClocksTests {
         #expect(readings.clocks.sessionStart == nil)
     }
 
+    @Test("during a fail-closed disarm, a nominal reading still resets the warm clock")
+    func failClosedNominalResetsWarm() {
+        var readings = readings
+        readings.read(from: 0, to: 10, thermal: .fair)
+        readings.read(at: 12, thermal: .nominal, armed: false, failClosed: true)
+
+        #expect(readings.clocks.warmSince == nil)
+        #expect(readings.clocks.sessionStart == start)
+    }
+
+    @Test("a fail-closed disarm with the lid unknown keeps the session")
+    func failClosedUnknownLidKeepsSession() {
+        var readings = readings
+        readings.read(at: 0)
+        readings.read(at: 2, lidClosed: nil, armed: false, failClosed: true)
+
+        #expect(readings.clocks.sessionStart == start)
+        #expect(readings.clocks.capClockStart == start)
+    }
+
+    @Test("leaving desk mode during a fail-closed disarm counts against the kept session")
+    func failClosedMarksLeftDeskMode() {
+        var readings = readings
+        let ac = PowerReading(onAC: true, batteryPercent: 80)
+        readings.read(from: 0, to: 10, power: ac, deskMode: true)
+        readings.read(at: 12, deskMode: false, armed: false, failClosed: true)
+        readings.read(at: 14, power: ac, deskMode: true)
+
+        #expect(readings.clocks.sessionStart == start)
+        #expect(readings.clocks.sessionLeftDeskMode)
+    }
+
+    @Test("a fail-closed reading after the session has ended doesn't change the last session's desk-mode flag")
+    func failClosedAfterSessionKeepsLastFlag() {
+        var readings = readings
+        let ac = PowerReading(onAC: true, batteryPercent: 80)
+        readings.read(from: 0, to: 10, power: ac, deskMode: true)
+        readings.read(at: 12, power: ac, deskMode: true, armed: false)
+        #expect(readings.clocks.sessionStart == nil)
+
+        readings.read(at: 14, deskMode: false, armed: false, failClosed: true)
+        #expect(!readings.clocks.sessionLeftDeskMode)
+    }
+
     @Test("a normal disarm with the lid closed still ends the session")
     func normalDisarmEndsSession() {
         var readings = readings
@@ -336,5 +380,17 @@ struct SafetyClocksTests {
 
         #expect(readings.clocks.warmSince == start + 60)
         #expect(readings.clocks.capClockStart == start)
+    }
+
+    @Test("after a reading gap, the warm clock restarts only on a fair-or-worse reading; unreadable clears it")
+    func gapWithoutWarmReadingClearsWarmClock() {
+        var readings = readings
+        readings.read(at: 0, thermal: .fair)
+        readings.read(at: 2, thermal: nil)
+        readings.read(at: 3600, thermal: nil)
+        #expect(readings.clocks.warmSince == nil)
+
+        readings.read(at: 3602, thermal: nil)
+        #expect(readings.clocks.warmSince == nil)
     }
 }

@@ -18,7 +18,7 @@ public struct SafetyReading: Sendable, Equatable {
 
     public init(
         lidClosed: Bool?, power: PowerReading?, thermal: ThermalLevel?, deskMode: Bool, armed: Bool,
-        failClosed: Bool = false, now: Date
+        failClosed: Bool, now: Date
     ) {
         self.lidClosed = lidClosed
         self.power = power
@@ -65,7 +65,11 @@ public struct SafetyClocks: Sendable, Equatable {
     public mutating func fold(_ reading: SafetyReading) {
         if let last = lastReading, reading.now.timeIntervalSince(last) > Self.readingGap {
             if thermalSeriousSince != nil { thermalSeriousSince = reading.now }
-            if warmSince != nil { warmSince = reading.now }
+            // Only warm evidence since the gap counts: an unreadable or
+            // nominal reading at the wake clears the warm clock.
+            if warmSince != nil {
+                warmSince = if let thermal = reading.thermal, thermal >= .fair { reading.now } else { nil }
+            }
         }
         lastReading = reading.now
 
@@ -79,7 +83,10 @@ public struct SafetyClocks: Sendable, Equatable {
                 sessionLeftDeskMode = false
             }
             if !reading.deskMode { sessionLeftDeskMode = true }
-        } else if !(reading.failClosed && lidMayBeClosed) {
+        } else if reading.failClosed, lidMayBeClosed {
+            // Still the same session, so leaving desk mode counts.
+            if sessionStart != nil, !reading.deskMode { sessionLeftDeskMode = true }
+        } else {
             sessionStart = nil
         }
 

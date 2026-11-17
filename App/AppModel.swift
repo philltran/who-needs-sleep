@@ -318,8 +318,9 @@ final class AppModel {
         if case .armed = arming?.controller.state { true } else { false }
     }
 
-    /// Runs Policy again at once while armed, so the thermal rule doesn't
-    /// wait for the next poll.
+    /// Runs Policy again at once, so the thermal rule doesn't wait for the
+    /// next poll: while armed it can disarm, and while disarmed it can set
+    /// the safety latch but never arms.
     private func thermalStateChanged() {
         guard let arming else { return }
         arming.recheckPolicy(at: Date())

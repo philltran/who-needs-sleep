@@ -203,14 +203,15 @@ public enum Policy {
             return .disarmed(.watchdogUnhealthy(problem))
         }
         // The safety rules, also before the agents and the override, so they
-        // disarm under every arming reason.
-        guard let settings = snapshot.settings else { return .disarmed(.safetySettingsUnreadable) }
+        // disarm under every arming reason. An unknown lid counts as closed.
+        let lidMayBeClosed = snapshot.lidClosed != false
+        guard snapshot.settings != nil else { return .disarmed(.safetySettingsUnreadable) }
         // Only a reading with the lid open ends the latch.
-        if let rule = snapshot.latch, snapshot.lidClosed != false { return .disarmed(.latched(rule)) }
-        if let rule = safetyRule(snapshot, settings) {
-            // An unknown lid counts as closed. Fail closed never latches.
-            return .disarmed(snapshot.lidClosed != false && rule.latches ? .latched(rule) : rule)
-        }
+        if let rule = snapshot.latch, lidMayBeClosed { return .disarmed(.latched(rule)) }
+        // Fail closed never latches.
+        if snapshot.power == nil { return .disarmed(.powerUnreadable) }
+        if snapshot.thermal == nil { return .disarmed(.thermalUnreadable) }
+        if let rule = firingRule(snapshot) { return .disarmed(lidMayBeClosed ? .latched(rule) : rule) }
         // A busy agent outranks the override, so hotspot failover still runs
         // for it; the override takes over with no gap when the agent finishes.
         if case .read(let busy) = snapshot.agents, let first = busy.first, snapshot.userDisarm != .suppressingAgents {
@@ -227,23 +228,40 @@ public enum Policy {
         return .disarmed(.noBusyAgent)
     }
 
-    /// The first safety rule that fires, in rank order; nil when none does.
-    private static func safetyRule(_ snapshot: PolicySnapshot, _ settings: SafetySettings) -> DisarmReason? {
-        guard let power = snapshot.power else { return .powerUnreadable }
-        guard let thermal = snapshot.thermal else { return .thermalUnreadable }
+    /// The rule that sets the safety latch, decided apart from the reason
+    /// shown: with the lid closed or unknown, the first latching rule that
+    /// fires from the readings that can be read, even behind a higher-ranked
+    /// failure. Nil with the lid open, or when none fires.
+    public static func latchingRule(_ snapshot: PolicySnapshot) -> DisarmReason? {
+        guard snapshot.lidClosed != false else { return nil }
+        return firingRule(snapshot)
+    }
+
+    /// The first latching rule that fires, in rank order, each evaluated
+    /// only from what it needs: critical from the thermal state alone,
+    /// serious with the settings too, the floor from the power reading and
+    /// the settings, and the hot bag and the battery cap from those and their
+    /// clocks. The hot bag needs no current thermal reading, as its warm
+    /// clock is kept while the thermal state can't be read. Nil when none
+    /// fires.
+    private static func firingRule(_ snapshot: PolicySnapshot) -> DisarmReason? {
+        let thermal = snapshot.thermal
         if thermal == .critical { return .thermal(.critical) }
-        if settings.thermalRuleEnabled, thermal >= .serious, let since = snapshot.thermalSeriousSince,
+        guard let settings = snapshot.settings else { return nil }
+        if settings.thermalRuleEnabled, let thermal, thermal >= .serious, let since = snapshot.thermalSeriousSince,
             snapshot.now.timeIntervalSince(since) >= settings.thermalDebounce
         {
             return .thermal(.serious)
         }
-        if !power.onAC, power.batteryPercent <= settings.batteryFloor {
+        guard let power = snapshot.power, !power.onAC else { return nil }
+        if power.batteryPercent <= settings.batteryFloor {
             return .batteryFloor(percent: power.batteryPercent, floor: settings.batteryFloor)
         }
         // The hot bag and the battery cap apply only in a lid-closed session
         // on battery.
-        guard !power.onAC, snapshot.lidClosed != false else { return nil }
-        if settings.hotBagEnabled, thermal >= .fair, let since = snapshot.warmSince,
+        guard snapshot.lidClosed != false else { return nil }
+        // A nominal reading contradicts the warm clock, which it resets.
+        if settings.hotBagEnabled, thermal != .nominal, let since = snapshot.warmSince,
             snapshot.now.timeIntervalSince(since) >= settings.hotBagDuration
         {
             return .hotBag(.seconds(settings.hotBagDuration))
@@ -252,17 +270,6 @@ public enum Policy {
             return .batteryCap(.seconds(settings.batteryCap))
         }
         return nil
-    }
-}
-
-extension DisarmReason {
-    /// Whether this rule sets the safety latch when it fires with the lid
-    /// closed.
-    var latches: Bool {
-        switch self {
-        case .batteryCap, .batteryFloor, .thermal, .hotBag: true
-        default: false
-        }
     }
 }
 

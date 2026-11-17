@@ -297,6 +297,244 @@ struct SafetyArmingTests {
         #expect(arming.update(with: working, at: start + 7202) == .disarmed(.latched(.batteryCap(.seconds(7200)))))
     }
 
+    @Test("a recheck while disarmed latches a rule it sees with the lid closed, without arming, so a later poll can't arm")
+    func recheckWhileDisarmedLatches() {
+        intoTheBag()
+        let arming = agentArming()
+        arming.update(with: working, at: start)
+        sensors.powerReading = nil
+        #expect(arming.update(with: working, at: start + 2) == .disarmed(.powerUnreadable))
+        sensors.powerReading = PowerReading(onAC: false, batteryPercent: 80)
+        sensors.thermalLevel = .critical
+        let before = calls.entries
+
+        #expect(arming.recheckPolicy(at: start + 3) == .disarmed(.powerUnreadable))
+        #expect(arming.latch == .thermal(.critical))
+        #expect(latchJournal.latch == SafetyLatch(rule: .thermal(.critical), setAt: start + 3))
+        #expect(calls.entries == before)
+
+        sensors.thermalLevel = .nominal
+        #expect(arming.update(with: working, at: start + 4) == .disarmed(.latched(.thermal(.critical))))
+    }
+
+    @Test("critical heat seen while the watchdog is unhealthy latches, so the app stays disarmed when it recovers")
+    func criticalBehindWatchdogLatches() {
+        intoTheBag()
+        let arming = agentArming()
+        arming.update(with: working, at: start)
+        arming.update(with: working, at: start + 2)
+        arming.watchdogHealthChanged(.unhealthy(.notResponding), at: start + 3)
+        sensors.thermalLevel = .critical
+        #expect(arming.recheckPolicy(at: start + 4) == .disarmed(.watchdogUnhealthy(.notResponding)))
+        #expect(arming.latch == .thermal(.critical))
+        #expect(latchJournal.latch?.rule == .thermal(.critical))
+        sensors.thermalLevel = .nominal
+        arming.update(with: working, at: start + 6)
+
+        #expect(arming.watchdogHealthChanged(.healthy, at: start + 7) == .disarmed(.latched(.thermal(.critical))))
+    }
+
+    @Test("critical heat seen while the power source can't be read latches, so the app stays disarmed once it reads again")
+    func criticalBehindUnreadablePowerLatches() {
+        intoTheBag()
+        let arming = agentArming()
+        arming.update(with: working, at: start)
+        arming.update(with: working, at: start + 2)
+        sensors.powerReading = nil
+        arming.update(with: working, at: start + 3)
+        sensors.thermalLevel = .critical
+        // The latched rule ranks above an unreadable power source, so it shows
+        // from the poll that sets it.
+        #expect(arming.update(with: working, at: start + 4) == .disarmed(.latched(.thermal(.critical))))
+        sensors.thermalLevel = .nominal
+        sensors.powerReading = PowerReading(onAC: false, batteryPercent: 80)
+
+        #expect(arming.update(with: working, at: start + 6) == .disarmed(.latched(.thermal(.critical))))
+    }
+
+    @Test("the latch keeps the first rule: a later rule neither replaces it nor is journaled")
+    func latchKeepsFirstRule() {
+        intoTheBag()
+        let arming = agentArming()
+        arming.update(with: working, at: start)
+        sensors.thermalLevel = .critical
+        arming.update(with: working, at: start + 2)
+        sensors.thermalLevel = .nominal
+        sensors.powerReading = PowerReading(onAC: false, batteryPercent: 5)
+
+        #expect(arming.update(with: working, at: start + 4) == .disarmed(.latched(.thermal(.critical))))
+        #expect(arming.latch == .thermal(.critical))
+        #expect(latchJournal.writes == 1)
+    }
+
+    @Test("a rule that fires while an unreadable latch holds replaces it and is journaled, so a relaunch still latches")
+    func ruleReplacesUnreadableLatch() {
+        intoTheBag()
+        // A transient read failure over an entry from an earlier boot.
+        latchJournal.preload(SafetyLatch(rule: .hotBag(.seconds(300)), setAt: booted - 60))
+        latchJournal.unreadable = true
+        let arming = agentArming()
+        latchJournal.unreadable = false
+        #expect(arming.launch(with: working, watchdog: .healthy, at: start) == .disarmed(.latched(.safetyLatchUnreadable)))
+
+        sensors.thermalLevel = .critical
+        #expect(arming.update(with: working, at: start + 2) == .disarmed(.latched(.thermal(.critical))))
+        #expect(latchJournal.latch == SafetyLatch(rule: .thermal(.critical), setAt: start + 2))
+        sensors.thermalLevel = .nominal
+        arming.update(with: working, at: start + 4)
+
+        // The same boot, the lid never opened.
+        let relaunched = agentArming()
+        #expect(
+            relaunched.launch(with: working, watchdog: .healthy, at: start + 60)
+                == .disarmed(.latched(.thermal(.critical))))
+    }
+
+    @Test("the hot bag fires from the warm clock when the thermal state can't be read, and latches")
+    func hotBagWithThermalUnreadable() {
+        intoTheBag()
+        sensors.thermalLevel = .fair
+        let arming = agentArming()
+        // The warm clock starts with the session at +2, so the hot bag fires
+        // at +302, while the thermal state can't be read.
+        for seconds in stride(from: 0.0, through: 298, by: 2) { arming.update(with: working, at: start + seconds) }
+        #expect(arming.controller.state == claudeCode)
+        sensors.thermalLevel = nil
+        for seconds in stride(from: 300.0, through: 310, by: 2) { arming.update(with: working, at: start + seconds) }
+        sensors.thermalLevel = .nominal
+
+        #expect(arming.update(with: working, at: start + 312) == .disarmed(.latched(.hotBag(.seconds(300)))))
+        #expect(arming.latch == .hotBag(.seconds(300)))
+    }
+
+    @Test("after a sleep, no hot bag without warm evidence: an unreadable thermal state doesn't restart the warm clock")
+    func noHotBagAfterGapWithoutWarmReading() {
+        intoTheBag()
+        sensors.thermalLevel = .fair
+        let arming = agentArming()
+        arming.update(with: working, at: start)
+        arming.update(with: working, at: start + 2)
+        arming.update(with: working, at: start + 4)
+        sensors.thermalLevel = nil
+        arming.update(with: working, at: start + 6)
+        // An hour asleep, then 5 min awake with the thermal state still unreadable.
+        for seconds in stride(from: 3606.0, through: 3606 + 300, by: 2) {
+            #expect(arming.update(with: working, at: start + seconds) == .disarmed(.thermalUnreadable))
+        }
+        #expect(arming.latch == nil)
+    }
+
+    @Test("after a sleep, a fair reading restarts the warm clock, and the hot bag fires 5 min later")
+    func hotBagAfterGapWithWarmReading() {
+        intoTheBag()
+        sensors.thermalLevel = .fair
+        let arming = agentArming()
+        arming.update(with: working, at: start)
+        arming.update(with: working, at: start + 2)
+        arming.update(with: working, at: start + 4)
+        for seconds in stride(from: 3604.0, to: 3904, by: 2) {
+            #expect(arming.update(with: working, at: start + seconds) == claudeCode)
+        }
+
+        #expect(arming.update(with: working, at: start + 3904) == .disarmed(.latched(.hotBag(.seconds(300)))))
+    }
+
+    @Test("the battery cap latches while the watchdog is unhealthy, as the kept session's clock runs on")
+    func capLatchesBehindWatchdog() {
+        intoTheBag()
+        let arming = agentArming()
+        arming.update(with: working, at: start)
+        arming.update(with: working, at: start + 2)
+        arming.watchdogHealthChanged(.unhealthy(.notResponding), at: start + 3)
+        for seconds in stride(from: 4.0, to: 7202, by: 2) { arming.update(with: working, at: start + seconds) }
+        #expect(arming.latch == nil)
+
+        arming.update(with: working, at: start + 7202)
+        #expect(arming.latch == .batteryCap(.seconds(7200)))
+        #expect(arming.watchdogHealthChanged(.healthy, at: start + 7203) == .disarmed(.latched(.batteryCap(.seconds(7200)))))
+    }
+
+    @Test("a disarmed recheck while the settings can't be read doesn't end the latch with the lid closed")
+    func recheckBehindSettingsKeepsLatch() {
+        intoTheBag()
+        let arming = agentArming()
+        arming.update(with: working, at: start)
+        sensors.thermalLevel = .critical
+        #expect(arming.update(with: working, at: start + 2) == .disarmed(.latched(.thermal(.critical))))
+        sensors.thermalLevel = .nominal
+        sensors.safetySettings = nil
+        arming.recheckPolicy(at: start + 3)
+        sensors.safetySettings = .defaults
+
+        #expect(arming.latch == .thermal(.critical))
+        #expect(arming.update(with: working, at: start + 4) == .disarmed(.latched(.thermal(.critical))))
+    }
+
+    @Test("a recheck while disarmed never arms, even when Policy now would; arming waits for the poll")
+    func recheckNeverArms() {
+        intoTheBag()
+        let arming = agentArming()
+        arming.update(with: working, at: start)
+        sensors.powerReading = nil
+        arming.update(with: working, at: start + 2)
+        sensors.powerReading = PowerReading(onAC: false, batteryPercent: 80)
+        let before = calls.entries
+
+        #expect(arming.recheckPolicy(at: start + 3) == .disarmed(.powerUnreadable))
+        #expect(calls.entries == before)
+        #expect(arming.update(with: working, at: start + 4) == claudeCode)
+    }
+
+    @Test("a latch write still pending when the lid opens is dropped: closing the lid again doesn't journal the ended latch")
+    func pendingWriteDroppedOnLidOpen() {
+        intoTheBag()
+        latchJournal.failsWrite = true
+        let arming = agentArming()
+        arming.update(with: working, at: start)
+        sensors.thermalLevel = .critical
+        arming.update(with: working, at: start + 2)
+        sensors.thermalLevel = .nominal
+        sensors.lid = false
+        arming.update(with: working, at: start + 4)
+        latchJournal.failsWrite = false
+        sensors.lid = true
+
+        #expect(arming.update(with: working, at: start + 6) == claudeCode)
+        #expect(latchJournal.latch == nil)
+    }
+
+    @Test("the kept session's clocks keep running during a fail-closed disarm, so the cap can fire and latch while disarmed")
+    func capFiresWhileFailClosed() {
+        intoTheBag()
+        let arming = agentArming()
+        arming.update(with: working, at: start)
+        arming.update(with: working, at: start + 2)
+        arming.update(with: working, at: start + 7000)
+        #expect(arming.update(with: nil, at: start + 7002) == .disarmed(.agentsUnreadable))
+        for seconds in stride(from: 7004.0, to: 7202, by: 2) { arming.update(with: nil, at: start + seconds) }
+
+        #expect(arming.update(with: nil, at: start + 7202) == .disarmed(.latched(.batteryCap(.seconds(7200)))))
+        #expect(latchJournal.latch?.rule == .batteryCap(.seconds(7200)))
+    }
+
+    @Test("a lid-open recheck during a fail-closed disarm ends the session, so the next arming starts a new cap")
+    func lidOpenRecheckEndsKeptSession() {
+        intoTheBag()
+        let arming = agentArming()
+        arming.update(with: working, at: start)
+        arming.update(with: working, at: start + 2)
+        sensors.powerReading = nil
+        arming.update(with: working, at: start + 7000)
+        sensors.lid = false
+        arming.recheckPolicy(at: start + 7001)
+        sensors.lid = true
+        sensors.powerReading = PowerReading(onAC: false, batteryPercent: 80)
+        #expect(arming.update(with: working, at: start + 7002) == claudeCode)
+        arming.update(with: working, at: start + 7004)
+
+        #expect(arming.update(with: working, at: start + 7300) == claudeCode)
+    }
+
     @Test("a normal disarm with the lid closed ends the session, so the next arming starts a new battery cap")
     func normalDisarmStartsNewCap() {
         intoTheBag()

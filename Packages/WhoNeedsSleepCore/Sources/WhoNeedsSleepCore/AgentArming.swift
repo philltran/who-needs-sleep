@@ -55,6 +55,7 @@ public final class AgentArming {
             do {
                 try latchJournal.clear()
             } catch {
+                Self.logger.error("couldn't clear an old safety latch; retrying while the lid is open")
                 latchClearPending = true
             }
         }
@@ -150,12 +151,14 @@ public final class AgentArming {
     /// override that has ended, or a guard or watchdog that's no longer
     /// healthy, disarms: before a re-apply, and before `wns status` reads the
     /// state. Armed with the same decision, nothing reaches the kernel.
-    /// While disarmed it only takes a safety reading, so a lid seen open ends
-    /// the safety latch between polls; arming waits for the next poll.
+    /// While disarmed it runs Policy only for the safety latch: a lid seen
+    /// open ends it, and a rule seen firing with the lid closed sets it,
+    /// between polls. It never applies the decision; arming waits for the
+    /// next poll.
     @discardableResult
     public func recheckPolicy(at now: Date) -> Decision {
         guard case .armed = controller.state else {
-            _ = safetyReading(at: now)
+            _ = policyDecision(at: now)
             return controller.state
         }
         return apply(policyDecision(at: now), at: now)
@@ -199,15 +202,21 @@ public final class AgentArming {
     /// clocks, and sets or ends the safety latch.
     private func policyDecision(at now: Date) -> Decision {
         let reading = safetyReading(at: now)
-        let decision = Policy.decide(
-            PolicySnapshot(
-                agents: agents, guardHealth: controller.health, watchdog: watchdog, override: override,
-                userDisarm: userDisarm, lidClosed: reading.lidClosed, power: reading.power, thermal: reading.thermal,
-                settings: sensors.settings(), capClockStart: clocks.capClockStart,
-                thermalSeriousSince: clocks.thermalSeriousSince, warmSince: clocks.warmSince, latch: latch,
-                deskMode: deskMode, now: now))
-        if case .disarmed(.latched(let rule)) = decision, rule != latch { setLatch(rule, at: now) }
-        return decision
+        var snapshot = PolicySnapshot(
+            agents: agents, guardHealth: controller.health, watchdog: watchdog, override: override,
+            userDisarm: userDisarm, lidClosed: reading.lidClosed, power: reading.power, thermal: reading.thermal,
+            settings: sensors.settings(), capClockStart: clocks.capClockStart,
+            thermalSeriousSince: clocks.thermalSeriousSince, warmSince: clocks.warmSince, latch: latch,
+            deskMode: deskMode, now: now)
+        // Decided apart from the reason shown, so a rule that fires behind a
+        // higher-ranked failure still latches. The latch keeps the first rule,
+        // but a real one replaces a latch that couldn't be read, so it's
+        // journaled. The same decision uses the new latch.
+        if latch == nil || latch == .safetyLatchUnreadable, let rule = Policy.latchingRule(snapshot) {
+            setLatch(rule, at: now)
+            snapshot.latch = latch
+        }
+        return Policy.decide(snapshot)
     }
 
     /// Reads the lid, power and thermal state, folds them into the clocks,
@@ -219,8 +228,7 @@ public final class AgentArming {
         // An unknown lid counts as closed; an unreadable display list isn't
         // desk mode.
         deskMode = lidClosed != false && power?.onAC == true && sensors.externalDisplayIsPresent() == true
-        var failClosed = false
-        if case .disarmed(let reason) = controller.state { failClosed = reason.isFailure }
+        let failClosed = if case .disarmed(let reason) = controller.state { reason.isFailure } else { false }
         let reading = SafetyReading(
             lidClosed: lidClosed, power: power, thermal: sensors.thermal(), deskMode: deskMode,
             armed: controller.state.isArmed, failClosed: failClosed, now: now)
@@ -240,15 +248,16 @@ public final class AgentArming {
         journal(SafetyLatch(rule: rule, setAt: now))
     }
 
-    private func journal(_ latch: SafetyLatch) {
+    private func journal(_ entry: SafetyLatch) {
         do {
-            try latchJournal.write(latch)
+            try latchJournal.write(entry)
             latchWritePending = nil
         } catch {
-            if latchWritePending == nil {
+            // Once per entry, not at every retry.
+            if latchWritePending != entry {
                 Self.logger.error("couldn't journal the safety latch; it holds, and the write is retried")
             }
-            latchWritePending = latch
+            latchWritePending = entry
         }
     }
 
@@ -261,7 +270,10 @@ public final class AgentArming {
             try latchJournal.clear()
             latchClearPending = false
         } catch {
-            Self.logger.error("couldn't clear the journaled safety latch; retrying while the lid is open")
+            // Once per failure, not at every retry.
+            if !latchClearPending {
+                Self.logger.error("couldn't clear the journaled safety latch; retrying while the lid is open")
+            }
             latchClearPending = true
         }
     }

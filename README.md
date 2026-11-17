@@ -2,7 +2,7 @@
 
 A macOS menu-bar app that keeps a MacBook awake with the lid closed while a coding agent is working, so you can close the lid on a busy agent and carry the Mac somewhere else without the agent stopping. The rest of the time the Mac sleeps as it normally would.
 
-It's a personal tool, built for one workflow (Claude Code and Codex on Apple Silicon MacBooks) and shared under the MIT licence as it is. It is still in development: the safety rules listed under [Planned](#planned) aren't built yet.
+It's a personal tool, built for one workflow (Claude Code and Codex on Apple Silicon MacBooks) and shared under the MIT licence as it is. It is still in development: the features listed under [Planned](#planned) aren't built yet.
 
 ## What it does
 
@@ -61,7 +61,15 @@ macOS's power management resets the flag on its own at some power, wake and disp
 **What ships today:**
 
 - **It needs the watchdog.** The app won't arm, and disarms, unless its watchdog is turned on and answering. The watchdog is a small companion that runs separately from the app. If the app crashes or hangs while armed, the watchdog relaunches it. If the relaunched app doesn't answer within 20 seconds, or the app would need a 4th relaunch within 5 minutes, the watchdog disarms on its own.
-- **It fails closed.** If the app can't read which agents are running, can't keep the lid-sleep flag set, can't write its journal (its record of why it armed), or can't hold its own keep-awake request, it disarms or doesn't arm.
+- **Safety rules end a session early.** Whatever the reason for arming, the app disarms, and with the lid shut the Mac sleeps:
+  - **Battery cap:** after 2 hours lid-closed on battery. Connecting power, or opening the lid, starts the 2 hours again.
+  - **Battery floor:** at or below 15% on battery power, the app disarms and won't arm. On power it's ignored.
+  - **Thermal rule:** when macOS reports the Mac running seriously hot for 30 seconds, or critically hot at once.
+  - **Hot bag:** when the Mac stays warm for 5 minutes lid-closed on battery, a sign it's in a bag.
+
+  When one of these fires with the lid closed, the app won't arm again, for an agent, a manual override or `wns arm`, until you open the lid. That holds across a crash or a relaunch, so a Mac that cooled down in a bag stays asleep when macOS wakes it briefly. A restart clears it. There's no settings window yet ([#19](https://github.com/philltran/who-needs-sleep/issues/19)), so the defaults above apply.
+- **Desk mode is only a label for now.** With the lid closed, on power and with an external display, macOS keeps the Mac awake on its own; `wns status --json` reports it as `deskMode`. The safety rules still apply, so unplugging with the lid closed and an agent busy is covered.
+- **It fails closed.** If the app can't read the battery or power source, the thermal state or the safety settings, can't read which agents are running, can't keep the lid-sleep flag set, can't write its journal (its record of why it armed), or can't hold its own keep-awake request, it disarms or doesn't arm.
 - **Quitting disarms.** So does logging out, and the termination signals (`SIGTERM`, `SIGINT`, `SIGHUP`, `SIGQUIT`). A crash or `kill -9` can't be caught; the watchdog and the next launch cover those.
 - **Every launch clears what an earlier run left.** At launch, the app disarms unless it has a reason to be armed. A manual override chosen since the Mac last started resumes after a crash; one from before a restart is cleared.
 - **It warns when something is wrong.** The icon shows a warning, and the menu says what, when:
@@ -70,17 +78,16 @@ macOS's power management resets the flag on its own at some power, wake and disp
   - the lid-sleep flag couldn't be cleared (the app keeps retrying);
   - the watchdog is off or not answering, so the app can't arm;
   - the watched-agent setting can't be read, so no agent is watched;
+  - the app can't read which agents are running, the battery or power source, the thermal state or the safety settings;
+  - the app can't read its record that a safety rule fired with the lid closed, so it won't arm until you open the lid;
   - the app disarmed, or couldn't arm, because something failed: it couldn't set or keep the lid-sleep flag, couldn't write its journal, couldn't create its keep-awake request, or couldn't reach macOS power management. The menu names which.
 - **You stay in control.** **Disarm** is in the menu whenever the app is armed or an override is set, **Quit who-needs-sleep** always is, and `wns disarm` works from a terminal.
-
-**Until the planned safety rules land, the app has no battery or heat limits of its own.** A lid-closed session lasts as long as the agent stays busy or the override runs, unless you disarm or something above stops it. On battery in a bag, only macOS's own emergency sleep bounds the battery and the heat, so don't leave an armed Mac in a bag unattended.
 
 ### Planned
 
 Not built yet:
 
-- **Battery cap, battery floor, thermal rule and hot bag:** disarming after 2 hours lid-closed on battery, at 15% battery, when macOS reports the Mac running seriously hot, and when it stays warm in a bag for 5 minutes; plus staying quiet in desk mode ([#10](https://github.com/philltran/who-needs-sleep/issues/10)).
-- **Lid-open summary, session log and "also keeping the Mac awake"** ([#15](https://github.com/philltran/who-needs-sleep/issues/15)).
+- **Lid-open summary, session log and "also keeping the Mac awake",** kept quiet in desk mode, plus battery and thermal state in `wns status` ([#15](https://github.com/philltran/who-needs-sleep/issues/15)).
 - **History window and `wns log`** ([#16](https://github.com/philltran/who-needs-sleep/issues/16)).
 - **Hotspot failover** onto your phone's hotspot when Wi‑Fi drops during a lid-closed session ([#17](https://github.com/philltran/who-needs-sleep/issues/17)), and **switch-back** to a known network ([#18](https://github.com/philltran/who-needs-sleep/issues/18)).
 - **First-run screen, Settings window, Permissions and start at login** ([#19](https://github.com/philltran/who-needs-sleep/issues/19)).

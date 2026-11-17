@@ -59,7 +59,7 @@ _Avoid_: grace period, timeout, debounce
 ### Sessions
 
 **Lid-closed session**:
-One continuous stretch during which the lid is closed while the app is armed, ending when the lid opens or the app disarms. A fail-closed disarm with the lid still closed doesn't end it: the session, and its battery cap, carry on when the app arms again.
+One continuous stretch during which the lid is closed while the app is armed, ending when the lid opens or the app disarms. Any fail-closed disarm (one whose disarm reason is a warning) with the lid still closed or unknown doesn't end it: the session's battery cap and hot-bag clocks keep running through the disarm, can fire and latch while it lasts, and carry on when the app arms again. The battery cap counts sleep; after a gap in readings, the hot-bag clock starts again only on a warm reading.
 _Avoid_: session (unqualified), run
 
 **Lid-open summary**:
@@ -91,7 +91,7 @@ Disarming when macOS reports the Mac is running seriously hot.
 A lid-closed session on battery during which the Mac has stayed warm for several minutes; treated as a sign it is in an enclosed space and disarmed.
 
 **Safety latch**:
-What keeps the app from arming, for any arming reason, after a safety rule (other than fail closed) disarmed it with the lid closed, until the lid is seen open (ADR-0013).
+What keeps the app from arming, for any arming reason, after a safety rule (other than fail closed) fired with the lid closed or unknown, until the lid is seen open (ADR-0013). It's set whether the rule disarmed the app, kept it from arming, or fired behind a higher-ranked failure that is the reason shown.
 _Avoid_: lockout, cooldown
 
 **Fail closed**:
