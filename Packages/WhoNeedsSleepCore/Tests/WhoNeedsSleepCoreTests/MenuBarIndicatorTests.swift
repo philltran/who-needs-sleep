@@ -14,7 +14,6 @@ struct MenuBarIndicatorTests {
         #expect(MenuBarIndicator(state: .armed(claudeCode)).look == .agentArmed)
         #expect(MenuBarIndicator(state: .disarmed(.noBusyAgent)).look == .disarmed)
         #expect(MenuBarIndicator(state: .disarmed(.quit)).look == .disarmed)
-        #expect(MenuBarIndicator(state: .disarmed(.agentsUnreadable)).look == .disarmed)
     }
 
     @Test("a manual override has its own look, distinct from agent-armed", arguments: [
@@ -58,9 +57,22 @@ struct MenuBarIndicatorTests {
         .watchdogUnhealthy(.notResponding),
         .watchdogUnhealthy(.cannotReachPowerManagement),
         .watchdogUnhealthy(.changedSinceTurnedOn),
+        .agentsUnreadable,
+        .powerUnreadable,
+        .thermalUnreadable,
+        .safetySettingsUnreadable,
+        .latched(.safetyLatchUnreadable),
     ])
     func failuresWarnWillSleep(reason: DisarmReason) {
         #expect(MenuBarIndicator(state: .disarmed(reason)).look == .warningWillSleep)
+    }
+
+    @Test("a safety rule, latched or not, is plainly disarmed", arguments: [
+        DisarmReason.batteryCap(.seconds(7200)), .batteryFloor(percent: 14, floor: 15), .thermal(.critical),
+        .hotBag(.seconds(300)), .latched(.thermal(.serious)),
+    ])
+    func safetyRulesArePlainlyDisarmed(reason: DisarmReason) {
+        #expect(MenuBarIndicator(state: .disarmed(reason)).look == .disarmed)
     }
 
     @Test("with no lid guard, nothing can confirm the flag is cleared, so the lid may not sleep")

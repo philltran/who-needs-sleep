@@ -59,7 +59,7 @@ _Avoid_: grace period, timeout, debounce
 ### Sessions
 
 **Lid-closed session**:
-One continuous stretch during which the lid is closed while the app is armed, ending when the lid opens or the app disarms.
+One continuous stretch during which the lid is closed while the app is armed, ending when the lid opens or the app disarms. A fail-closed disarm with the lid still closed doesn't end it: the session, and its battery cap, carry on when the app arms again.
 _Avoid_: session (unqualified), run
 
 **Lid-open summary**:

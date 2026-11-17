@@ -21,6 +21,8 @@ final class AppModel {
     private(set) var guardFailure: GuardFailure?
     private(set) var watchedAgentsUnreadable = false
     private(set) var displayStayedOn = false
+    /// A label only: desk mode changes no arming decision.
+    private(set) var deskMode = false
     /// A launch pass is still to come, so the lid's behaviour isn't confirmed
     /// yet. Without a lid guard, none ever runs, and the state says that
     /// instead.
@@ -40,6 +42,8 @@ final class AppModel {
     @ObservationIgnored private let events = ReapplyEventSources()
     @ObservationIgnored private let displayOff = DisplayOffController(display: PmsetDisplayPower())
     @ObservationIgnored private var displayCheckTimer: Task<Void, Never>?
+    /// Runs Policy again when the thermal state changes.
+    @ObservationIgnored private var thermalObserver: (any NSObjectProtocol)?
     @ObservationIgnored private let watchdogLink = WatchdogLink()
     @ObservationIgnored private var heartbeatTimer: Task<Void, Never>?
     @ObservationIgnored private var watchdog = WatchdogMonitor(journalFound: true)
@@ -86,8 +90,13 @@ final class AppModel {
             lidGuard: lidGuard, keepAwake: IOPMKeepAwakeRequest(name: "who-needs-sleep: armed"), journal: journal)
         // Not healthy until the watchdog has been heard from (fail closed).
         let arming = AgentArming(
-            watched: watched, controller: controller, watchdog: watchdogHealth, bootTime: SysctlBootTime())
+            watched: watched, controller: controller, watchdog: watchdogHealth, bootTime: SysctlBootTime(),
+            sensors: LiveSafetySensors(display: PmsetDisplayPower(), defaults: .standard),
+            latchJournal: FileSafetyLatchJournal.standard())
         self.arming = arming
+        if let latch = arming.latch {
+            Self.logger.notice("safety latch holds from an earlier run: \(latch.description, privacy: .public)")
+        }
 
         let unwatched = events.start(
             onEvent: { [weak self] event in self?.handle(event) },
@@ -95,6 +104,13 @@ final class AppModel {
         for source in unwatched {
             Self.logger.error("couldn't watch for \(source, privacy: .public)")
             arming.eventSourceFailed(source, at: Date())
+        }
+        // A power-source change already runs Policy again, through the
+        // re-apply event.
+        thermalObserver = NotificationCenter.default.addObserver(
+            forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.thermalStateChanged() }
         }
         publish()
 
@@ -138,6 +154,10 @@ final class AppModel {
         displayCheckTimer?.cancel()
         displayCheckTimer = nil
         events.stop()
+        if let thermalObserver {
+            NotificationCenter.default.removeObserver(thermalObserver)
+            self.thermalObserver = nil
+        }
         guard let arming else { return }
         arming.controller.disarmForQuit()
         publish()
@@ -298,6 +318,14 @@ final class AppModel {
         if case .armed = arming?.controller.state { true } else { false }
     }
 
+    /// Runs Policy again at once while armed, so the thermal rule doesn't
+    /// wait for the next poll.
+    private func thermalStateChanged() {
+        guard let arming else { return }
+        arming.recheckPolicy(at: Date())
+        publish()
+    }
+
     private func systemWillSleep() {
         guard let arming else { return }
         let lidClosed = ClamshellFlagLidGuard.readLidClosed()
@@ -348,6 +376,7 @@ final class AppModel {
         override = arming.activeOverride(at: Date())
         disarmFailed = controller.disarmFailed
         guardFailure = controller.guardFailure
+        deskMode = arming.deskMode
         if case .disarmed = controller.state {
             displayOff.disarmed()
         }
@@ -443,7 +472,7 @@ extension AppModel: CLIApp {
         arming?.recheckPolicy(at: Date())
         publish()
         return AppStatus(
-            state: state, override: override, lidClosed: ClamshellFlagLidGuard.readLidClosed(),
+            state: state, override: override, lidClosed: ClamshellFlagLidGuard.readLidClosed(), deskMode: deskMode,
             disarmFailed: disarmFailed, guardFailure: guardFailure, displayStayedOn: displayStayedOn,
             watchedAgentsUnreadable: watchedAgentsUnreadable, starting: starting)
     }

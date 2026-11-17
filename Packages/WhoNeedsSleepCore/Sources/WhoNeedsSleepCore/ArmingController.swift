@@ -16,13 +16,13 @@ import os
 public final class ArmingController {
     /// When re-applies follow an event, after the immediate one.
     public static let burst: [TimeInterval] = [0.5, 1, 2, 5]
-    public static let backstopInterval: TimeInterval = 5
+    public nonisolated static let backstopInterval: TimeInterval = 5
     /// A timer tick this long after the previous one means the Mac slept in
     /// between, so it counts as a wake. The timer never waits longer than one
     /// backstop interval, so twice that can't be ordinary timer slack or App
     /// Nap coalescing. This is the fallback for a DarkWake that sends no wake
     /// message; a false wake only costs one extra burst.
-    public static let wakeGap: TimeInterval = 2 * backstopInterval
+    public nonisolated static let wakeGap: TimeInterval = 2 * backstopInterval
     /// Failed re-applies in a row that make the guard's health "can't confirm".
     public nonisolated static let failedReapplyLimit = 3
     private nonisolated static let logger = Logger(subsystem: "dev.who-needs-sleep.app", category: "arming")

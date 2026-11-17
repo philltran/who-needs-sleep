@@ -30,10 +30,11 @@ struct WNSCommandTests {
         #expect(
             Set(printed.keys)
                 == [
-                    "armed", "reason", "agent", "override", "endsAt", "lid", "battery", "thermal", "network",
-                    "flagCleared", "warnings", "indicator",
+                    "armed", "reason", "agent", "override", "endsAt", "lid", "deskMode", "battery", "thermal",
+                    "network", "flagCleared", "warnings", "indicator",
                 ])
         #expect(printed["armed"] as? Bool == false)
+        #expect(printed["deskMode"] as? Bool == false)
         #expect(printed["indicator"] as? String == "disarmed")
         #expect(printed["flagCleared"] as? Bool == true)
         #expect(printed["reason"] as? String == "no watched agent is busy")

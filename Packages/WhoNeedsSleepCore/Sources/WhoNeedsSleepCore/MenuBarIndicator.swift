@@ -129,10 +129,14 @@ extension DisarmReason {
     public var isFailure: Bool {
         switch self {
         case .guardCannotConfirm, .journalUnwritable, .keepAwakeRequestFailed, .lidGuardFailed, .lidGuardUnavailable,
-            .watchdogUnhealthy:
+            .watchdogUnhealthy, .agentsUnreadable, .powerUnreadable, .thermalUnreadable, .safetySettingsUnreadable,
+            .safetyLatchUnreadable:
             true
-        case .noBusyAgent, .overrideExpired, .userDisarmed, .agentsUnreadable, .quit, .recoveredAfterCrash:
+        case .noBusyAgent, .overrideExpired, .userDisarmed, .quit, .recoveredAfterCrash,
+            .batteryCap, .batteryFloor, .thermal, .hotBag:
             false
+        case .latched(let rule):
+            rule.isFailure
         }
     }
 }

@@ -112,6 +112,21 @@ struct CLIRequestHandlerTests {
         #expect(status.humanReadable.hasSuffix("Warning: still starting up; state not confirmed yet\n"))
     }
 
+    @Test("the status says whether the Mac is in desk mode, off unless told")
+    func deskMode() {
+        #expect(AppStatus(state: .armed(.agent(name: "Claude Code", pid: 48962)), override: nil, lidClosed: true, deskMode: true).deskMode)
+        #expect(!AppStatus(state: .armed(.agent(name: "Claude Code", pid: 48962)), override: nil, lidClosed: true).deskMode)
+    }
+
+    @Test("a latched safety rule is the disarm reason, and isn't a warning")
+    func latchedReason() {
+        let status = AppStatus(state: .disarmed(.latched(.thermal(.critical))), override: nil, lidClosed: true)
+
+        #expect(status.reason == "the Mac is running critically hot, until the lid opens")
+        #expect(status.warnings.isEmpty)
+        #expect(status.indicator == .disarmed)
+    }
+
     @Test("with no lid guard, nothing can confirm the flag is cleared")
     func lidGuardUnavailable() {
         #expect(!AppStatus(state: .disarmed(.lidGuardUnavailable), override: nil, lidClosed: nil).flagCleared)

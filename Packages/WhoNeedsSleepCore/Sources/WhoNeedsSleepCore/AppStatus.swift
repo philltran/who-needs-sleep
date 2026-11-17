@@ -17,6 +17,9 @@ public struct AppStatus: Sendable, Equatable, Codable {
     public var endsAt: Date?
     /// Nil when the lid state can't be read.
     public var lid: Lid?
+    /// The lid closed (or unknown), on AC, with an external display. A label
+    /// only: it changes no arming decision.
+    public var deskMode: Bool
     /// True only once the app has confirmed the lid-sleep flag is clear.
     /// False while armed, after a clear that failed and is being retried,
     /// before the launch pass has run, and while the lid guard is
@@ -64,7 +67,8 @@ public struct AppStatus: Sendable, Equatable, Codable {
     /// the plain look for `armed` and `agent`.
     public init(
         armed: Bool, reason: String, agent: Agent? = nil, override: Override? = nil, endsAt: Date? = nil,
-        lid: Lid? = nil, flagCleared: Bool? = nil, warnings: [String] = [], indicator: MenuBarIndicator.Look? = nil
+        lid: Lid? = nil, deskMode: Bool = false, flagCleared: Bool? = nil, warnings: [String] = [],
+        indicator: MenuBarIndicator.Look? = nil
     ) {
         self.armed = armed
         self.reason = reason
@@ -72,13 +76,15 @@ public struct AppStatus: Sendable, Equatable, Codable {
         self.override = override
         self.endsAt = endsAt
         self.lid = lid
+        self.deskMode = deskMode
         self.flagCleared = flagCleared ?? !armed
         self.warnings = warnings
         self.indicator = indicator ?? (armed ? (agent == nil ? .manualOverride : .agentArmed) : .disarmed)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case armed, reason, agent, override, endsAt, lid, battery, thermal, network, flagCleared, warnings, indicator
+        case armed, reason, agent, override, endsAt, lid, deskMode, battery, thermal, network, flagCleared, warnings,
+            indicator
     }
 
     public init(from decoder: any Decoder) throws {
@@ -89,6 +95,7 @@ public struct AppStatus: Sendable, Equatable, Codable {
         override = try container.decodeIfPresent(Override.self, forKey: .override)
         endsAt = try container.decodeIfPresent(Date.self, forKey: .endsAt)
         lid = try container.decodeIfPresent(Lid.self, forKey: .lid)
+        deskMode = try container.decodeIfPresent(Bool.self, forKey: .deskMode) ?? false
         flagCleared = try container.decode(Bool.self, forKey: .flagCleared)
         warnings = try container.decode([String].self, forKey: .warnings)
         indicator = try container.decode(MenuBarIndicator.Look.self, forKey: .indicator)
@@ -103,7 +110,8 @@ public struct AppStatus: Sendable, Equatable, Codable {
         try container.encode(override, forKey: .override)
         try container.encode(endsAt, forKey: .endsAt)
         try container.encode(lid, forKey: .lid)
-        // Built by later slices: battery (#10, #15), thermal (#10, #15) and
+        try container.encode(deskMode, forKey: .deskMode)
+        // Built by later slices: battery (#15), thermal (#15) and
         // network (#17).
         try container.encodeNil(forKey: .battery)
         try container.encodeNil(forKey: .thermal)
@@ -116,12 +124,13 @@ public struct AppStatus: Sendable, Equatable, Codable {
 
 extension AppStatus {
     /// The status of an app whose arming path is in `state`, with `override`
-    /// while it still arms, and the lid closed or not (nil when unreadable).
+    /// while it still arms, the lid closed or not (nil when unreadable), and
+    /// whether it's in desk mode.
     /// `disarmFailed` is a clear that failed and is being retried. `starting`
     /// is a launch pass that hasn't finished. The other flags are the menu's
     /// warnings.
     public init(
-        state: Decision, override: ManualOverride?, lidClosed: Bool?, disarmFailed: Bool = false,
+        state: Decision, override: ManualOverride?, lidClosed: Bool?, deskMode: Bool = false, disarmFailed: Bool = false,
         guardFailure: GuardFailure? = nil, displayStayedOn: Bool = false, watchedAgentsUnreadable: Bool = false,
         starting: Bool = false
     ) {
@@ -141,14 +150,15 @@ extension AppStatus {
         case .armed(.agent(let name, let pid)):
             self.init(
                 armed: true, reason: state.description, agent: Agent(name: name, pid: pid), override: pending, lid: lid,
-                flagCleared: flagCleared, warnings: warnings, indicator: indicator)
+                deskMode: deskMode, flagCleared: flagCleared, warnings: warnings, indicator: indicator)
         case .armed(.manualOverride(let end)):
             self.init(
                 armed: true, reason: state.description, override: pending, endsAt: end, lid: lid,
-                flagCleared: flagCleared, warnings: warnings, indicator: indicator)
+                deskMode: deskMode, flagCleared: flagCleared, warnings: warnings, indicator: indicator)
         case .disarmed(let reason):
             self.init(
-                armed: false, reason: reason.description, override: pending, lid: lid, flagCleared: flagCleared,
+                armed: false, reason: reason.description, override: pending, lid: lid, deskMode: deskMode,
+                flagCleared: flagCleared,
                 warnings: warnings, indicator: indicator)
         }
     }

@@ -1,7 +1,9 @@
 import Foundation
+import os
 
 /// The arming path: a system snapshot goes through AgentDetector and Policy,
-/// with the user's manual override or disarm, and the decision drives the
+/// with the user's manual override or disarm and the safety rules' readings,
+/// and the decision drives the
 /// ArmingController. Between snapshots, every re-apply while armed runs Policy
 /// again on the last agent activity first, so an override that has ended
 /// disarms instead of setting the flag again, and Policy runs again whenever
@@ -9,21 +11,53 @@ import Foundation
 /// in the watchdog's health, or the user's choice, does the same.
 @MainActor
 public final class AgentArming {
+    private nonisolated static let logger = Logger(subsystem: "dev.who-needs-sleep.app", category: "safety")
+
     public let controller: ArmingController
     /// The manual override the user last chose. An expired one is kept, so
     /// "override expired" stays the disarm reason, until the app next arms.
     public private(set) var override: ManualOverride?
+    /// The rule the safety latch holds (ADR-0013); nil when it doesn't.
+    public private(set) var latch: DisarmReason?
+    /// Whether the last reading was in desk mode: a label, not an input to
+    /// any decision.
+    public private(set) var deskMode = false
     private var detector: AgentDetector
     private var agents = AgentActivity.read([])
     private var watchdog: WatchdogHealth
     private var userDisarm: UserDisarm?
     private let bootTime: any BootTime
+    private let sensors: any SafetySensors
+    private var clocks = SafetyClocks()
+    private let latchJournal: any SafetyLatchJournal
+    /// A clear of the journaled latch failed, so it's retried at the next
+    /// reading with the lid open. A latch left behind only keeps the app
+    /// from arming after a relaunch with the lid closed.
+    private var latchClearPending = false
+    /// The latch that couldn't be journaled, retried at every reading while
+    /// it holds, so a relaunch in the same boot still finds it.
+    private var latchWritePending: SafetyLatch?
 
-    public init(watched: [WatchedAgent], controller: ArmingController, watchdog: WatchdogHealth, bootTime: any BootTime) {
+    /// Reads the journaled safety latch, so it holds from the first decision.
+    public init(
+        watched: [WatchedAgent], controller: ArmingController, watchdog: WatchdogHealth, bootTime: any BootTime,
+        sensors: any SafetySensors, latchJournal: any SafetyLatchJournal
+    ) {
         detector = AgentDetector(watched: watched)
         self.controller = controller
         self.watchdog = watchdog
         self.bootTime = bootTime
+        self.sensors = sensors
+        self.latchJournal = latchJournal
+        latch = latchJournal.latchAtLaunch(bootedAt: bootTime.bootedAt())
+        // Removes a latch from an earlier boot.
+        if latch == nil {
+            do {
+                try latchJournal.clear()
+            } catch {
+                latchClearPending = true
+            }
+        }
     }
 
     /// The first pass after launch: resumes armed if there's a valid arming
@@ -116,9 +150,14 @@ public final class AgentArming {
     /// override that has ended, or a guard or watchdog that's no longer
     /// healthy, disarms: before a re-apply, and before `wns status` reads the
     /// state. Armed with the same decision, nothing reaches the kernel.
+    /// While disarmed it only takes a safety reading, so a lid seen open ends
+    /// the safety latch between polls; arming waits for the next poll.
     @discardableResult
     public func recheckPolicy(at now: Date) -> Decision {
-        guard case .armed = controller.state else { return controller.state }
+        guard case .armed = controller.state else {
+            _ = safetyReading(at: now)
+            return controller.state
+        }
         return apply(policyDecision(at: now), at: now)
     }
 
@@ -156,10 +195,74 @@ public final class AgentArming {
         return policyDecision(at: now)
     }
 
+    /// Reads the safety inputs fresh for each decision, folds them into the
+    /// clocks, and sets or ends the safety latch.
     private func policyDecision(at now: Date) -> Decision {
-        Policy.decide(
+        let reading = safetyReading(at: now)
+        let decision = Policy.decide(
             PolicySnapshot(
                 agents: agents, guardHealth: controller.health, watchdog: watchdog, override: override,
-                userDisarm: userDisarm, now: now))
+                userDisarm: userDisarm, lidClosed: reading.lidClosed, power: reading.power, thermal: reading.thermal,
+                settings: sensors.settings(), capClockStart: clocks.capClockStart,
+                thermalSeriousSince: clocks.thermalSeriousSince, warmSince: clocks.warmSince, latch: latch,
+                deskMode: deskMode, now: now))
+        if case .disarmed(.latched(let rule)) = decision, rule != latch { setLatch(rule, at: now) }
+        return decision
+    }
+
+    /// Reads the lid, power and thermal state, folds them into the clocks,
+    /// ends the latch on a reading with the lid open, and retries a latch
+    /// that couldn't be journaled.
+    private func safetyReading(at now: Date) -> SafetyReading {
+        let lidClosed = sensors.lidClosed()
+        let power = sensors.power()
+        // An unknown lid counts as closed; an unreadable display list isn't
+        // desk mode.
+        deskMode = lidClosed != false && power?.onAC == true && sensors.externalDisplayIsPresent() == true
+        var failClosed = false
+        if case .disarmed(let reason) = controller.state { failClosed = reason.isFailure }
+        let reading = SafetyReading(
+            lidClosed: lidClosed, power: power, thermal: sensors.thermal(), deskMode: deskMode,
+            armed: controller.state.isArmed, failClosed: failClosed, now: now)
+        clocks.fold(reading)
+        if lidClosed == false {
+            endLatch()
+        } else if let pending = latchWritePending {
+            journal(pending)
+        }
+        return reading
+    }
+
+    /// Holds even when it can't be journaled (fail closed).
+    private func setLatch(_ rule: DisarmReason, at now: Date) {
+        latch = rule
+        latchClearPending = false
+        journal(SafetyLatch(rule: rule, setAt: now))
+    }
+
+    private func journal(_ latch: SafetyLatch) {
+        do {
+            try latchJournal.write(latch)
+            latchWritePending = nil
+        } catch {
+            if latchWritePending == nil {
+                Self.logger.error("couldn't journal the safety latch; it holds, and the write is retried")
+            }
+            latchWritePending = latch
+        }
+    }
+
+    /// A reading showed the lid open.
+    private func endLatch() {
+        latchWritePending = nil
+        guard latch != nil || latchClearPending else { return }
+        latch = nil
+        do {
+            try latchJournal.clear()
+            latchClearPending = false
+        } catch {
+            Self.logger.error("couldn't clear the journaled safety latch; retrying while the lid is open")
+            latchClearPending = true
+        }
     }
 }

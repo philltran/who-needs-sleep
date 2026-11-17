@@ -258,7 +258,7 @@ struct CLISocketTests {
 
         #expect(
             reply
-                == "{\"status\":{\"agent\":null,\"armed\":false,\"battery\":null,\"endsAt\":null,\"flagCleared\":false,"
+                == "{\"status\":{\"agent\":null,\"armed\":false,\"battery\":null,\"deskMode\":false,\"endsAt\":null,\"flagCleared\":false,"
                 + "\"indicator\":\"warningMayNotSleep\",\"lid\":\"open\",\"network\":null,\"override\":{\"until\":\"2025-11-15T16:00:00Z\"},"
                 + "\"reason\":\"you disarmed\",\"thermal\":null,\"warnings\":[]}}\n")
     }
@@ -286,7 +286,7 @@ struct CLISocketTests {
         defer { cleanUp() }
         let reply =
             "{\"status\":{\"agent\":{\"name\":\"Claude Code\",\"pid\":48962},\"armed\":true,\"battery\":null,"
-            + "\"endsAt\":null,\"flagCleared\":false,\"indicator\":\"starting\",\"lid\":\"closed\",\"network\":null,"
+            + "\"deskMode\":true,\"endsAt\":null,\"flagCleared\":false,\"indicator\":\"starting\",\"lid\":\"closed\",\"network\":null,"
             + "\"override\":{\"until\":\"2025-11-15T16:00:00Z\"},\"reason\":\"agent-armed: Claude Code (48962)\","
             + "\"thermal\":null,\"warnings\":[\"still starting up; state not confirmed yet\"]}}\n"
         _ = try Self.answerOnce(at: path, in: directory, with: reply)
@@ -299,7 +299,8 @@ struct CLISocketTests {
                             armed: true, reason: "agent-armed: Claude Code (48962)",
                             agent: .init(name: "Claude Code", pid: 48962),
                             override: .init(until: Date(timeIntervalSince1970: 1_763_222_400)), lid: .closed,
-                            warnings: ["still starting up; state not confirmed yet"], indicator: .starting))))
+                            deskMode: true, warnings: ["still starting up; state not confirmed yet"],
+                            indicator: .starting))))
     }
 
     @Test("a status answer with no indicator is refused as broken, not read as disarmed")
