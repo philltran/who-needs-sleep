@@ -45,7 +45,7 @@ public protocol WatchdogTurnOnLink: AnyObject {
 /// from the logs of two hardware runs, not documented by Apple (ADR-0003).
 @MainActor
 public final class WatchdogRegistrar {
-    /// The defaults key holding the recorded identity, as JSON.
+    /// The settings key holding the recorded identity, as JSON.
     public static let recordedIdentityKey = "watchdogRecordedIdentity"
     /// How long a flow waits for the new registration's reply before turning
     /// the watchdog on once more. The stored item was refreshed about 10 s
@@ -63,15 +63,15 @@ public final class WatchdogRegistrar {
     public private(set) var isTurningOn = false
 
     private let service: any WatchdogLaunchService
-    private let defaults: UserDefaults
+    private let store: any SettingsStore
     private let sleep: @MainActor @Sendable (Duration) async -> Void
 
     public init(
-        service: any WatchdogLaunchService, defaults: UserDefaults,
+        service: any WatchdogLaunchService, defaults store: any SettingsStore,
         sleep: @escaping @MainActor @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     ) {
         self.service = service
-        self.defaults = defaults
+        self.store = store
         self.sleep = sleep
     }
 
@@ -80,7 +80,7 @@ public final class WatchdogRegistrar {
     /// or when the record can't be decoded; health then comes from the
     /// replies alone.
     public var recordedIdentity: WatchdogIdentity? {
-        guard let data = defaults.data(forKey: Self.recordedIdentityKey) else { return nil }
+        guard let data = store.object(forKey: Self.recordedIdentityKey) as? Data else { return nil }
         return try? JSONDecoder().decode(WatchdogIdentity.self, from: data)
     }
 
@@ -173,10 +173,10 @@ public final class WatchdogRegistrar {
     private func recordIdentity() {
         guard let identity = service.bundledIdentity(), let data = try? JSONEncoder().encode(identity) else {
             Self.logger.error("can't read the watchdog's identity; nothing recorded")
-            defaults.removeObject(forKey: Self.recordedIdentityKey)
+            store.removeObject(forKey: Self.recordedIdentityKey)
             return
         }
-        defaults.set(data, forKey: Self.recordedIdentityKey)
+        store.set(data, forKey: Self.recordedIdentityKey)
         Self.logger.notice("recorded the watchdog's identity: \(String(describing: identity), privacy: .public)")
     }
 }

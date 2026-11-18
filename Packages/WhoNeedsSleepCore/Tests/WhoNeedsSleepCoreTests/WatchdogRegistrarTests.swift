@@ -10,7 +10,7 @@ import WhoNeedsSleepCore
 @Suite("Watchdog registrar")
 struct WatchdogRegistrarTests {
     let calls = CallLog()
-    let temporary = WatchedAgentSettingsTests.TemporaryDefaults()
+    let store = InMemorySettingsStore()
     let sleeps = Sleeps()
 
     let turnedOn = WatchdogIdentity.cdhash("5f1c0e2a")
@@ -30,7 +30,7 @@ struct WatchdogRegistrarTests {
         Array(repeating: WatchdogRegistrar.waitHeartbeatInterval, count: 10) + [WatchdogRegistrar.finalReplyGrace]
 
     func registrar(_ service: FakeLaunchService) -> WatchdogRegistrar {
-        WatchdogRegistrar(service: service, defaults: temporary.defaults, sleep: sleeps.sleep)
+        WatchdogRegistrar(service: service, defaults: store, sleep: sleeps.sleep)
     }
 
     /// Every call but the heartbeats, which `FakeTurnOnLink.heartbeats`
@@ -255,9 +255,19 @@ struct WatchdogRegistrarTests {
         #expect(relaunched.recordedIdentity == team)
     }
 
-    @Test("a stored record that can't be decoded reads as none, so health comes from the replies")
-    func undecodableRecord() {
-        temporary.defaults.set("not an identity", forKey: WatchdogRegistrar.recordedIdentityKey)
+    @Test("a stored record that isn't data reads as none, so health comes from the replies")
+    func nonDataRecord() {
+        store.set("not an identity", forKey: WatchdogRegistrar.recordedIdentityKey)
+
+        #expect(registrar(FakeLaunchService(calls, bundled: nil)).recordedIdentity == nil)
+    }
+
+    @Test("a stored record that can't be decoded as an identity reads as none", arguments: [
+        Data("not json".utf8),
+        Data(#"{"version":2}"#.utf8),
+    ])
+    func undecodableRecord(data: Data) {
+        store.set(data, forKey: WatchdogRegistrar.recordedIdentityKey)
 
         #expect(registrar(FakeLaunchService(calls, bundled: nil)).recordedIdentity == nil)
     }

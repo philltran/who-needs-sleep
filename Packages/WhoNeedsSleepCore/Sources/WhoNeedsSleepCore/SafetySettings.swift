@@ -1,6 +1,6 @@
 import Foundation
 
-/// The safety rules' thresholds and switches, stored in `UserDefaults` as
+/// The safety rules' thresholds and switches, stored in the settings store as
 /// JSON under `safetySettings`, read the same way as the watched-agent list.
 /// With nothing stored, the defaults apply.
 public struct SafetySettings: Sendable, Equatable, Codable {
@@ -43,8 +43,8 @@ public struct SafetySettings: Sendable, Equatable, Codable {
     public struct Unreadable: Error, Equatable {}
 
     /// Read fresh for each decision.
-    public static func stored(in defaults: UserDefaults) throws(Unreadable) -> SafetySettings {
-        guard let stored = defaults.object(forKey: key) else { return .defaults }
+    public static func stored(in store: any SettingsStore) throws(Unreadable) -> SafetySettings {
+        guard let stored = store.object(forKey: key) else { return .defaults }
         guard let data = stored as? Data else { throw Unreadable() }
         let settings: SafetySettings
         do {
@@ -56,8 +56,8 @@ public struct SafetySettings: Sendable, Equatable, Codable {
         return settings
     }
 
-    public static func store(_ settings: SafetySettings, in defaults: UserDefaults) throws {
-        defaults.set(try JSONEncoder().encode(settings), forKey: key)
+    public static func store(_ settings: SafetySettings, in store: any SettingsStore) throws {
+        store.set(try JSONEncoder().encode(settings), forKey: key)
     }
 
     /// A floor above 0 and at most 100, and every duration above 0. Tighter

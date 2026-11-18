@@ -50,7 +50,7 @@ final class AppModel {
     @ObservationIgnored private var watchdogHealth = WatchdogHealth.unhealthy(.notResponding)
     @ObservationIgnored private let launchAgent = WatchdogLaunchAgent()
     @ObservationIgnored private let watchdogRegistrar = WatchdogRegistrar(
-        service: WatchdogLaunchAgent(), defaults: .standard)
+        service: WatchdogLaunchAgent(), defaults: UserDefaults.standard)
     /// The launch pass has run.
     @ObservationIgnored private var launched = false
     /// Opts out of App Nap while armed, so heartbeats and re-applies run on
@@ -77,7 +77,7 @@ final class AppModel {
 
         let watched: [WatchedAgent]
         do {
-            watched = try WatchedAgentSettings.watchedAgents(in: .standard)
+            watched = try WatchedAgentSettings.watchedAgents(in: UserDefaults.standard)
         } catch {
             Self.logger.error("the watched-agent setting can't be read; watching nothing")
             watchedAgentsUnreadable = true
@@ -91,7 +91,7 @@ final class AppModel {
         // Not healthy until the watchdog has been heard from (fail closed).
         let arming = AgentArming(
             watched: watched, controller: controller, watchdog: watchdogHealth, bootTime: SysctlBootTime(),
-            sensors: LiveSafetySensors(display: PmsetDisplayPower(), defaults: .standard),
+            sensors: LiveSafetySensors(display: PmsetDisplayPower(), defaults: UserDefaults.standard),
             latchJournal: FileSafetyLatchJournal.standard())
         self.arming = arming
         if let latch = arming.latch {

@@ -56,15 +56,15 @@ public enum ProcessInfoThermalReader {
 }
 
 /// The safety rules' readings from the running system, and the settings
-/// from `UserDefaults`, each read fresh when asked.
+/// from the settings store, each read fresh when asked.
 @MainActor
 public final class LiveSafetySensors: SafetySensors {
     private let display: any DisplayPower
-    private let defaults: UserDefaults
+    private let store: any SettingsStore
 
-    public init(display: any DisplayPower, defaults: UserDefaults) {
+    public init(display: any DisplayPower, defaults store: any SettingsStore) {
         self.display = display
-        self.defaults = defaults
+        self.store = store
     }
 
     public func lidClosed() -> Bool? { ClamshellFlagLidGuard.readLidClosed() }
@@ -74,7 +74,7 @@ public final class LiveSafetySensors: SafetySensors {
 
     public func settings() -> SafetySettings? {
         do {
-            return try SafetySettings.stored(in: defaults)
+            return try SafetySettings.stored(in: store)
         } catch {
             return nil
         }

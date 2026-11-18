@@ -1,7 +1,7 @@
 import Foundation
 
-/// Reads and writes the watched-agent list in `UserDefaults`, as JSON under
-/// `watchedAgents`. With nothing stored, the defaults apply.
+/// Reads and writes the watched-agent list in the settings store, as JSON
+/// under `watchedAgents`. With nothing stored, the defaults apply.
 public enum WatchedAgentSettings {
     public static let key = "watchedAgents"
 
@@ -9,8 +9,8 @@ public enum WatchedAgentSettings {
     /// defaults: watching nothing is the fail-closed reading.
     public struct Unreadable: Error, Equatable {}
 
-    public static func watchedAgents(in defaults: UserDefaults) throws(Unreadable) -> [WatchedAgent] {
-        guard let stored = defaults.object(forKey: key) else { return WatchedAgent.defaults }
+    public static func watchedAgents(in store: any SettingsStore) throws(Unreadable) -> [WatchedAgent] {
+        guard let stored = store.object(forKey: key) else { return WatchedAgent.defaults }
         guard let data = stored as? Data else { throw Unreadable() }
         do {
             return try JSONDecoder().decode([WatchedAgent].self, from: data)
@@ -19,7 +19,7 @@ public enum WatchedAgentSettings {
         }
     }
 
-    public static func store(_ agents: [WatchedAgent], in defaults: UserDefaults) throws {
-        defaults.set(try JSONEncoder().encode(agents), forKey: key)
+    public static func store(_ agents: [WatchedAgent], in store: any SettingsStore) throws {
+        store.set(try JSONEncoder().encode(agents), forKey: key)
     }
 }
