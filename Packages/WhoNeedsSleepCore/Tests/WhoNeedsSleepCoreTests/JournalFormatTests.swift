@@ -52,13 +52,13 @@ struct JournalFormatTests {
     }
 
     @Test("each latching rule reads back from its stored form", arguments: [
-        (#"{"rule":{"batteryCap":{"seconds":7200}},"setAt":821692800}"#, DisarmReason.batteryCap(.seconds(7200))),
+        (#"{"rule":{"batteryCap":{"seconds":7200}},"setAt":821692800}"#, SafetyRule.batteryCap(.seconds(7200))),
         (#"{"rule":{"batteryFloor":{"percent":14,"floor":15}},"setAt":821692800}"#, .batteryFloor(percent: 14, floor: 15)),
         (#"{"rule":{"thermal":{"_0":"serious"}},"setAt":821692800}"#, .thermal(.serious)),
         (#"{"setAt":821692800,"rule":{"thermal":{"_0":"critical"}}}"#, .thermal(.critical)),
         (#"{"setAt":821692800,"rule":{"hotBag":{"seconds":300}}}"#, .hotBag(.seconds(300))),
     ])
-    func safetyLatch(json: String, rule: DisarmReason) throws {
+    func safetyLatch(json: String, rule: SafetyRule) throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = try place(json, named: "safety-latch.json")
 

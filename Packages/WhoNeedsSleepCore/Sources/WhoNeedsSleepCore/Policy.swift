@@ -31,8 +31,8 @@ public struct PolicySnapshot: Sendable, Equatable {
     /// Since when the Mac has been warm in a lid-closed session on battery,
     /// from SafetyClocks.
     public var warmSince: Date?
-    /// The rule the safety latch holds (ADR-0013); nil when it doesn't hold.
-    public var latch: DisarmReason?
+    /// What the safety latch holds (ADR-0013); nil when it doesn't hold.
+    public var latch: HeldLatch?
     /// A label only: the decision is the same either way.
     public var deskMode: Bool
     /// No default: an override must never outlast its end because a caller
@@ -43,7 +43,7 @@ public struct PolicySnapshot: Sendable, Equatable {
         agents: AgentActivity, guardHealth: GuardHealth = .ok, watchdog: WatchdogHealth,
         override: ManualOverride? = nil, userDisarm: UserDisarm? = nil, lidClosed: Bool?, power: PowerReading?,
         thermal: ThermalLevel?, settings: SafetySettings?, capClockStart: Date? = nil,
-        thermalSeriousSince: Date? = nil, warmSince: Date? = nil, latch: DisarmReason? = nil,
+        thermalSeriousSince: Date? = nil, warmSince: Date? = nil, latch: HeldLatch? = nil,
         deskMode: Bool = false, now: Date
     ) {
         self.agents = agents
@@ -114,7 +114,7 @@ public enum ArmingReason: Sendable, Equatable, Codable, CustomStringConvertible 
 }
 
 /// Why the app is disarmed.
-public indirect enum DisarmReason: Sendable, Equatable, CustomStringConvertible {
+public enum DisarmReason: Sendable, Equatable, CustomStringConvertible {
     case noBusyAgent
     /// The manual override reached the end the user chose.
     case overrideExpired(at: Date)
@@ -139,14 +139,8 @@ public indirect enum DisarmReason: Sendable, Equatable, CustomStringConvertible 
     case quit
     /// Launch found the journal of an earlier run that ended while armed.
     case recoveredAfterCrash
-    /// A lid-closed session lasted the battery cap on battery.
-    case batteryCap(Duration)
-    /// On battery at or below the battery floor.
-    case batteryFloor(percent: Int, floor: Int)
-    /// The thermal rule: serious for the debounce, or critical.
-    case thermal(ThermalLevel)
-    /// Warm for this long in a lid-closed session on battery.
-    case hotBag(Duration)
+    /// A safety rule that fired with the lid open, so it doesn't latch.
+    case safetyRule(SafetyRule)
     /// Fail closed: the power source or the battery's charge couldn't be
     /// read.
     case powerUnreadable
@@ -155,11 +149,11 @@ public indirect enum DisarmReason: Sendable, Equatable, CustomStringConvertible 
     /// Fail closed: the safety settings can't be read or make no sense.
     case safetySettingsUnreadable
     /// Fail closed: the journaled safety latch couldn't be read, so it
-    /// counts as set.
+    /// counts as set until a reading shows the lid open.
     case safetyLatchUnreadable
     /// The safety latch holds this rule, which fired with the lid closed,
     /// until a reading shows the lid open (ADR-0013).
-    case latched(DisarmReason)
+    case latched(SafetyRule)
 
     public var description: String {
         switch self {
@@ -175,16 +169,11 @@ public indirect enum DisarmReason: Sendable, Equatable, CustomStringConvertible 
         case .watchdogUnhealthy(let problem): "\(problem)"
         case .quit: "the app quit"
         case .recoveredAfterCrash: "cleared what an earlier run left armed"
-        case .batteryCap(let cap): "on battery for \(cap.spoken) with the lid closed (battery cap)"
-        case .batteryFloor(let percent, let floor): "battery at \(percent)%, at or below the \(floor)% floor"
-        case .thermal(.critical): "the Mac is running critically hot"
-        case .thermal(.serious): "the Mac is running seriously hot"
-        case .thermal(let level): "the Mac's thermal state is \(level.rawValue)"
-        case .hotBag(let warm): "warm for \(warm.spoken) with the lid closed on battery (hot bag)"
+        case .safetyRule(let rule): "\(rule)"
         case .powerUnreadable: "can't read the battery or power source"
         case .thermalUnreadable: "can't read the thermal state"
         case .safetySettingsUnreadable: "can't read the safety settings"
-        case .safetyLatchUnreadable: "can't read the safety latch"
+        case .safetyLatchUnreadable: "can't read the safety latch, until the lid opens"
         case .latched(let rule): "\(rule), until the lid opens"
         }
     }
@@ -207,11 +196,11 @@ public enum Policy {
         let lidMayBeClosed = snapshot.lidClosed != false
         guard snapshot.settings != nil else { return .disarmed(.safetySettingsUnreadable) }
         // Only a reading with the lid open ends the latch.
-        if let rule = snapshot.latch, lidMayBeClosed { return .disarmed(.latched(rule)) }
+        if let latch = snapshot.latch, lidMayBeClosed { return .disarmed(latch.reason) }
         // Fail closed never latches.
         if snapshot.power == nil { return .disarmed(.powerUnreadable) }
         if snapshot.thermal == nil { return .disarmed(.thermalUnreadable) }
-        if let rule = firingRule(snapshot) { return .disarmed(lidMayBeClosed ? .latched(rule) : rule) }
+        if let rule = firingRule(snapshot) { return .disarmed(lidMayBeClosed ? .latched(rule) : .safetyRule(rule)) }
         // A busy agent outranks the override, so hotspot failover still runs
         // for it; the override takes over with no gap when the agent finishes.
         if case .read(let busy) = snapshot.agents, let first = busy.first, snapshot.userDisarm != .suppressingAgents {
@@ -232,7 +221,7 @@ public enum Policy {
     /// shown: with the lid closed or unknown, the first latching rule that
     /// fires from the readings that can be read, even behind a higher-ranked
     /// failure. Nil with the lid open, or when none fires.
-    public static func latchingRule(_ snapshot: PolicySnapshot) -> DisarmReason? {
+    public static func latchingRule(_ snapshot: PolicySnapshot) -> SafetyRule? {
         guard snapshot.lidClosed != false else { return nil }
         return firingRule(snapshot)
     }
@@ -244,7 +233,7 @@ public enum Policy {
     /// clocks. The hot bag needs no current thermal reading, as its warm
     /// clock is kept while the thermal state can't be read. Nil when none
     /// fires.
-    private static func firingRule(_ snapshot: PolicySnapshot) -> DisarmReason? {
+    private static func firingRule(_ snapshot: PolicySnapshot) -> SafetyRule? {
         let thermal = snapshot.thermal
         if thermal == .critical { return .thermal(.critical) }
         guard let settings = snapshot.settings else { return nil }

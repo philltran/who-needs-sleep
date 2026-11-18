@@ -17,8 +17,8 @@ public final class AgentArming {
     /// The manual override the user last chose. An expired one is kept, so
     /// "override expired" stays the disarm reason, until the app next arms.
     public private(set) var override: ManualOverride?
-    /// The rule the safety latch holds (ADR-0013); nil when it doesn't.
-    public private(set) var latch: DisarmReason?
+    /// What the safety latch holds (ADR-0013); nil when it doesn't.
+    public private(set) var latch: HeldLatch?
     /// Whether the last reading was in desk mode: a label, not an input to
     /// any decision.
     public private(set) var deskMode = false
@@ -212,7 +212,7 @@ public final class AgentArming {
         // higher-ranked failure still latches. The latch keeps the first rule,
         // but a real one replaces a latch that couldn't be read, so it's
         // journaled. The same decision uses the new latch.
-        if latch == nil || latch == .safetyLatchUnreadable, let rule = Policy.latchingRule(snapshot) {
+        if latch == nil || latch == .unreadable, let rule = Policy.latchingRule(snapshot) {
             setLatch(rule, at: now)
             snapshot.latch = latch
         }
@@ -242,8 +242,8 @@ public final class AgentArming {
     }
 
     /// Holds even when it can't be journaled (fail closed).
-    private func setLatch(_ rule: DisarmReason, at now: Date) {
-        latch = rule
+    private func setLatch(_ rule: SafetyRule, at now: Date) {
+        latch = .rule(rule)
         latchClearPending = false
         journal(SafetyLatch(rule: rule, setAt: now))
     }

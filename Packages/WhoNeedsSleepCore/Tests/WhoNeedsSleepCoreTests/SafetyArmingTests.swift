@@ -57,7 +57,7 @@ struct SafetyArmingTests {
         let decision = arming.update(with: working, at: start + 7202)
 
         #expect(decision == .disarmed(.latched(.batteryCap(.seconds(7200)))))
-        #expect(arming.latch == .batteryCap(.seconds(7200)))
+        #expect(arming.latch == .rule(.batteryCap(.seconds(7200))))
         #expect(latchJournal.latch == SafetyLatch(rule: .batteryCap(.seconds(7200)), setAt: start + 7202))
     }
 
@@ -127,7 +127,7 @@ struct SafetyArmingTests {
         for seconds in stride(from: 2.0, through: 30, by: 2) {
             #expect(arming.update(with: working, at: start + seconds) == claudeCode)
         }
-        #expect(arming.update(with: working, at: start + 32) == .disarmed(.thermal(.serious)))
+        #expect(arming.update(with: working, at: start + 32) == .disarmed(.safetyRule(.thermal(.serious))))
         #expect(arming.latch == nil)
         #expect(latchJournal.writes == 0)
 
@@ -309,7 +309,7 @@ struct SafetyArmingTests {
         let before = calls.entries
 
         #expect(arming.recheckPolicy(at: start + 3) == .disarmed(.powerUnreadable))
-        #expect(arming.latch == .thermal(.critical))
+        #expect(arming.latch == .rule(.thermal(.critical)))
         #expect(latchJournal.latch == SafetyLatch(rule: .thermal(.critical), setAt: start + 3))
         #expect(calls.entries == before)
 
@@ -326,7 +326,7 @@ struct SafetyArmingTests {
         arming.watchdogHealthChanged(.unhealthy(.notResponding), at: start + 3)
         sensors.thermalLevel = .critical
         #expect(arming.recheckPolicy(at: start + 4) == .disarmed(.watchdogUnhealthy(.notResponding)))
-        #expect(arming.latch == .thermal(.critical))
+        #expect(arming.latch == .rule(.thermal(.critical)))
         #expect(latchJournal.latch?.rule == .thermal(.critical))
         sensors.thermalLevel = .nominal
         arming.update(with: working, at: start + 6)
@@ -363,7 +363,7 @@ struct SafetyArmingTests {
         sensors.powerReading = PowerReading(onAC: false, batteryPercent: 5)
 
         #expect(arming.update(with: working, at: start + 4) == .disarmed(.latched(.thermal(.critical))))
-        #expect(arming.latch == .thermal(.critical))
+        #expect(arming.latch == .rule(.thermal(.critical)))
         #expect(latchJournal.writes == 1)
     }
 
@@ -375,7 +375,7 @@ struct SafetyArmingTests {
         latchJournal.unreadable = true
         let arming = agentArming()
         latchJournal.unreadable = false
-        #expect(arming.launch(with: working, watchdog: .healthy, at: start) == .disarmed(.latched(.safetyLatchUnreadable)))
+        #expect(arming.launch(with: working, watchdog: .healthy, at: start) == .disarmed(.safetyLatchUnreadable))
 
         sensors.thermalLevel = .critical
         #expect(arming.update(with: working, at: start + 2) == .disarmed(.latched(.thermal(.critical))))
@@ -404,7 +404,7 @@ struct SafetyArmingTests {
         sensors.thermalLevel = .nominal
 
         #expect(arming.update(with: working, at: start + 312) == .disarmed(.latched(.hotBag(.seconds(300)))))
-        #expect(arming.latch == .hotBag(.seconds(300)))
+        #expect(arming.latch == .rule(.hotBag(.seconds(300))))
     }
 
     @Test("after a sleep, no hot bag without warm evidence: an unreadable thermal state doesn't restart the warm clock")
@@ -450,7 +450,7 @@ struct SafetyArmingTests {
         #expect(arming.latch == nil)
 
         arming.update(with: working, at: start + 7202)
-        #expect(arming.latch == .batteryCap(.seconds(7200)))
+        #expect(arming.latch == .rule(.batteryCap(.seconds(7200))))
         #expect(arming.watchdogHealthChanged(.healthy, at: start + 7203) == .disarmed(.latched(.batteryCap(.seconds(7200)))))
     }
 
@@ -466,7 +466,7 @@ struct SafetyArmingTests {
         arming.recheckPolicy(at: start + 3)
         sensors.safetySettings = .defaults
 
-        #expect(arming.latch == .thermal(.critical))
+        #expect(arming.latch == .rule(.thermal(.critical)))
         #expect(arming.update(with: working, at: start + 4) == .disarmed(.latched(.thermal(.critical))))
     }
 
@@ -596,7 +596,7 @@ struct SafetyArmingTests {
 
         let decision = arming.launch(with: working, watchdog: .healthy, at: start)
 
-        #expect(decision == .disarmed(.latched(.safetyLatchUnreadable)))
+        #expect(decision == .disarmed(.safetyLatchUnreadable))
         #expect(decision.description == "disarmed: can't read the safety latch, until the lid opens")
 
         sensors.lid = false

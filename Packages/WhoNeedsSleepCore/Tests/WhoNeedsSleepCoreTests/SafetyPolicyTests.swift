@@ -17,7 +17,7 @@ struct SafetyPolicyTests {
         agents: AgentActivity? = nil, lidClosed: Bool? = true, override: ManualOverride? = nil,
         power: PowerReading? = PowerReading(onAC: false, batteryPercent: 80), thermal: ThermalLevel? = .nominal,
         settings: SafetySettings? = .defaults, capClockStart: Date? = nil, thermalSeriousSince: Date? = nil,
-        warmSince: Date? = nil, latch: DisarmReason? = nil, deskMode: Bool = false
+        warmSince: Date? = nil, latch: HeldLatch? = nil, deskMode: Bool = false
     ) -> Decision {
         Policy.decide(
             PolicySnapshot(
@@ -46,7 +46,7 @@ struct SafetyPolicyTests {
 
     @Test("safety settings that can't be read disarm (fail closed), outranking every other safety input")
     func settingsUnreadable() {
-        let decision = decide(power: nil, thermal: nil, settings: nil, latch: .batteryCap(.seconds(7200)))
+        let decision = decide(power: nil, thermal: nil, settings: nil, latch: .rule(.batteryCap(.seconds(7200))))
 
         #expect(decision == .disarmed(.safetySettingsUnreadable))
         #expect(decision.description == "disarmed: can't read the safety settings")
@@ -54,7 +54,7 @@ struct SafetyPolicyTests {
 
     @Test("unreadable safety settings outrank a held latch, as a higher-ranked failure (R2)")
     func settingsOutrankLatch() {
-        #expect(decide(settings: nil, latch: .hotBag(.seconds(300))) == .disarmed(.safetySettingsUnreadable))
+        #expect(decide(settings: nil, latch: .rule(.hotBag(.seconds(300)))) == .disarmed(.safetySettingsUnreadable))
     }
 
     @Test("an unconfirmed guard and an unhealthy watchdog still outrank the safety settings")
@@ -82,16 +82,16 @@ struct SafetyPolicyTests {
     func criticalDisarmsAtOnce() {
         let decision = decide(lidClosed: false, thermal: .critical, thermalSeriousSince: now)
 
-        #expect(decision == .disarmed(.thermal(.critical)))
+        #expect(decision == .disarmed(.safetyRule(.thermal(.critical))))
         #expect(decision.description == "disarmed: the Mac is running critically hot")
-        #expect(decide(lidClosed: false, thermal: .critical) == .disarmed(.thermal(.critical)))
+        #expect(decide(lidClosed: false, thermal: .critical) == .disarmed(.safetyRule(.thermal(.critical))))
     }
 
     @Test("a serious thermal state disarms once it has lasted the 30 s debounce, lid open or closed")
     func seriousDisarmsAfterDebounce() {
         let decision = decide(lidClosed: false, thermal: .serious, thermalSeriousSince: now - 30)
 
-        #expect(decision == .disarmed(.thermal(.serious)))
+        #expect(decision == .disarmed(.safetyRule(.thermal(.serious))))
         #expect(decision.description == "disarmed: the Mac is running seriously hot")
     }
 
@@ -107,7 +107,7 @@ struct SafetyPolicyTests {
         settings.thermalDebounce = 90
 
         #expect(decide(lidClosed: false, thermal: .serious, settings: settings, thermalSeriousSince: now - 60) == .armed(.agent(name: "Claude Code", pid: 48962)))
-        #expect(decide(lidClosed: false, thermal: .serious, settings: settings, thermalSeriousSince: now - 90) == .disarmed(.thermal(.serious)))
+        #expect(decide(lidClosed: false, thermal: .serious, settings: settings, thermalSeriousSince: now - 90) == .disarmed(.safetyRule(.thermal(.serious))))
     }
 
     @Test("with the thermal rule off, serious doesn't disarm but critical still does")
@@ -116,7 +116,7 @@ struct SafetyPolicyTests {
         settings.thermalRuleEnabled = false
 
         #expect(decide(lidClosed: false, thermal: .serious, settings: settings, thermalSeriousSince: now - 600) == .armed(.agent(name: "Claude Code", pid: 48962)))
-        #expect(decide(lidClosed: false, thermal: .critical, settings: settings) == .disarmed(.thermal(.critical)))
+        #expect(decide(lidClosed: false, thermal: .critical, settings: settings) == .disarmed(.safetyRule(.thermal(.critical))))
     }
 
     @Test("fair and nominal don't trip the thermal rule")
@@ -127,14 +127,14 @@ struct SafetyPolicyTests {
     @Test("an unreadable power source outranks a critical thermal state, which names itself over a debounced serious")
     func thermalRanking() {
         #expect(decide(lidClosed: false, power: nil, thermal: .critical) == .disarmed(.powerUnreadable))
-        #expect(decide(lidClosed: false, thermal: .critical, thermalSeriousSince: now - 600) == .disarmed(.thermal(.critical)))
+        #expect(decide(lidClosed: false, thermal: .critical, thermalSeriousSince: now - 600) == .disarmed(.safetyRule(.thermal(.critical))))
     }
 
     @Test("on battery at or below the 15% floor, the app disarms or won't arm, lid open or closed", arguments: [15, 14, 0])
     func batteryFloorDisarms(percent: Int) {
         let decision = decide(lidClosed: false, power: PowerReading(onAC: false, batteryPercent: percent))
 
-        #expect(decision == .disarmed(.batteryFloor(percent: percent, floor: 15)))
+        #expect(decision == .disarmed(.safetyRule(.batteryFloor(percent: percent, floor: 15))))
         #expect(decision.description == "disarmed: battery at \(percent)%, at or below the 15% floor")
     }
 
@@ -153,12 +153,12 @@ struct SafetyPolicyTests {
         var settings = SafetySettings.defaults
         settings.batteryFloor = 30
 
-        #expect(decide(lidClosed: false, power: PowerReading(onAC: false, batteryPercent: 30), settings: settings) == .disarmed(.batteryFloor(percent: 30, floor: 30)))
+        #expect(decide(lidClosed: false, power: PowerReading(onAC: false, batteryPercent: 30), settings: settings) == .disarmed(.safetyRule(.batteryFloor(percent: 30, floor: 30))))
     }
 
     @Test("the thermal rule outranks the battery floor")
     func thermalOutranksFloor() {
-        #expect(decide(lidClosed: false, power: PowerReading(onAC: false, batteryPercent: 10), thermal: .serious, thermalSeriousSince: now - 30) == .disarmed(.thermal(.serious)))
+        #expect(decide(lidClosed: false, power: PowerReading(onAC: false, batteryPercent: 10), thermal: .serious, thermalSeriousSince: now - 30) == .disarmed(.safetyRule(.thermal(.serious))))
     }
 
     @Test("warm for 5 min with the lid closed on battery disarms (hot bag), and latches")
@@ -240,7 +240,7 @@ struct SafetyPolicyTests {
         let override = ManualOverride(until: nil)
 
         #expect(decide(agents: .read([]), override: override, capClockStart: now - 7200) == .disarmed(.latched(.batteryCap(.seconds(7200)))))
-        #expect(decide(agents: .read([]), lidClosed: false, override: override, thermal: .critical) == .disarmed(.thermal(.critical)))
+        #expect(decide(agents: .read([]), lidClosed: false, override: override, thermal: .critical) == .disarmed(.safetyRule(.thermal(.critical))))
         #expect(decide(agents: .read([]), lidClosed: false, override: override, power: nil) == .disarmed(.powerUnreadable))
     }
 
@@ -251,7 +251,7 @@ struct SafetyPolicyTests {
         #expect(decide(lidClosed: lidClosed, thermal: .critical) == .disarmed(.latched(.thermal(.critical))))
         #expect(decide(lidClosed: lidClosed, thermal: .serious, thermalSeriousSince: now - 30) == .disarmed(.latched(.thermal(.serious))))
         #expect(decide(lidClosed: lidClosed, power: low) == .disarmed(.latched(.batteryFloor(percent: 10, floor: 15))))
-        #expect(decide(lidClosed: false, power: low) == .disarmed(.batteryFloor(percent: 10, floor: 15)))
+        #expect(decide(lidClosed: false, power: low) == .disarmed(.safetyRule(.batteryFloor(percent: 10, floor: 15))))
     }
 
     @Test("fail closed never latches, even with the lid closed")
@@ -263,7 +263,7 @@ struct SafetyPolicyTests {
 
     @Test("while the latch holds, the latched rule stays the reason with the lid closed or unknown", arguments: [true, nil] as [Bool?])
     func latchHolds(lidClosed: Bool?) {
-        let decision = decide(lidClosed: lidClosed, latch: .hotBag(.seconds(300)))
+        let decision = decide(lidClosed: lidClosed, latch: .rule(.hotBag(.seconds(300))))
 
         #expect(decision == .disarmed(.latched(.hotBag(.seconds(300)))))
         #expect(decision.description == "disarmed: warm for 5 min with the lid closed on battery (hot bag), until the lid opens")
@@ -272,28 +272,44 @@ struct SafetyPolicyTests {
     @Test("the latch blocks a manual override, on AC and with every reading calm")
     func latchBlocksOverride() {
         #expect(
-            decide(agents: .read([]), override: ManualOverride(until: nil), power: onAC, latch: .thermal(.critical))
+            decide(agents: .read([]), override: ManualOverride(until: nil), power: onAC, latch: .rule(.thermal(.critical)))
                 == .disarmed(.latched(.thermal(.critical))))
     }
 
     @Test("the latched rule outranks unreadable readings and every rule that fires later")
     func latchOutranksLaterRules() {
-        #expect(decide(power: nil, thermal: nil, latch: .batteryCap(.seconds(7200))) == .disarmed(.latched(.batteryCap(.seconds(7200)))))
-        #expect(decide(thermal: .critical, latch: .batteryCap(.seconds(7200))) == .disarmed(.latched(.batteryCap(.seconds(7200)))))
+        #expect(decide(power: nil, thermal: nil, latch: .rule(.batteryCap(.seconds(7200)))) == .disarmed(.latched(.batteryCap(.seconds(7200)))))
+        #expect(decide(thermal: .critical, latch: .rule(.batteryCap(.seconds(7200)))) == .disarmed(.latched(.batteryCap(.seconds(7200)))))
     }
 
     @Test("a reading with the lid open ends the latch: the app arms if nothing else stops it")
     func lidOpenEndsLatch() {
-        #expect(decide(lidClosed: false, latch: .batteryCap(.seconds(7200))) == armed)
-        #expect(decide(lidClosed: false, power: nil, latch: .batteryCap(.seconds(7200))) == .disarmed(.powerUnreadable))
+        #expect(decide(lidClosed: false, latch: .rule(.batteryCap(.seconds(7200)))) == armed)
+        #expect(decide(lidClosed: false, power: nil, latch: .rule(.batteryCap(.seconds(7200)))) == .disarmed(.powerUnreadable))
     }
 
-    @Test("a latched reason is a warning only if the rule is, and the safety rules aren't")
+    @Test("a safety rule isn't a warning, latched or not")
     func latchedIsNotAWarning() {
-        for rule in [DisarmReason.batteryCap(.seconds(7200)), .batteryFloor(percent: 14, floor: 15), .thermal(.serious), .thermal(.critical), .hotBag(.seconds(300))] {
-            #expect(!rule.isFailure)
+        for rule in [SafetyRule.batteryCap(.seconds(7200)), .batteryFloor(percent: 14, floor: 15), .thermal(.serious), .thermal(.critical), .hotBag(.seconds(300))] {
+            #expect(!DisarmReason.safetyRule(rule).isFailure)
             #expect(!DisarmReason.latched(rule).isFailure)
         }
+    }
+
+    @Test("a latch that can't be read holds with the lid closed or unknown, as a warning", arguments: [true, nil] as [Bool?])
+    func unreadableLatchHolds(lidClosed: Bool?) {
+        #expect(decide(lidClosed: lidClosed, power: onAC, latch: .unreadable) == .disarmed(.safetyLatchUnreadable))
+        #expect(DisarmReason.safetyLatchUnreadable.isFailure)
+    }
+
+    @Test("a reading with the lid open ends a latch that can't be read")
+    func lidOpenEndsUnreadableLatch() {
+        #expect(decide(lidClosed: false, latch: .unreadable) == armed)
+    }
+
+    @Test("unreadable safety settings outrank a latch that can't be read")
+    func settingsOutrankUnreadableLatch() {
+        #expect(decide(settings: nil, latch: .unreadable) == .disarmed(.safetySettingsUnreadable))
     }
 
     // MARK: Which rule latches, apart from the reason shown (R4)
@@ -305,7 +321,7 @@ struct SafetyPolicyTests {
         power: PowerReading? = PowerReading(onAC: false, batteryPercent: 80), thermal: ThermalLevel? = .nominal,
         settings: SafetySettings? = .defaults, capClockStart: Date? = nil, thermalSeriousSince: Date? = nil,
         warmSince: Date? = nil
-    ) -> DisarmReason? {
+    ) -> SafetyRule? {
         Policy.latchingRule(
             PolicySnapshot(
                 agents: busy, guardHealth: guardHealth, watchdog: watchdog, lidClosed: lidClosed, power: power,
@@ -377,12 +393,12 @@ struct SafetyPolicyTests {
 
     @Test("desk mode only labels: every decision is the same with it on or off")
     func deskModeOnlyLabels() {
-        let cases: [(Bool?, PowerReading?, ThermalLevel?, Date?, Date?, DisarmReason?)] = [
+        let cases: [(Bool?, PowerReading?, ThermalLevel?, Date?, Date?, HeldLatch?)] = [
             (true, onAC, .nominal, nil, nil, nil),
             (true, onAC, .critical, nil, nil, nil),
             (true, onAC, .serious, now - 30, nil, nil),
             (true, onAC, nil, nil, nil, nil),
-            (nil, onAC, .nominal, nil, nil, .thermal(.serious)),
+            (nil, onAC, .nominal, nil, nil, .rule(.thermal(.serious))),
             (true, onBattery, .fair, nil, now - 300, nil),
         ]
         for (lidClosed, power, thermal, seriousSince, warmSince, latch) in cases {

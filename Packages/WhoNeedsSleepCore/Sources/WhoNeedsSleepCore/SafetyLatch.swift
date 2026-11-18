@@ -3,53 +3,27 @@ import Foundation
 /// The safety latch as journaled (ADR-0013): the rule that fired with the
 /// lid closed, and when, so a latch from an earlier boot can be told apart.
 public struct SafetyLatch: Sendable, Equatable, Codable {
-    /// The battery cap, the battery floor, the thermal rule or the hot bag.
-    public var rule: DisarmReason
+    public var rule: SafetyRule
     public var setAt: Date
 
-    public init(rule: DisarmReason, setAt: Date) {
+    public init(rule: SafetyRule, setAt: Date) {
         self.rule = rule
         self.setAt = setAt
     }
+}
 
-    /// The rules that latch, as they're written.
-    private enum StoredRule: Codable {
-        case batteryCap(seconds: Int64)
-        case batteryFloor(percent: Int, floor: Int)
-        case thermal(ThermalLevel)
-        case hotBag(seconds: Int64)
-    }
+/// What the safety latch holds while it's set: the rule that fired, or,
+/// when the journaled latch couldn't be read, no rule to name (fail closed).
+public enum HeldLatch: Sendable, Equatable {
+    case rule(SafetyRule)
+    case unreadable
 
-    private enum CodingKeys: String, CodingKey {
-        case rule, setAt
-    }
-
-    public init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        setAt = try container.decode(Date.self, forKey: .setAt)
-        rule =
-            switch try container.decode(StoredRule.self, forKey: .rule) {
-            case .batteryCap(let seconds): .batteryCap(.seconds(seconds))
-            case .batteryFloor(let percent, let floor): .batteryFloor(percent: percent, floor: floor)
-            case .thermal(let level): .thermal(level)
-            case .hotBag(let seconds): .hotBag(.seconds(seconds))
-            }
-    }
-
-    public func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(setAt, forKey: .setAt)
-        let stored: StoredRule =
-            switch rule {
-            case .batteryCap(let cap): .batteryCap(seconds: cap.components.seconds)
-            case .batteryFloor(let percent, let floor): .batteryFloor(percent: percent, floor: floor)
-            case .thermal(let level): .thermal(level)
-            case .hotBag(let warm): .hotBag(seconds: warm.components.seconds)
-            default:
-                throw EncodingError.invalidValue(
-                    rule, EncodingError.Context(codingPath: [CodingKeys.rule], debugDescription: "not a latching rule"))
-            }
-        try container.encode(stored, forKey: .rule)
+    /// The disarm reason while it holds.
+    public var reason: DisarmReason {
+        switch self {
+        case .rule(let rule): .latched(rule)
+        case .unreadable: .safetyLatchUnreadable
+        }
     }
 }
 
@@ -63,20 +37,20 @@ public protocol SafetyLatchJournal: Sendable {
 }
 
 extension SafetyLatchJournal {
-    /// The rule the latch holds as the app launches. One set before
+    /// What the latch holds as the app launches. One set before
     /// `bootedAt` ends with the restart. One that can't be read counts as
     /// set, as does any latch when the boot time can't be read (fail
     /// closed).
-    public func latchAtLaunch(bootedAt: Date?) -> DisarmReason? {
+    public func latchAtLaunch(bootedAt: Date?) -> HeldLatch? {
         let latch: SafetyLatch?
         do {
             latch = try read()
         } catch {
-            return .safetyLatchUnreadable
+            return .unreadable
         }
         guard let latch else { return nil }
         if let bootedAt, latch.setAt < bootedAt { return nil }
-        return latch.rule
+        return .rule(latch.rule)
     }
 }
 

@@ -61,15 +61,15 @@ struct MenuBarIndicatorTests {
         .powerUnreadable,
         .thermalUnreadable,
         .safetySettingsUnreadable,
-        .latched(.safetyLatchUnreadable),
+        .safetyLatchUnreadable,
     ])
     func failuresWarnWillSleep(reason: DisarmReason) {
         #expect(MenuBarIndicator(state: .disarmed(reason)).look == .warningWillSleep)
     }
 
     @Test("a safety rule, latched or not, is plainly disarmed", arguments: [
-        DisarmReason.batteryCap(.seconds(7200)), .batteryFloor(percent: 14, floor: 15), .thermal(.critical),
-        .hotBag(.seconds(300)), .latched(.thermal(.serious)),
+        DisarmReason.safetyRule(.batteryCap(.seconds(7200))), .safetyRule(.batteryFloor(percent: 14, floor: 15)),
+        .safetyRule(.thermal(.critical)), .safetyRule(.hotBag(.seconds(300))), .latched(.thermal(.serious)),
     ])
     func safetyRulesArePlainlyDisarmed(reason: DisarmReason) {
         #expect(MenuBarIndicator(state: .disarmed(reason)).look == .disarmed)

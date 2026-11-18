@@ -95,7 +95,12 @@ final class AppModel {
             latchJournal: FileSafetyLatchJournal.standard())
         self.arming = arming
         if let latch = arming.latch {
-            Self.logger.notice("safety latch holds from an earlier run: \(latch.description, privacy: .public)")
+            let held =
+                switch latch {
+                case .rule(let rule): rule.description
+                case .unreadable: "can't read the safety latch"
+                }
+            Self.logger.notice("safety latch holds from an earlier run: \(held, privacy: .public)")
         }
 
         let unwatched = events.start(

@@ -13,16 +13,53 @@ struct SafetyLatchJournalTests {
     let setAt = Date(timeIntervalSince1970: 1_800_000_000)
 
     @Test("each latching rule round-trips, creating the directory", arguments: [
-        DisarmReason.batteryCap(.seconds(7200)), .batteryFloor(percent: 14, floor: 15), .thermal(.serious),
+        SafetyRule.batteryCap(.seconds(7200)), .batteryFloor(percent: 14, floor: 15), .thermal(.serious),
         .thermal(.critical), .hotBag(.seconds(300)),
     ])
-    func roundTrip(rule: DisarmReason) throws {
+    func roundTrip(rule: SafetyRule) throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let latch = SafetyLatch(rule: rule, setAt: setAt)
 
         try journal.write(latch)
 
         #expect(try journal.read() == latch)
+    }
+
+    @Test("each latching rule is written in its stored form", arguments: [
+        (SafetyRule.batteryCap(.seconds(7200)), #"{"batteryCap":{"seconds":7200}}"#),
+        (.batteryFloor(percent: 14, floor: 15), #"{"batteryFloor":{"percent":14,"floor":15}}"#),
+        (.thermal(.serious), #"{"thermal":{"_0":"serious"}}"#),
+        (.thermal(.critical), #"{"thermal":{"_0":"critical"}}"#),
+        (.hotBag(.seconds(300)), #"{"hotBag":{"seconds":300}}"#),
+    ])
+    func storedForm(rule: SafetyRule, stored: String) throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try journal.write(SafetyLatch(rule: rule, setAt: setAt))
+
+        let written = try #require(
+            JSONSerialization.jsonObject(with: Data(contentsOf: directory.appendingPathComponent("safety-latch.json")))
+                as? NSDictionary)
+        let expected = try #require(
+            JSONSerialization.jsonObject(with: Data(#"{"rule":\#(stored),"setAt":821692800}"#.utf8)) as? NSDictionary)
+        #expect(written == expected)
+    }
+
+    @Test("valid JSON that doesn't hold one latching rule can't be read, so the latch holds as unreadable", arguments: [
+        #"{"rule":{"foo":{}},"setAt":821692800}"#,
+        #"{"rule":{"powerUnreadable":{}},"setAt":821692800}"#,
+        #"{"rule":{"latched":{"_0":{"thermal":{"_0":"critical"}}}},"setAt":821692800}"#,
+        #"{"rule":{"thermal":{"_0":"lukewarm"}},"setAt":821692800}"#,
+        #"{"rule":{"thermal":{"_0":"critical"},"hotBag":{"seconds":300}},"setAt":821692800}"#,
+        #"{"rule":{},"setAt":821692800}"#,
+        #"{"setAt":821692800}"#,
+    ])
+    func notALatchingRule(json: String) throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data(json.utf8).write(to: directory.appendingPathComponent("safety-latch.json"))
+
+        #expect(throws: JournalError.unreadable) { try journal.read() }
+        #expect(journal.latchAtLaunch(bootedAt: setAt - 3600) == .unreadable)
     }
 
     @Test("no file reads as no latch")
@@ -50,20 +87,13 @@ struct SafetyLatchJournalTests {
         #expect(throws: JournalError.unreadable) { try journal.read() }
     }
 
-    @Test("a reason that isn't a latching rule can't be written")
-    func onlyLatchingRulesAreWritten() {
-        #expect(throws: JournalError.unwritable) {
-            try journal.write(SafetyLatch(rule: .powerUnreadable, setAt: setAt))
-        }
-    }
-
     // MARK: At launch
 
     @Test("a latch set in this boot holds at launch")
     func latchFromThisBootHolds() {
         let journal = FakeSafetyLatchJournal(SafetyLatch(rule: .hotBag(.seconds(300)), setAt: setAt))
 
-        #expect(journal.latchAtLaunch(bootedAt: setAt - 3600) == .hotBag(.seconds(300)))
+        #expect(journal.latchAtLaunch(bootedAt: setAt - 3600) == .rule(.hotBag(.seconds(300))))
     }
 
     @Test("a latch from an earlier boot is cleared: a restart ends it")
@@ -77,7 +107,7 @@ struct SafetyLatchJournalTests {
     func unreadableBootTimeHolds() {
         let journal = FakeSafetyLatchJournal(SafetyLatch(rule: .thermal(.serious), setAt: setAt))
 
-        #expect(journal.latchAtLaunch(bootedAt: nil) == .thermal(.serious))
+        #expect(journal.latchAtLaunch(bootedAt: nil) == .rule(.thermal(.serious)))
     }
 
     @Test("a latch that can't be read counts as set")
@@ -87,10 +117,10 @@ struct SafetyLatchJournalTests {
 
         let latch = journal.latchAtLaunch(bootedAt: setAt)
 
-        #expect(latch == .safetyLatchUnreadable)
-        #expect(latch?.isFailure == true)
-        #expect(DisarmReason.latched(.safetyLatchUnreadable).isFailure)
-        #expect(DisarmReason.latched(.safetyLatchUnreadable).description == "can't read the safety latch, until the lid opens")
+        #expect(latch == .unreadable)
+        #expect(latch?.reason == .safetyLatchUnreadable)
+        #expect(latch?.reason.isFailure == true)
+        #expect(latch?.reason.description == "can't read the safety latch, until the lid opens")
     }
 
     @Test("no latch stored, none holds")

@@ -132,11 +132,8 @@ extension DisarmReason {
             .watchdogUnhealthy, .agentsUnreadable, .powerUnreadable, .thermalUnreadable, .safetySettingsUnreadable,
             .safetyLatchUnreadable:
             true
-        case .noBusyAgent, .overrideExpired, .userDisarmed, .quit, .recoveredAfterCrash,
-            .batteryCap, .batteryFloor, .thermal, .hotBag:
+        case .noBusyAgent, .overrideExpired, .userDisarmed, .quit, .recoveredAfterCrash, .safetyRule, .latched:
             false
-        case .latched(let rule):
-            rule.isFailure
         }
     }
 }
