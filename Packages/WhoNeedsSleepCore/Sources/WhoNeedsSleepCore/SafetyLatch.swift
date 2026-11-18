@@ -82,54 +82,30 @@ extension SafetyLatchJournal {
 
 /// The latch as a small JSON file, replaced atomically on each write.
 public final class FileSafetyLatchJournal: SafetyLatchJournal {
-    private let url: URL
+    private let store: JSONFileStore<SafetyLatch>
 
-    public init(url: URL) {
-        self.url = url
+    public convenience init(url: URL) {
+        self.init(store: JSONFileStore(url: url))
+    }
+
+    private init(store: JSONFileStore<SafetyLatch>) {
+        self.store = store
     }
 
     /// `~/Library/Application Support/who-needs-sleep/safety-latch.json`.
     public static func standard() -> FileSafetyLatchJournal {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return FileSafetyLatchJournal(
-            url: support.appendingPathComponent("who-needs-sleep", isDirectory: true)
-                .appendingPathComponent("safety-latch.json"))
+        FileSafetyLatchJournal(store: .standard(named: "safety-latch.json"))
     }
 
     public func read() throws(JournalError) -> SafetyLatch? {
-        let data: Data
-        do {
-            data = try Data(contentsOf: url)
-        } catch {
-            let error = error as NSError
-            if error.domain == NSCocoaErrorDomain, error.code == NSFileReadNoSuchFileError { return nil }
-            throw .unreadable
-        }
-        do {
-            return try JSONDecoder().decode(SafetyLatch.self, from: data)
-        } catch {
-            throw .unreadable
-        }
+        try store.read()
     }
 
     public func write(_ latch: SafetyLatch) throws(JournalError) {
-        do {
-            let data = try JSONEncoder().encode(latch)
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
-        } catch {
-            throw .unwritable
-        }
+        try store.write(latch)
     }
 
     public func clear() throws(JournalError) {
-        do {
-            try FileManager.default.removeItem(at: url)
-        } catch {
-            let error = error as NSError
-            if error.domain == NSCocoaErrorDomain, error.code == NSFileNoSuchFileError { return }
-            throw .unwritable
-        }
+        try store.clear()
     }
 }
