@@ -12,10 +12,7 @@ public struct JSONFileStore<Value: Codable>: Sendable {
 
     /// `~/Library/Application Support/who-needs-sleep/<name>`.
     public static func standard(named name: String) -> JSONFileStore {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return JSONFileStore(
-            url: support.appendingPathComponent("who-needs-sleep", isDirectory: true)
-                .appendingPathComponent(name))
+        JSONFileStore(url: AppSupport.directory.appendingPathComponent(name))
     }
 
     /// The stored value, or nil when there is no file.

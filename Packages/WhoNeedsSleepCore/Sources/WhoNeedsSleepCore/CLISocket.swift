@@ -10,9 +10,7 @@ public enum CLISocket {
     /// `~/Library/Application Support/who-needs-sleep/wns.sock`, next to the
     /// journal.
     public static func standardPath() -> String {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return support.appendingPathComponent("who-needs-sleep", isDirectory: true)
-            .appendingPathComponent("wns.sock").path
+        AppSupport.directory.appendingPathComponent("wns.sock").path
     }
 
     /// Nil when `path` doesn't fit in a socket address.
