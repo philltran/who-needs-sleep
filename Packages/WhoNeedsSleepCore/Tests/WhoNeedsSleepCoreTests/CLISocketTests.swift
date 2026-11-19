@@ -180,19 +180,24 @@ struct CLISocketTests {
         let silent = try #require(Self.connected(to: path))
         defer { close(silent) }
         let dripping = try #require(Self.connected(to: path))
-        defer { close(dripping) }
+        // The drip closes its own descriptor and stops when cancelled, so it
+        // never writes to a closed one whose number a test running alongside
+        // has since reused.
         let drip = Task.detached {
+            defer { close(dripping) }
             for _ in 0..<10 {
                 _ = write(dripping, "{", 1)
-                try? await Task.sleep(for: .milliseconds(300))
+                try await Task.sleep(for: .milliseconds(300))
             }
         }
         defer { drip.cancel() }
         try await Task.sleep(for: .milliseconds(100))
 
         let started = ContinuousClock.now
-        #expect(await send(.status, timeout: 1) == .success(.status(answer)))
-        #expect(ContinuousClock.now - started < .milliseconds(900))
+        // Well under the 2 s a starved request would wait behind the silent
+        // peer, with room for a busy machine.
+        #expect(await send(.status, timeout: 1.5) == .success(.status(answer)))
+        #expect(ContinuousClock.now - started < .milliseconds(1500))
     }
 
     @Test("a peer that keeps dripping bytes is cut off 2 s after it connected")
