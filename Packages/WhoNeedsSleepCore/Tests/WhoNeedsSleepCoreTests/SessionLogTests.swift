@@ -48,6 +48,52 @@ struct SessionLogTests {
         #expect(kept.last?.start == start + 500_000)
     }
 
+    @Test("a log an earlier version wrote with a start repeated is read by the same rule when recording, and healed")
+    func legacyRepeatedStart() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let complete = session(startingAt: start)
+        var stopped = complete
+        stopped.end = start + 2
+        stopped.disarm = .appStopped(at: start + 2)
+        let t = session(startingAt: start + 10_000)
+        // S stopped, T, S complete: the complete S recorded only because the
+        // stopped one wasn't the latest.
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try JSONEncoder().encode([stopped, t, complete]).write(to: url)
+
+        var stoppedAgain = stopped
+        stoppedAgain.end = start + 3
+        stoppedAgain.disarm = .appStopped(at: start + 3)
+        #expect(try !log.record(stoppedAgain))
+        #expect(try log.read() == [complete, t])
+
+        let u = session(startingAt: start + 20_000)
+        try log.record(u)
+        #expect(try log.read() == [complete, t, u])
+    }
+
+    @Test("a session keeps only its first 100 network events, however often it's recorded")
+    func networkEventsCapped() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let events = (0..<200).map {
+            NetworkEvent(kind: $0.isMultiple(of: 2) ? .wentOffline : .cameBackOnline, at: start + TimeInterval($0))
+        }
+        var busy = session(startingAt: start)
+        busy.networkEvents = Array(events.prefix(150))
+
+        try log.record(busy)
+
+        #expect(FileSessionLog.retainedNetworkEvents == 100)
+        #expect(try log.read().first?.networkEvents == Array(events.prefix(100)))
+
+        // Recorded again with more events, and when the Mac slept.
+        busy.networkEvents = events
+        busy.disarm?.sleptAt = start + 7300
+        try log.record(busy)
+        #expect(try log.read().first?.networkEvents == Array(events.prefix(100)))
+        #expect(try log.read().first?.disarm?.sleptAt == start + 7300)
+    }
+
     @Test("recording the latest session again, by its start, replaces it, and another session is added")
     func recordAgainReplaces() throws {
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -132,6 +178,41 @@ struct SessionLogTests {
         // A complete record replaces one of the app having stopped.
         #expect(try log.record(other))
         #expect(try log.read() == [older, complete, other])
+    }
+
+    @Test("a record matching an older kept session's start, not the latest's, replaces it in place or is declined")
+    func matchesAnyKeptSession() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // S and then T are recorded, with neither open-session journal
+        // cleared, and a relaunch records S again as the app having stopped.
+        let s = session(startingAt: start)
+        let t = session(startingAt: start + 10_000)
+        var sStopped = s
+        sStopped.end = start + 2
+        sStopped.disarm = .appStopped(at: start + 2)
+        try log.record(s)
+        try log.record(t)
+
+        #expect(try !log.record(sStopped))
+        #expect(try log.read() == [s, t])
+
+        // A complete record of S replaces S where it is.
+        var sSlept = s
+        sSlept.disarm?.sleptAt = start + 7300
+        #expect(try log.record(sSlept))
+        #expect(try log.read() == [sSlept, t])
+
+        // So does one of the app having stopped, over another such record.
+        var tStopped = t
+        tStopped.disarm = .appStopped(at: start + 10_002)
+        let u = session(startingAt: start + 20_000)
+        try FileManager.default.removeItem(at: url)
+        try log.record(tStopped)
+        try log.record(u)
+        var tStoppedLater = tStopped
+        tStoppedLater.disarm = .appStopped(at: start + 10_500)
+        #expect(try log.record(tStoppedLater))
+        #expect(try log.read() == [tStoppedLater, u])
     }
 
     @Test("a boot time stored and read back compares exactly equal, so a start-unknown session is recognised")

@@ -11,9 +11,11 @@ public struct SessionHistory: Sendable, Equatable, Codable {
         self.sessions = sessions
     }
 
-    /// `log` is the session log's own order, oldest first.
+    /// `log` is the session log's own order, oldest first, read as if
+    /// recorded again, so a log an earlier version wrote with a start
+    /// repeated still shows each session once.
     public init(_ log: [LidClosedSession]) {
-        self.init(sessions: log.reversed().map(Entry.init))
+        self.init(sessions: log.recordedAgain.reversed().map(Entry.init))
     }
 
     /// What the History window and `wns log` say when the log can't be read.
@@ -198,9 +200,15 @@ extension SessionHistory.Entry {
         return HistoryRow(
             id: start, start: times.full(start), end: times.time(end), armingReason: armingReason ?? "unknown",
             disarmReason: disarmText(times), batteryUsed: batteryText, peakThermal: peakThermal?.rawValue ?? "unknown",
-            network: networkEvents.isEmpty
-                ? "none" : networkEvents.map { "\($0.kind.phrase) at \(times.time($0.at))" }.joined(separator: ", "),
-            notes: notes.joined(separator: ", "))
+            network: networkText(times), notes: notes.joined(separator: ", "))
+    }
+
+    /// At the session log's cap, it says later events aren't kept.
+    private func networkText(_ times: HistoryTimes) -> String {
+        guard !networkEvents.isEmpty else { return "none" }
+        let events = networkEvents.map { "\($0.kind.phrase) at \(times.time($0.at))" }.joined(separator: ", ")
+        let limit = FileSessionLog.retainedNetworkEvents
+        return networkEvents.count < limit ? events : "\(events) (only the first \(limit) are kept)"
     }
 
     private func disarmText(_ times: HistoryTimes) -> String {

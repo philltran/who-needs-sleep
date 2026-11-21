@@ -76,6 +76,32 @@ struct LidOpenSummaryShowingTests {
         #expect(summaries.menuLine == summary.menuLine)
     }
 
+    @Test("at launch, a log an earlier version wrote with a start repeated gives the record History shows")
+    func seedsFromLegacyRepeatedStart() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LidOpenSummaryShowingTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("session-log.json")
+        var deskMode = summary.session
+        deskMode.start += 10_000
+        deskMode.end += 10_000
+        deskMode.deskMode = true
+        var stopped = summary.session
+        stopped.end = start + 900
+        stopped.disarm = .appStopped(at: start + 900)
+        // S, T (no summary), S: the stopped S recorded only because it
+        // wasn't the latest.
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try JSONEncoder().encode([summary.session, deskMode, stopped]).write(to: url)
+        let log = FileSessionLog(url: url)
+        let summaries = LidOpenSummaries(notifications: FakeSummaryNotifications(granting: true))
+
+        summaries.seed(from: log)
+
+        #expect(summaries.menuLine == summary.menuLine)
+        #expect(try SessionHistory.read(from: log).sessions.last == SessionHistory.Entry(summary.session))
+    }
+
     @Test("a summary of a session the app stopped during updates the menu line, with no notification or permission request")
     func appStoppedNotNotified() async throws {
         let notifications = FakeSummaryNotifications(granting: true)

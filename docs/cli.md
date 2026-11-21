@@ -80,7 +80,7 @@ Times are ISO 8601 in UTC, such as `2026-11-15T18:00:00Z`. The keys come out sor
 
 ## `wns log --json`
 
-The sessions are newest first, at most 50. Each has every key below, `null` where unknown. With no sessions, `sessions` is `[]`.
+The sessions are newest first, at most 50, each with at most 100 network events, so the answer stays well within the 1 MiB `wns` reads. Each has every key below, `null` where unknown. With no sessions, `sessions` is `[]`.
 
 ```json
 {
@@ -107,7 +107,7 @@ The sessions are newest first, at most 50. Each has every key below, `null` wher
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `start` | time | When the lid-closed session started. |
-| `end` | time | When it ended: when the app disarmed (other than to fail closed) or the lid was seen open. For a session the app stopped during, the last time the app was known to be running. |
+| `end` | time | When it ended: when the app disarmed (other than to fail closed) or the lid was seen open. For a session the app stopped during, one dropped at launch ends at its open session's last journaling, and one resumed that ends before the launch pass has decided ends at that reading. |
 | `armingReason` | string or null | What the app first armed for in the session, in the menu's words. `null` when unknown. Meant for people; don't parse it. |
 | `disarmReason` | string or null | The disarm reason in effect when the session ended, in the menu's words. `null` when the lid opened while the app was armed. |
 | `disarmedAt` | time or null | When the app disarmed; for a session the app stopped during, the last time it was known to be running. `null` when there was no disarm. |
@@ -116,7 +116,7 @@ The sessions are newest first, at most 50. Each has every key below, `null` wher
 | `batteryAtStart`, `batteryAtEnd` | number or null | The battery's charge at the session's first and last readable reading. `null` when none could be read. |
 | `batteryUsed` | number or null | `batteryAtStart` minus `batteryAtEnd`: negative when it charged. `null` when either is. |
 | `peakThermal` | string or null | The hottest thermal state read during the session: `"nominal"`, `"fair"`, `"serious"` or `"critical"`. `null` when none could be read. |
-| `networkEvents` | array | The network gaps and switches, oldest first, each `{"kind": string, "at": time}` with `kind` one of `wentOffline`, `cameBackOnline`, `joinedHotspot` or `switchedBack`. Empty until hotspot failover is built (#17, #18). |
+| `networkEvents` | array | The network gaps and switches, oldest first, each `{"kind": string, "at": time}` with `kind` one of `wentOffline`, `cameBackOnline`, `joinedHotspot` or `switchedBack`. Only a session's first 100 are kept. Once a session has 100, `wns log` and the History window say `(only the first 100 are kept)`, whether or not there were more. Empty until hotspot failover is built (#17, #18). |
 | `deskMode` | boolean | `true` when the session was in desk mode throughout. |
 
 ## The socket

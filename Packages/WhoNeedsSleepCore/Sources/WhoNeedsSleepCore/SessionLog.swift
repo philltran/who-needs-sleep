@@ -20,8 +20,8 @@ public struct LidClosedSession: Sendable, Equatable, Codable {
     /// The hottest thermal state read during the session; nil when none
     /// could be read.
     public var peakThermal: ThermalLevel?
-    /// Network gaps and switches, oldest first. Hotspot failover (#17, #18)
-    /// adds them; empty until then.
+    /// Network gaps and switches, oldest first; the session log keeps the
+    /// first 100. Hotspot failover (#17, #18) adds them; empty until then.
     public var networkEvents: [NetworkEvent]
     /// In desk mode throughout, so it gets no lid-open summary.
     public var deskMode: Bool
@@ -126,20 +126,36 @@ public protocol SessionLog: Sendable {
 
 extension [LidClosedSession] {
     /// The log with `session` recorded: added, dropping the oldest beyond
-    /// the last 50. One with the same start as the latest replaces it: the
-    /// same session recorded again, with when the Mac slept, or after a
-    /// relaunch found its open-session journal still there. Nil when it's
-    /// declined: a record of the app having stopped never replaces one that
-    /// isn't, which is the complete record of a session whose journal
-    /// couldn't be cleared.
+    /// the last 50. One with the same start as any kept session replaces it
+    /// where it is: the same session recorded again, with when the Mac
+    /// slept, or after a relaunch found its open-session journal still
+    /// there, even once a later session was recorded. So a log whose starts
+    /// are unique keeps them unique; `recordedAgain` makes them so in one an
+    /// earlier version wrote. Nil when it's declined: a record of the app
+    /// having stopped never replaces one that isn't, which is the complete
+    /// record of a session whose journal couldn't be cleared. Only the
+    /// session's first 100 network events are kept.
     public func recording(_ session: LidClosedSession) -> [LidClosedSession]? {
+        var session = session
+        session.networkEvents = [NetworkEvent](session.networkEvents.prefix(FileSessionLog.retainedNetworkEvents))
         var sessions = self
-        if let latest = sessions.last, latest.start == session.start {
-            if session.disarm?.appStopped == true, latest.disarm?.appStopped != true { return nil }
-            sessions.removeLast()
+        if let index = sessions.firstIndex(where: { $0.start == session.start }) {
+            if session.disarm?.appStopped == true, sessions[index].disarm?.appStopped != true { return nil }
+            sessions[index] = session
+            return sessions
         }
         sessions.append(session)
         return Array(sessions.suffix(FileSessionLog.retained))
+    }
+
+    /// The log as if its sessions were recorded again, oldest first, so a
+    /// log an earlier version wrote with a start repeated has each start
+    /// once, and every session its first 100 network events. Recording, the
+    /// History read and the launch menu line all read the log through it.
+    public var recordedAgain: [LidClosedSession] {
+        reduce(into: []) { sessions, session in
+            if let recorded = sessions.recording(session) { sessions = recorded }
+        }
     }
 }
 
@@ -147,6 +163,9 @@ extension [LidClosedSession] {
 /// atomically on each record.
 public final class FileSessionLog: SessionLog {
     public static let retained = 50
+    /// A session's network events kept, the first ones; any later aren't.
+    /// It bounds the `log` answer (`docs/cli.md`).
+    public static let retainedNetworkEvents = 100
     private nonisolated static let logger = Logger(subsystem: "dev.who-needs-sleep.app", category: "sessions")
 
     private let store: JSONFileStore<[LidClosedSession]>
@@ -181,7 +200,13 @@ public final class FileSessionLog: SessionLog {
             Self.logger.error("couldn't read the session log; starting a new one")
             sessions = []
         }
-        guard let recorded = sessions.recording(session) else { return false }
+        let kept = sessions.recordedAgain
+        guard let recorded = kept.recording(session) else {
+            // Still heals a log an earlier version wrote; a declined record
+            // stays declined whether or not that's written.
+            if kept != sessions { try? store.write(kept) }
+            return false
+        }
         try store.write(recorded)
         return true
     }

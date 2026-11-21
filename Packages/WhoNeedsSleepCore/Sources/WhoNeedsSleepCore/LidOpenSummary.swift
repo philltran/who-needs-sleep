@@ -104,9 +104,10 @@ public final class LidOpenSummaries {
     }
 
     /// At launch: the menu line of the log's latest session that gets a
-    /// summary, with no notification. Nothing when the log can't be read.
+    /// summary, read as the History window reads it, with no notification.
+    /// Nothing when the log can't be read.
     public func seed(from log: any SessionLog) {
-        guard let sessions = try? log.read() else { return }
+        guard let sessions = try? log.read().recordedAgain else { return }
         if let latest = sessions.reversed().lazy.compactMap(LidOpenSummary.init).first {
             menuLine = latest.menuLine
         }

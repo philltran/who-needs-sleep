@@ -113,6 +113,10 @@ public enum CLISocketError: Error, Sendable, Equatable {
 
 /// `wns`'s end: sends one request to the app's socket and reads its answer.
 public struct UnixSocketEndpoint: CLIEndpoint {
+    /// The longest answer read, in bytes; a longer one is broken. The
+    /// session log's bounds keep the `log` answer well within it.
+    public static let answerLimit = 1 << 20
+
     public let path: String
     public let timeout: TimeInterval
 
@@ -133,7 +137,7 @@ public struct UnixSocketEndpoint: CLIEndpoint {
         guard let data = try? JSONEncoder.cli().encode(request), CLISocket.writeLine(data, to: fd) else {
             throw .brokenAnswer
         }
-        switch CLISocket.readLine(from: fd, limit: 1 << 20, within: timeout) {
+        switch CLISocket.readLine(from: fd, limit: Self.answerLimit, within: timeout) {
         case .line(let line):
             guard let response = try? JSONDecoder.cli().decode(CLIResponse.self, from: line) else {
                 throw .brokenAnswer

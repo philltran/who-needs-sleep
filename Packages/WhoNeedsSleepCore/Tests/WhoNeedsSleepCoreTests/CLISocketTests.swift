@@ -371,6 +371,43 @@ struct CLISocketTests {
         #expect(await send(.log) == .success(.log(SessionHistory(sessions: []))))
     }
 
+    @Test("the largest history the app can keep comes back as a log answer, well within wns's limit")
+    func largestLogAnswer() async throws {
+        defer { cleanUp() }
+        // More sessions than are kept, each with more network events than
+        // are kept, recorded as the app records them.
+        let start = Date(timeIntervalSince1970: 1_763_222_400)
+        let log = (0..<(FileSessionLog.retained + 10)).reduce(into: [LidClosedSession]()) { log, index in
+            let begins = start + TimeInterval(index) * 100_000
+            let session = LidClosedSession(
+                start: begins, end: begins + 86_399, armingReason: .agent(name: "Claude Code", pid: .max),
+                disarm: SessionDisarm(
+                    .latched(.batteryCap(.seconds(7200))), at: begins + 86_399, sleptAt: begins + 86_399),
+                batteryAtStart: 100, batteryAtEnd: 100, peakThermal: .critical,
+                networkEvents: (0..<(FileSessionLog.retainedNetworkEvents * 3)).map {
+                    NetworkEvent(kind: .cameBackOnline, at: begins + TimeInterval($0))
+                },
+                deskMode: true)
+            log = log.recording(session) ?? log
+        }
+        var history = SessionHistory(log)
+        // Reasons far longer than any the app words.
+        for index in history.sessions.indices {
+            history.sessions[index].armingReason = String(repeating: "a", count: 300)
+            history.sessions[index].disarmReason = String(repeating: "d", count: 300)
+        }
+        #expect(history.sessions.count == FileSessionLog.retained)
+        #expect(history.sessions.allSatisfy { $0.networkEvents.count == FileSessionLog.retainedNetworkEvents })
+        let server = CLISocketServer(path: path) { [history] _ in .log(history) }
+        try server.start()
+        defer { server.stop() }
+
+        #expect(await send(.log) == .success(.log(history)))
+        let reply = await Self.blocking { [path] in Self.rawExchange("{\"command\":\"log\"}\n", at: path) }
+        let size = try #require(reply?.utf8.count)
+        #expect(size < UnixSocketEndpoint.answerLimit / 2)
+    }
+
     @Test(
         "a log answer missing a session's appStopped, deskMode or networkEvents is refused as broken, not read with defaults",
         arguments: ["appStopped", "deskMode", "networkEvents"])
