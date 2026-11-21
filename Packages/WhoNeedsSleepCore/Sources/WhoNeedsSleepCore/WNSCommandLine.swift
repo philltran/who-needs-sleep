@@ -25,6 +25,7 @@ public enum WNSCommandLine {
         usage: wns status [--json]
                wns arm [--for <duration>]
                wns disarm
+               wns log [--json]
 
           status    Whether closing the lid sleeps the Mac, and why. --json prints
                     every field for scripts and agents, null where unknown.
@@ -36,6 +37,10 @@ public enum WNSCommandLine {
                     override, as the menu's Disarm does. Exits 1 if the
                     lid-sleep flag couldn't be cleared, or can't be
                     confirmed cleared yet.
+          log       The last 50 lid-closed sessions, newest first, as the
+                    History window shows them. --json prints every field,
+                    null where unknown. Exits 1 if the session log can't be
+                    read.
 
         Exits 1 when who-needs-sleep isn't running or the command didn't take
         effect, and 2 for a usage error.
@@ -47,6 +52,7 @@ public enum WNSCommandLine {
         case status(json: Bool)
         case arm(seconds: TimeInterval?)
         case disarm
+        case log(json: Bool)
     }
 
     private struct UsageError: Error {
@@ -69,22 +75,37 @@ public enum WNSCommandLine {
         case .status: request = .status
         case .arm(let seconds): request = .arm(seconds: seconds)
         case .disarm: request = .disarm
+        case .log: request = .log
         }
 
-        let status: AppStatus
+        let response: CLIResponse
         do {
-            switch try endpoint.send(request) {
-            case .status(let answer): status = answer
-            case .refused(let message): return failure("who-needs-sleep refused: \(message)")
-            }
+            response = try endpoint.send(request)
         } catch {
             switch error {
             case .notRunning(let path):
                 return failure(
                     "who-needs-sleep isn't running (nothing is listening at \(path)); open the app and try again")
             case .noAnswer: return failure("who-needs-sleep didn't answer in time")
-            case .brokenAnswer: return failure("who-needs-sleep's answer couldn't be read")
+            case .brokenAnswer: return failure(brokenAnswer)
             }
+        }
+
+        if case .log(let json) = command {
+            switch response {
+            case .log(let history):
+                return WNSOutcome(exitCode: 0, output: json ? Self.json(history) : history.humanReadable)
+            case .refused(let message):
+                return failure("can't show the history: \(message)")
+            case .status:
+                return failure(brokenAnswer)
+            }
+        }
+        let status: AppStatus
+        switch response {
+        case .status(let answer): status = answer
+        case .refused(let message): return failure("who-needs-sleep refused: \(message)")
+        case .log: return failure(brokenAnswer)
         }
 
         let warnings = status.warnings.map { "wns: warning: \($0)\n" }.joined()
@@ -94,8 +115,7 @@ public enum WNSCommandLine {
         case .status(json: false):
             return WNSOutcome(exitCode: 0, output: status.humanReadable)
         case .status(json: true):
-            let data = (try? JSONEncoder.cli(pretty: true).encode(status)) ?? Data()
-            return WNSOutcome(exitCode: 0, output: String(decoding: data, as: UTF8.self) + "\n")
+            return WNSOutcome(exitCode: 0, output: json(status))
         case .arm:
             guard status.armed else {
                 // The app keeps the override and arms once the reason clears.
@@ -123,7 +143,17 @@ public enum WNSCommandLine {
                 return failure("couldn't clear the lid-sleep flag; retrying", warnings: warnings)
             }
             return WNSOutcome(exitCode: 0, output: "Disarmed: \(status.reason).\n", errors: warnings)
+        case .log:
+            // Answered above, before the status is needed.
+            return failure(brokenAnswer)
         }
+    }
+
+    private static let brokenAnswer = "who-needs-sleep's answer couldn't be read"
+
+    private static func json(_ value: some Encodable) -> String {
+        let data = (try? JSONEncoder.cli(pretty: true).encode(value)) ?? Data()
+        return String(decoding: data, as: UTF8.self) + "\n"
     }
 
     private static func failure(_ message: String, warnings: String = "") -> WNSOutcome {
@@ -145,6 +175,10 @@ public enum WNSCommandLine {
             command = .arm(seconds: try armDuration(&options))
         case "disarm":
             command = .disarm
+        case "log":
+            let json = options.first == "--json"
+            if json { options = options.dropFirst() }
+            command = .log(json: json)
         default:
             throw UsageError(message: "unknown command \"\(name)\"")
         }

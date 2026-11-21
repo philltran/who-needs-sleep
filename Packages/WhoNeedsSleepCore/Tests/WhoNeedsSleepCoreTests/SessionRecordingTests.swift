@@ -70,6 +70,29 @@ struct SessionRecordingTests {
         #expect(sessionLog.sessions.first?.batteryUsed == 20)
     }
 
+    @Test("each session the log takes is counted, so the History window can show it as it's recorded")
+    func countsRecordedSessions() {
+        intoTheBag()
+        let arming = agentArming()
+        #expect(arming.sessionsRecorded == 0)
+        arming.update(with: working, at: start)
+        arming.update(with: working, at: start + 2)
+        #expect(arming.sessionsRecorded == 0)
+
+        sensors.lid = false
+        arming.update(with: working, at: start + 600)
+        #expect(arming.sessionsRecorded == 1)
+        arming.update(with: working, at: start + 602)
+        #expect(arming.sessionsRecorded == 1)
+
+        sensors.lid = true
+        arming.update(with: working, at: start + 800)
+        sensors.lid = false
+        arming.update(with: working, at: start + 900)
+        #expect(sessionLog.sessions.map(\.start) == [start + 2, start + 800])
+        #expect(arming.sessionsRecorded == 2)
+    }
+
     @Test("the open session is journaled when it starts and cleared once it's recorded")
     func journalsOpenSession() {
         intoTheBag()
@@ -337,6 +360,19 @@ struct SessionRecordingTests {
         let summary = try #require(arming.takeLidOpenSummary())
         #expect(summary.session.disarm?.sleptAt == start + 7203)
         #expect(sessionLog.sessions.map(\.disarm?.sleptAt) == [start + 7203])
+    }
+
+    @Test("a session recorded again, with when the Mac slept, is counted again, so the History window shows it")
+    func countsRecordedAgain() {
+        let arming = cappedSession()
+        arming.update(with: working, at: start + 7204)
+        let recorded = arming.sessionsRecorded
+        #expect(recorded >= 1)
+
+        arming.systemWillSleep(at: start + 7205)
+
+        #expect(sessionLog.sessions.map(\.disarm?.sleptAt) == [start + 7205])
+        #expect(arming.sessionsRecorded == recorded + 1)
     }
 
     @Test("a sleep seen after the reading that ended the session updates its record")

@@ -29,6 +29,9 @@ public final class AgentArming {
     /// The other processes holding keep-awake requests at the last snapshot,
     /// watched agents' included; empty when it couldn't be read.
     public private(set) var alsoKeepingAwake: [KeepAwakeHolder] = []
+    /// How many sessions the session log has taken since launch, recorded
+    /// again or not, so the History window can re-read it when one is.
+    public private(set) var sessionsRecorded = 0
     private var detector: AgentDetector
     private var agents = AgentActivity.read([])
     private var watchdog: WatchdogHealth
@@ -367,7 +370,9 @@ public final class AgentArming {
     @discardableResult
     private func record(_ session: LidClosedSession) -> Bool {
         do {
-            return try sessionLog.record(session)
+            let recorded = try sessionLog.record(session)
+            if recorded { sessionsRecorded += 1 }
+            return recorded
         } catch {
             Self.logger.error("couldn't add the lid-closed session to the session log")
             return true

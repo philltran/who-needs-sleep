@@ -14,6 +14,7 @@ The app is **armed** only while a **watched agent** is **busy**, or while you've
 - **Manual override:** **Keep Awake Manually** in the menu arms the app for 1, 2 or 4 hours, or until you turn it off. A timed override ends on its own. A busy agent still counts as the reason while the override runs, and the override takes over when the agent finishes.
 - **Disarm** in the menu disarms at once, whatever the reason, and ends any override. A busy agent can't arm the app again until the app has seen no watched agent busy. A manual override chosen meanwhile still arms.
 - While armed, the app also keeps the Mac from idle-sleeping with the lid open. The display can still sleep.
+- **History…** in the menu opens a window listing the last 50 lid-closed sessions, newest first: start, end, arming reason, disarm reason, battery used, peak thermal state and network gaps and switches, with desk-mode sessions and ones the app stopped during marked. It shows a session as soon as it's recorded.
 - When the lid closes while armed, the app turns the display off, so macOS locks as it does whenever the display turns off (see [Recommended macOS settings](#recommended-macos-settings)). It leaves the displays alone while an external display is connected.
 
 ### The menu-bar icon
@@ -40,6 +41,7 @@ wns status            # the state, for people
 wns status --json     # the state, for scripts and agents
 wns arm --for 2h      # a manual override for 2 hours (or `wns arm` until you turn it off)
 wns disarm            # the menu's Disarm
+wns log               # the last 50 lid-closed sessions, as the History window shows them (--json for scripts)
 ```
 
 It talks to the running app, so it fails while the app isn't running. To install it, choose **Install Command-Line Tool…** in the menu; see [docs/cli.md](docs/cli.md) for everything it does.
@@ -87,8 +89,6 @@ macOS's power management resets the flag on its own at some power, wake and disp
 
 Not built yet:
 
-- **Lid-open summary, session log and "also keeping the Mac awake",** kept quiet in desk mode, plus battery and thermal state in `wns status` ([#15](https://github.com/philltran/who-needs-sleep/issues/15)).
-- **History window and `wns log`** ([#16](https://github.com/philltran/who-needs-sleep/issues/16)).
 - **Hotspot failover** onto your phone's hotspot when Wi‑Fi drops during a lid-closed session ([#17](https://github.com/philltran/who-needs-sleep/issues/17)), and **switch-back** to a known network ([#18](https://github.com/philltran/who-needs-sleep/issues/18)).
 - **First-run screen, Settings window, Permissions and start at login** ([#19](https://github.com/philltran/who-needs-sleep/issues/19)).
 - **A notification when a warning starts** ([#27](https://github.com/philltran/who-needs-sleep/issues/27)).

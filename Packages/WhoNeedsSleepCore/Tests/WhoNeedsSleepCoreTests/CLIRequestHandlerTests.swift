@@ -56,6 +56,27 @@ struct CLIRequestHandlerTests {
         #expect(response == .status(app.answer))
     }
 
+    @Test("log answers the session history, and only reads it")
+    func log() {
+        let app = FakeCLIApp()
+
+        let response = CLIRequestHandler.respond(to: .log, app: app)
+
+        #expect(app.calls == ["history"])
+        #expect(response == .log(app.logged))
+    }
+
+    @Test("a log that can't be read is refused, never answered as an empty history")
+    func logUnreadable() {
+        let app = FakeCLIApp()
+        app.logUnreadable = true
+
+        let response = CLIRequestHandler.respond(to: .log, app: app)
+
+        #expect(app.calls == ["history"])
+        #expect(response == .refused("the session log can't be read"))
+    }
+
     @Test("an agent-armed status names the agent and the override behind it, with no end of its own")
     func agentArmedStatus() {
         let status = AppStatus(
@@ -230,10 +251,23 @@ struct CLIRequestHandlerTests {
 final class FakeCLIApp: CLIApp {
     private(set) var calls: [String] = []
     let answer = AppStatus(armed: false, reason: "no watched agent is busy")
+    let logged = SessionHistory([
+        LidClosedSession(
+            start: Date(timeIntervalSince1970: 1_763_222_400), end: Date(timeIntervalSince1970: 1_763_229_602),
+            armingReason: .agent(name: "Claude Code", pid: 48962), disarm: nil, batteryAtStart: 80,
+            batteryAtEnd: 52, peakThermal: .fair, deskMode: false)
+    ])
+    var logUnreadable = false
 
     func status() -> AppStatus {
         calls.append("status")
         return answer
+    }
+
+    func history() throws(JournalError) -> SessionHistory {
+        calls.append("history")
+        if logUnreadable { throw .unreadable }
+        return logged
     }
 
     func keepAwakeManually(for duration: TimeInterval?) {
@@ -258,6 +292,10 @@ final class ArmingCLIApp: CLIApp {
 
     func status() -> AppStatus {
         AppStatus(state: arming.controller.state, override: arming.activeOverride(at: now), lidClosed: nil)
+    }
+
+    func history() throws(JournalError) -> SessionHistory {
+        SessionHistory(sessions: [])
     }
 
     func keepAwakeManually(for duration: TimeInterval?) {

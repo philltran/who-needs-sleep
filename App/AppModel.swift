@@ -31,6 +31,9 @@ final class AppModel {
     private(set) var turningWatchdogOn = false
     /// The other processes keeping the Mac awake, at the last snapshot.
     private(set) var alsoKeepingAwake: [KeepAwakeHolder] = []
+    /// How many sessions the session log has taken since launch; the
+    /// History window reads the log again when it changes.
+    private(set) var sessionsRecorded = 0
 
     /// The "Last lid-closed session" menu line, once a lid-open summary has
     /// been shown.
@@ -70,6 +73,8 @@ final class AppModel {
     @ObservationIgnored private var stopped = false
     @ObservationIgnored private let notifications: UserNotificationSummaries
     @ObservationIgnored private let summaries: LidOpenSummaries
+    /// Read by the History window and `wns log` even when the app can't arm.
+    @ObservationIgnored private let sessionLog = FileSessionLog.standard()
 
     init() {
         let notifications = UserNotificationSummaries()
@@ -105,7 +110,6 @@ final class AppModel {
         watchdog = WatchdogMonitor(journalFound: journal.recordsArming())
         let controller = ArmingController(
             lidGuard: lidGuard, keepAwake: IOPMKeepAwakeRequest(name: "who-needs-sleep: armed"), journal: journal)
-        let sessionLog = FileSessionLog.standard()
         // Not healthy until the watchdog has been heard from (fail closed).
         let arming = AgentArming(
             watched: watched, controller: controller, watchdog: watchdogHealth, bootTime: SysctlBootTime(),
@@ -231,7 +235,8 @@ final class AppModel {
     private func startCLISocket() {
         let server = CLISocketServer { [weak self] request in
             guard let self, !self.stopped else { return .refused("who-needs-sleep is quitting") }
-            if request != .status {
+            // Read-only requests aren't worth a notice.
+            if request != .status, request != .log {
                 Self.logger.notice("wns: \(String(describing: request), privacy: .public)")
             }
             return CLIRequestHandler.respond(to: request, app: self)
@@ -408,6 +413,7 @@ final class AppModel {
         guardFailure = controller.guardFailure
         deskMode = arming.deskMode
         if arming.alsoKeepingAwake != alsoKeepingAwake { alsoKeepingAwake = arming.alsoKeepingAwake }
+        if arming.sessionsRecorded != sessionsRecorded { sessionsRecorded = arming.sessionsRecorded }
         if let summary = arming.takeLidOpenSummary() {
             Self.logger.notice("lid-open summary: \(summary.menuLine, privacy: .public)")
             Task { await summaries.show(summary) }
@@ -499,8 +505,14 @@ extension AppModel: WatchdogTurnOnLink {
 }
 
 /// `wns` requests take the menu's own paths: `keepAwakeManually(for:)` and
-/// `disarm()`.
+/// `disarm()`, and `wns log` reads the History window's history.
 extension AppModel: CLIApp {
+    /// The session log newest first. Throws when it can't be read, so the
+    /// window and `wns log` never show that as an empty history.
+    func history() throws(JournalError) -> SessionHistory {
+        try SessionHistory.read(from: sessionLog)
+    }
+
     /// Runs Policy again first, so an override that ended since the last
     /// reading isn't reported as armed.
     func status() -> AppStatus {

@@ -1,6 +1,6 @@
 # The `wns` command
 
-`wns` tells you, or an agent, whether closing the lid will sleep the Mac, and starts or ends a manual override. It is a small executable inside the app bundle, at `WhoNeedsSleep.app/Contents/Helpers/wns`, and it talks to the running app over a local socket. It does nothing on its own: with the app not running, every command fails.
+`wns` tells you, or an agent, whether closing the lid will sleep the Mac, starts or ends a manual override, and prints the history of lid-closed sessions. It is a small executable inside the app bundle, at `WhoNeedsSleep.app/Contents/Helpers/wns`, and it talks to the running app over a local socket. It does nothing on its own: with the app not running, every command fails.
 
 ## Installing
 
@@ -17,12 +17,16 @@ Moving the app breaks the link. Choose the menu item again to fix it.
 wns status [--json]
 wns arm [--for <duration>]
 wns disarm
+wns log [--json]
 ```
 
 - **`wns status`** prints the state for a person, including the battery's charge and power source ("Battery: 64%, on battery" or "on AC") and the thermal state ("Thermal: fair"). Anything that can't be read, or isn't built yet, reads `unknown`. While disarmed, it also shows an override that's set but waiting to arm ("Override: pending until 18:00"), and a lid-sleep flag that may still be set ("Lid-sleep flag: may still be set (retrying)", "not confirmed cleared yet (starting up)" or "can't be confirmed cleared").
 - **`wns status --json`** prints the JSON below, for scripts and agents.
 - **`wns arm`** starts a manual override until you turn it off. **`wns arm --for <duration>`** starts one for that long. A duration is whole hours and minutes: `2h`, `90m`, `1h30m` or `45m`. It must be longer than zero and at most `24h`. This is the menu's "Keep Awake Manually", so a busy watched agent still outranks the override (ADR-0010). If something keeps the app from arming, such as a watchdog that isn't healthy, a safety rule, or the safety latch until the lid opens (ADR-0013), the override stays set and arms once that clears: `wns: not armed yet: <reason>; the override stays set and arms when that clears`, exit 1.
 - **`wns disarm`** is the menu's "Disarm": it disarms now, whatever the arming reason, and ends any manual override (ADR-0010). If the lid-sleep flag couldn't be cleared, it says `wns: couldn't clear the lid-sleep flag; retrying` and exits 1; the app keeps retrying. It also exits 1 when the app can't confirm the flag is cleared yet: while still starting up, or with no access to macOS power management.
+
+- **`wns log`** prints the last 50 lid-closed sessions from the session log, newest first, as the History window shows them: one session per paragraph, its start and end on the first line (with "desk mode" or "app stopped" after them when either applies), then the arming reason, the disarm reason with when the app disarmed and when the Mac slept, the battery used, the peak thermal state and the network gaps and switches (`Network:`). With no sessions yet it prints `No lid-closed sessions yet.` Times are in the Mac's time zone. It asks the running app, as the other commands do; it never reads the log file itself. If the app can't read the session log, it says `wns: can't show the history: the session log can't be read` and exits 1, rather than printing an empty history.
+- **`wns log --json`** prints the same sessions as JSON, below.
 
 `arm` and `disarm` print the arming or disarm reason that follows, and print the menu's warnings, if any, on stderr.
 
@@ -31,7 +35,7 @@ wns disarm
 | Code | Meaning |
 | --- | --- |
 | 0 | The command did what it asked. |
-| 1 | It didn't. The app isn't running, didn't answer, or refused. Or `arm` left the Mac disarmed (for example, with no healthy watchdog), or `disarm` left it armed, couldn't clear the lid-sleep flag, or can't confirm it's cleared yet. |
+| 1 | It didn't. The app isn't running, didn't answer, or refused. Or `arm` left the Mac disarmed (for example, with no healthy watchdog), or `disarm` left it armed, couldn't clear the lid-sleep flag, or can't confirm it's cleared yet. Or, for `log`, the app couldn't read the session log. |
 | 2 | A usage error, such as an unknown command or a bad duration. Nothing was sent to the app. |
 
 ## `wns status --json`
@@ -74,6 +78,47 @@ Every key is always present. A value that isn't built yet, or can't be read, is 
 
 Times are ISO 8601 in UTC, such as `2026-11-15T18:00:00Z`. The keys come out sorted, and the layout (indentation, line breaks) isn't part of the shape.
 
+## `wns log --json`
+
+The sessions are newest first, at most 50. Each has every key below, `null` where unknown. With no sessions, `sessions` is `[]`.
+
+```json
+{
+  "sessions" : [
+    {
+      "appStopped" : false,
+      "armingReason" : "agent-armed: Claude Code (48962)",
+      "batteryAtEnd" : 52,
+      "batteryAtStart" : 80,
+      "batteryUsed" : 28,
+      "deskMode" : false,
+      "disarmReason" : "on battery for 2 h with the lid closed (battery cap)",
+      "disarmedAt" : "2026-11-15T18:00:02Z",
+      "end" : "2026-11-15T18:00:02Z",
+      "networkEvents" : [ ],
+      "peakThermal" : "fair",
+      "sleptAt" : "2026-11-15T18:01:00Z",
+      "start" : "2026-11-15T16:00:00Z"
+    }
+  ]
+}
+```
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `start` | time | When the lid-closed session started. |
+| `end` | time | When it ended: when the app disarmed (other than to fail closed) or the lid was seen open. For a session the app stopped during, the last time the app was known to be running. |
+| `armingReason` | string or null | What the app first armed for in the session, in the menu's words. `null` when unknown. Meant for people; don't parse it. |
+| `disarmReason` | string or null | The disarm reason in effect when the session ended, in the menu's words. `null` when the lid opened while the app was armed. |
+| `disarmedAt` | time or null | When the app disarmed; for a session the app stopped during, the last time it was known to be running. `null` when there was no disarm. |
+| `sleptAt` | time or null | The first time macOS was seen going to sleep after the disarm. `null` when no sleep was seen. |
+| `appStopped` | boolean | `true` when the app stopped (a crash, a quit or a restart) during the session. |
+| `batteryAtStart`, `batteryAtEnd` | number or null | The battery's charge at the session's first and last readable reading. `null` when none could be read. |
+| `batteryUsed` | number or null | `batteryAtStart` minus `batteryAtEnd`: negative when it charged. `null` when either is. |
+| `peakThermal` | string or null | The hottest thermal state read during the session: `"nominal"`, `"fair"`, `"serious"` or `"critical"`. `null` when none could be read. |
+| `networkEvents` | array | The network gaps and switches, oldest first, each `{"kind": string, "at": time}` with `kind` one of `wentOffline`, `cameBackOnline`, `joinedHotspot` or `switchedBack`. Empty until hotspot failover is built (#17, #18). |
+| `deskMode` | boolean | `true` when the session was in desk mode throughout. |
+
 ## The socket
 
 The app listens on a Unix domain socket at `~/Library/Application Support/who-needs-sleep/wns.sock` (ADR-0011):
@@ -88,5 +133,6 @@ Each connection carries one request and one answer, each a single line of JSON:
 | `{"command":"status"}` | `{"status":{…}}`, the object above |
 | `{"command":"arm","seconds":7200}` (`null` for "until I turn it off") | the status after arming, or `{"error":"…"}` unless the length is more than 0 and at most 24 h |
 | `{"command":"disarm"}` | the status after disarming |
+| `{"command":"log"}` | `{"log":{"sessions":[…]}}`, the object above, or `{"error":"the session log can't be read"}` |
 
 For testing, the `WNS_SOCKET_PATH` environment variable points `wns` at a different socket. The app always listens on the standard path.

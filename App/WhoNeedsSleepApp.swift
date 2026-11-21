@@ -11,6 +11,14 @@ struct WhoNeedsSleepApp: App {
         } label: {
             MenuBarIcon(indicator: appDelegate.model.indicator)
         }
+
+        Window("History", id: HistoryView.windowID) {
+            HistoryView(model: appDelegate.model)
+        }
+        .defaultSize(width: 1100, height: 420)
+        // Opened only from the menu, never at launch or by restoration.
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
     }
 }
 
@@ -60,6 +68,7 @@ struct StatusMenu: View {
     static let overrideHours = [1, 2, 4]
 
     let model: AppModel
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Text(model.indicator.menuLine)
@@ -137,6 +146,12 @@ struct StatusMenu: View {
             }
         }
         Divider()
+        Button("History…") {
+            openWindow(id: HistoryView.windowID)
+            // A menu-bar app isn't active, so the window would open behind
+            // the frontmost app's.
+            NSApplication.shared.activate()
+        }
         Button("Install Command-Line Tool…") {
             Task { await CommandLineToolInstall.run() }
         }

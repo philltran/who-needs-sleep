@@ -2,14 +2,16 @@ import Foundation
 
 /// What `wns` asks the running app, one request per connection to its socket.
 /// On the wire it's one line of JSON: `{"command":"status"}`,
-/// `{"command":"arm","seconds":7200}` (`null` until the user turns it off) or
-/// `{"command":"disarm"}`.
+/// `{"command":"arm","seconds":7200}` (`null` until the user turns it off),
+/// `{"command":"disarm"}` or `{"command":"log"}`.
 public enum CLIRequest: Sendable, Equatable, Codable {
     case status
     /// Starts a manual override for `seconds`, or until the user turns it off
     /// when nil.
     case arm(seconds: TimeInterval?)
     case disarm
+    /// The session history, newest first.
+    case log
 
     private enum CodingKeys: String, CodingKey {
         case command, seconds
@@ -21,6 +23,7 @@ public enum CLIRequest: Sendable, Equatable, Codable {
         case "status": self = .status
         case "arm": self = .arm(seconds: try container.decodeIfPresent(TimeInterval.self, forKey: .seconds))
         case "disarm": self = .disarm
+        case "log": self = .log
         case let command:
             throw DecodingError.dataCorruptedError(
                 forKey: .command, in: container, debugDescription: "unknown command \(command)")
@@ -37,24 +40,30 @@ public enum CLIRequest: Sendable, Equatable, Codable {
             try container.encode(seconds, forKey: .seconds)
         case .disarm:
             try container.encode("disarm", forKey: .command)
+        case .log:
+            try container.encode("log", forKey: .command)
         }
     }
 }
 
-/// The app's answer: its status after the request, or why it refused. On the
-/// wire it's one line of JSON, `{"status":{…}}` or `{"error":"…"}`.
+/// The app's answer: its status after the request, the session history for
+/// `log`, or why it refused. On the wire it's one line of JSON,
+/// `{"status":{…}}`, `{"log":{…}}` or `{"error":"…"}`.
 public enum CLIResponse: Sendable, Equatable, Codable {
     case status(AppStatus)
+    case log(SessionHistory)
     case refused(String)
 
     private enum CodingKeys: String, CodingKey {
-        case status, error
+        case status, log, error
     }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         if let message = try container.decodeIfPresent(String.self, forKey: .error) {
             self = .refused(message)
+        } else if container.contains(.log) {
+            self = .log(try container.decode(SessionHistory.self, forKey: .log))
         } else {
             self = .status(try container.decode(AppStatus.self, forKey: .status))
         }
@@ -64,6 +73,7 @@ public enum CLIResponse: Sendable, Equatable, Codable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         switch self {
         case .status(let status): try container.encode(status, forKey: .status)
+        case .log(let history): try container.encode(history, forKey: .log)
         case .refused(let message): try container.encode(message, forKey: .error)
         }
     }

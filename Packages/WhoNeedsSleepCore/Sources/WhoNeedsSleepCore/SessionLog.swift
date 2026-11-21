@@ -113,8 +113,8 @@ public struct NetworkEvent: Sendable, Equatable, Codable {
     }
 }
 
-/// Where finished lid-closed sessions are kept, for the lid-open summary and
-/// later the History window and `wns log` (#16).
+/// Where finished lid-closed sessions are kept, for the lid-open summary, the
+/// History window and `wns log`.
 public protocol SessionLog: Sendable {
     /// The kept sessions, oldest first.
     func read() throws(JournalError) -> [LidClosedSession]

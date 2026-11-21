@@ -234,6 +234,7 @@ struct CLISocketTests {
             ("{\"command\":\"arm\",\"seconds\":null}\n", .arm(seconds: nil)),
             ("{\"command\":\"disarm\"}\n", .disarm),
             ("{\"command\":\"status\"}\n", .status),
+            ("{\"command\":\"log\"}\n", .log),
         ])
     func requestBytes(line: String, request: CLIRequest) async throws {
         defer { cleanUp() }
@@ -275,6 +276,7 @@ struct CLISocketTests {
             (.arm(seconds: nil), "{\"command\":\"arm\",\"seconds\":null}"),
             (.disarm, "{\"command\":\"disarm\"}"),
             (.status, "{\"command\":\"status\"}"),
+            (.log, "{\"command\":\"log\"}"),
         ])
     func sentBytes(request: CLIRequest, line: String) async throws {
         defer { cleanUp() }
@@ -306,6 +308,86 @@ struct CLISocketTests {
                             override: .init(until: Date(timeIntervalSince1970: 1_763_222_400)), lid: .closed,
                             deskMode: true, warnings: ["still starting up; state not confirmed yet"],
                             indicator: .starting))))
+    }
+
+    /// A lid-closed session in the log, with every field filled in.
+    var loggedSession: SessionHistory.Entry {
+        let start = Date(timeIntervalSince1970: 1_763_222_400)
+        return SessionHistory.Entry(
+            start: start, end: start + 7202, armingReason: "agent-armed: Claude Code (48962)",
+            disarmReason: "on battery for 2 h with the lid closed (battery cap)", disarmedAt: start + 7202,
+            sleptAt: start + 7260, appStopped: false, batteryAtStart: 80, batteryAtEnd: 52, peakThermal: .fair,
+            networkEvents: [NetworkEvent(kind: .wentOffline, at: start + 600)], deskMode: false)
+    }
+
+    @Test("the app answers log with the exact history bytes, every key included, null where unknown")
+    func logAnswerBytes() async throws {
+        defer { cleanUp() }
+        let start = Date(timeIntervalSince1970: 1_763_222_400)
+        let unknown = SessionHistory.Entry(
+            start: start + 10_000, end: start + 10_300, armingReason: nil, disarmReason: nil, disarmedAt: nil,
+            sleptAt: nil, appStopped: false, batteryAtStart: nil, batteryAtEnd: nil, peakThermal: nil,
+            networkEvents: [], deskMode: true)
+        let history = SessionHistory(sessions: [unknown, loggedSession])
+        let server = CLISocketServer(path: path) { _ in .log(history) }
+        try server.start()
+        defer { server.stop() }
+
+        let reply = await Self.blocking { [path] in Self.rawExchange("{\"command\":\"log\"}\n", at: path) }
+
+        #expect(
+            reply
+                == "{\"log\":{\"sessions\":["
+                + "{\"appStopped\":false,\"armingReason\":null,\"batteryAtEnd\":null,\"batteryAtStart\":null,"
+                + "\"batteryUsed\":null,\"deskMode\":true,\"disarmReason\":null,\"disarmedAt\":null,"
+                + "\"end\":\"2025-11-15T18:51:40Z\",\"networkEvents\":[],\"peakThermal\":null,\"sleptAt\":null,"
+                + "\"start\":\"2025-11-15T18:46:40Z\"},"
+                + "{\"appStopped\":false,\"armingReason\":\"agent-armed: Claude Code (48962)\",\"batteryAtEnd\":52,"
+                + "\"batteryAtStart\":80,\"batteryUsed\":28,\"deskMode\":false,"
+                + "\"disarmReason\":\"on battery for 2 h with the lid closed (battery cap)\","
+                + "\"disarmedAt\":\"2025-11-15T18:00:02Z\",\"end\":\"2025-11-15T18:00:02Z\","
+                + "\"networkEvents\":[{\"at\":\"2025-11-15T16:10:00Z\",\"kind\":\"wentOffline\"}],"
+                + "\"peakThermal\":\"fair\",\"sleptAt\":\"2025-11-15T18:01:00Z\",\"start\":\"2025-11-15T16:00:00Z\"}"
+                + "]}}\n")
+    }
+
+    @Test("wns reads a literal log answer, and an empty one")
+    func readsLogAnswerBytes() async throws {
+        defer { cleanUp() }
+        let reply =
+            "{\"log\":{\"sessions\":[{\"appStopped\":false,\"armingReason\":\"agent-armed: Claude Code (48962)\","
+            + "\"batteryAtEnd\":52,\"batteryAtStart\":80,\"batteryUsed\":28,\"deskMode\":false,"
+            + "\"disarmReason\":\"on battery for 2 h with the lid closed (battery cap)\","
+            + "\"disarmedAt\":\"2025-11-15T18:00:02Z\",\"end\":\"2025-11-15T18:00:02Z\","
+            + "\"networkEvents\":[{\"at\":\"2025-11-15T16:10:00Z\",\"kind\":\"wentOffline\"}],"
+            + "\"peakThermal\":\"fair\",\"sleptAt\":\"2025-11-15T18:01:00Z\",\"start\":\"2025-11-15T16:00:00Z\"}]}}\n"
+        _ = try Self.answerOnce(at: path, in: directory, with: reply)
+
+        #expect(await send(.log) == .success(.log(SessionHistory(sessions: [loggedSession]))))
+
+        cleanUp()
+        _ = try Self.answerOnce(at: path, in: directory, with: "{\"log\":{\"sessions\":[]}}\n")
+
+        #expect(await send(.log) == .success(.log(SessionHistory(sessions: []))))
+    }
+
+    @Test(
+        "a log answer missing a session's appStopped, deskMode or networkEvents is refused as broken, not read with defaults",
+        arguments: ["appStopped", "deskMode", "networkEvents"])
+    func logAnswerMissingKeyRefused(missing: String) async throws {
+        defer { cleanUp() }
+        let fields = [
+            "\"appStopped\":false", "\"armingReason\":null", "\"batteryAtEnd\":null", "\"batteryAtStart\":null",
+            "\"batteryUsed\":null", "\"deskMode\":false", "\"disarmReason\":null", "\"disarmedAt\":null",
+            "\"end\":\"2025-11-15T18:00:02Z\"", "\"networkEvents\":[]", "\"peakThermal\":null", "\"sleptAt\":null",
+            "\"start\":\"2025-11-15T16:00:00Z\"",
+        ]
+        let kept = fields.filter { !$0.hasPrefix("\"\(missing)\"") }
+        #expect(kept.count == fields.count - 1)
+        let reply = "{\"log\":{\"sessions\":[{" + kept.joined(separator: ",") + "}]}}\n"
+        _ = try Self.answerOnce(at: path, in: directory, with: reply)
+
+        #expect(await send(.log) == .failure(.brokenAnswer))
     }
 
     @Test("a status answer with no indicator is refused as broken, not read as disarmed")

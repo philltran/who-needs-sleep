@@ -485,7 +485,7 @@ struct WNSCommandTests {
 
     @Test(
         "every command says clearly that the app isn't running, and exits non-zero",
-        arguments: [["status"], ["status", "--json"], ["arm"], ["arm", "--for", "2h"], ["disarm"]])
+        arguments: [["status"], ["status", "--json"], ["arm"], ["arm", "--for", "2h"], ["disarm"], ["log"], ["log", "--json"]])
     func notRunning(arguments: [String]) {
         let app = FakeApp(failing: .notRunning(socketPath: "/tmp/nobody/wns.sock"))
 
@@ -511,6 +511,119 @@ struct WNSCommandTests {
         #expect(WNSCommandLine.run(["status"], endpoint: app) == WNSOutcome(exitCode: 1, errors: errors))
     }
 
+    /// A lid-closed session in the log, with every field filled in.
+    var loggedSession: SessionHistory.Entry {
+        SessionHistory.Entry(
+            start: end, end: end + 7202, armingReason: "agent-armed: Claude Code (48962)",
+            disarmReason: "on battery for 2 h with the lid closed (battery cap)", disarmedAt: end + 7202,
+            sleptAt: end + 7260, appStopped: false, batteryAtStart: 80, batteryAtEnd: 52, peakThermal: .fair,
+            networkEvents: [NetworkEvent(kind: .wentOffline, at: end + 600)], deskMode: false)
+    }
+
+    @Test("log --json asks for the history and prints every session's documented keys, null where unknown")
+    func logJSON() throws {
+        let unknown = SessionHistory.Entry(
+            start: end + 10_000, end: end + 10_300, armingReason: nil, disarmReason: nil, disarmedAt: nil,
+            sleptAt: nil, appStopped: true, batteryAtStart: nil, batteryAtEnd: nil, peakThermal: nil,
+            networkEvents: [], deskMode: true)
+        let app = FakeApp(replying: .log(SessionHistory(sessions: [unknown, loggedSession])))
+
+        let outcome = WNSCommandLine.run(["log", "--json"], endpoint: app)
+
+        #expect(app.requests == [.log])
+        #expect(outcome.exitCode == 0)
+        #expect(outcome.errors == "")
+        let printed = try json(outcome.output)
+        #expect(Set(printed.keys) == ["sessions"])
+        let sessions = try #require(printed["sessions"] as? [[String: Any]])
+        #expect(sessions.count == 2)
+        let keys: Set = [
+            "start", "end", "armingReason", "disarmReason", "disarmedAt", "sleptAt", "appStopped", "batteryAtStart",
+            "batteryAtEnd", "batteryUsed", "peakThermal", "networkEvents", "deskMode",
+        ]
+        #expect(sessions.map { Set($0.keys) } == [keys, keys])
+        for key in ["armingReason", "disarmReason", "disarmedAt", "sleptAt", "batteryAtStart", "batteryAtEnd",
+            "batteryUsed", "peakThermal"]
+        {
+            #expect(sessions[0][key] is NSNull, "\(key)")
+        }
+        #expect(sessions[0]["appStopped"] as? Bool == true)
+        #expect(sessions[0]["deskMode"] as? Bool == true)
+        #expect(sessions[1]["start"] as? String == "2025-11-15T16:00:00Z")
+        #expect(sessions[1]["end"] as? String == "2025-11-15T18:00:02Z")
+        #expect(sessions[1]["armingReason"] as? String == "agent-armed: Claude Code (48962)")
+        #expect(sessions[1]["disarmReason"] as? String == "on battery for 2 h with the lid closed (battery cap)")
+        #expect(sessions[1]["disarmedAt"] as? String == "2025-11-15T18:00:02Z")
+        #expect(sessions[1]["sleptAt"] as? String == "2025-11-15T18:01:00Z")
+        #expect(sessions[1]["batteryUsed"] as? Int == 28)
+        #expect(sessions[1]["peakThermal"] as? String == "fair")
+        #expect(
+            sessions[1]["networkEvents"] as? [[String: String]] == [
+                ["kind": "wentOffline", "at": "2025-11-15T16:10:00Z"]
+            ])
+    }
+
+    @Test("log asks for the history and prints the window's rows for a person, newest first")
+    func logHuman() {
+        let history = SessionHistory(sessions: [loggedSession])
+        let app = FakeApp(replying: .log(history))
+
+        let outcome = WNSCommandLine.run(["log"], endpoint: app)
+
+        #expect(app.requests == [.log])
+        #expect(outcome == WNSOutcome(exitCode: 0, output: history.humanReadable))
+        #expect(outcome.output.hasPrefix(loggedSession.row().start + " – " + loggedSession.row().end + "\n"))
+        #expect(outcome.output.contains("  Disarm reason: \(loggedSession.row().disarmReason)\n"))
+    }
+
+    @Test("log with no sessions says so")
+    func logHumanEmpty() {
+        #expect(
+            WNSCommandLine.run(["log"], endpoint: FakeApp(replying: .log(SessionHistory(sessions: []))))
+                == WNSOutcome(exitCode: 0, output: "No lid-closed sessions yet.\n"))
+    }
+
+    @Test("the usage names log and its --json")
+    func usageNamesLog() {
+        #expect(WNSCommandLine.usage.contains("wns log [--json]"))
+    }
+
+    @Test("log --json with no sessions prints an empty list")
+    func logJSONEmpty() throws {
+        let outcome = WNSCommandLine.run(["log", "--json"], endpoint: FakeApp(replying: .log(SessionHistory(sessions: []))))
+
+        #expect(outcome.exitCode == 0)
+        #expect(try json(outcome.output)["sessions"] as? [Any] != nil)
+        #expect(try (json(outcome.output)["sessions"] as? [Any])?.isEmpty == true)
+    }
+
+    @Test("log with a log the app can't read exits non-zero, saying so")
+    func logUnreadable() {
+        let app = FakeApp(replying: .refused("the session log can't be read"))
+
+        #expect(
+            WNSCommandLine.run(["log"], endpoint: app)
+                == WNSOutcome(exitCode: 1, errors: "wns: can't show the history: the session log can't be read\n"))
+        #expect(
+            WNSCommandLine.run(["log", "--json"], endpoint: app)
+                == WNSOutcome(exitCode: 1, errors: "wns: can't show the history: the session log can't be read\n"))
+    }
+
+    @Test(
+        "an answer of the wrong kind can't be read, and exits non-zero",
+        arguments: [
+            (["log"], CLIResponse.status(AppStatus(armed: false, reason: "you disarmed"))),
+            (["log", "--json"], .status(AppStatus(armed: false, reason: "you disarmed"))),
+            (["status"], .log(SessionHistory(sessions: []))),
+            (["arm"], .log(SessionHistory(sessions: []))),
+            (["disarm"], .log(SessionHistory(sessions: []))),
+        ])
+    func wrongAnswer(arguments: [String], response: CLIResponse) {
+        #expect(
+            WNSCommandLine.run(arguments, endpoint: FakeApp(replying: response))
+                == WNSOutcome(exitCode: 1, errors: "wns: who-needs-sleep's answer couldn't be read\n"))
+    }
+
     @Test("help prints the usage and asks nothing", arguments: [["help"], ["--help"], ["-h"]])
     func help(arguments: [String]) {
         let app = FakeApp(replying: .status(disarmed))
@@ -525,7 +638,9 @@ struct WNSCommandTests {
         "a missing or unknown command or an extra argument is a usage error that asks nothing",
         arguments: [
             ([], "wns: missing command\n"),
-            (["log"], "wns: unknown command \"log\"\n"),
+            (["history"], "wns: unknown command \"history\"\n"),
+            (["log", "--verbose"], "wns: unexpected argument \"--verbose\"\n"),
+            (["log", "--json", "--json"], "wns: unexpected argument \"--json\"\n"),
             (["status", "--verbose"], "wns: unexpected argument \"--verbose\"\n"),
             (["status", "--json", "--json"], "wns: unexpected argument \"--json\"\n"),
             (["disarm", "now"], "wns: unexpected argument \"now\"\n"),

@@ -8,9 +8,11 @@ The `wns` command (#14) has to reach the running app, which holds every arming d
 
 Amended by ADR-0012 (#23, 2026-11-15): while starting up, the menu is no longer unchanged. The icon is dimmed and the menu's first line says the lid's behaviour isn't confirmed yet. The status also gains an always-present `indicator` key.
 
+Amended in #16 (2026-11-21): a fourth request, `log`, answers the session history, newest first, as `{"log":{"sessions":[…]}}`. `wns log` asks the app over the socket only, like the other commands, and never reads the session log file itself; with the app not running it fails the same way, exit 1. A log the app can't read is answered as an error, never as an empty history. The other requests, their answers and the status shape are unchanged.
+
 ## Decision
 
-- **One request and one answer per connection,** each a single line of JSON, documented in `docs/cli.md`. `status`, `arm` (with seconds, or null for "until I turn it off") and `disarm`. Every answer is the app's status after the request, or an error.
+- **One request and one answer per connection,** each a single line of JSON, documented in `docs/cli.md`. `status`, `arm` (with seconds, or null for "until I turn it off"), `disarm` and `log`. The answer to `status`, `arm` and `disarm` is the app's status after the request, the answer to `log` is the session history, and any of them can be an error instead.
 - **`wns arm` and `wns disarm` take the menu's paths.** The request handler calls the app model's own "Keep Awake Manually" and "Disarm" methods, so they go through `AgentArming.startOverride(for:at:)` and `disarmManually(at:)` with the menu's precedence and suppression (ADR-0010). There is no CLI-only arming path.
 - **The app checks the duration again.** `wns` accepts whole hours and minutes, longer than zero and at most 24 h. The app refuses any other length, since anything running as the user can write to the socket.
 - **The status shape is stable.** Every documented key is always present. A field that isn't built yet (battery, thermal, network) or can't be read (an unreadable lid) is `null`, and `unknown` in the human output. Beyond the issue's fields, it deliberately keeps `agent`, `override` and `warnings`, so a script needn't parse the reason text.
