@@ -48,18 +48,23 @@ struct SessionLogTests {
         #expect(kept.last?.start == start + 500_000)
     }
 
-    @Test("a log an earlier version wrote with a start repeated is read by the same rule when recording, and healed")
-    func legacyRepeatedStart() throws {
-        defer { try? FileManager.default.removeItem(at: directory) }
+    /// S stopped, T, S complete, as an earlier version could write it: the
+    /// complete S recorded only because the stopped one wasn't the latest.
+    func writeLegacyLog() throws -> (stopped: LidClosedSession, t: LidClosedSession, complete: LidClosedSession) {
         let complete = session(startingAt: start)
         var stopped = complete
         stopped.end = start + 2
         stopped.disarm = .appStopped(at: start + 2)
         let t = session(startingAt: start + 10_000)
-        // S stopped, T, S complete: the complete S recorded only because the
-        // stopped one wasn't the latest.
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try JSONEncoder().encode([stopped, t, complete]).write(to: url)
+        return (stopped, t, complete)
+    }
+
+    @Test("a log an earlier version wrote with a start repeated is read by the same rule when recording, and healed")
+    func legacyRepeatedStart() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (stopped, t, complete) = try writeLegacyLog()
 
         var stoppedAgain = stopped
         stoppedAgain.end = start + 3
@@ -70,6 +75,35 @@ struct SessionLogTests {
         let u = session(startingAt: start + 20_000)
         try log.record(u)
         #expect(try log.read() == [complete, t, u])
+    }
+
+    @Test("a session recorded into a log an earlier version wrote with a start repeated heals it")
+    func legacyHealedByAcceptedRecord() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (_, t, complete) = try writeLegacyLog()
+        let u = session(startingAt: start + 20_000)
+
+        #expect(try log.record(u))
+
+        #expect(try log.read() == [complete, t, u])
+    }
+
+    @Test("a declined record stays declined, without throwing, when healing the log can't be written")
+    func declinedWhenHealUnwritable() throws {
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let (stopped, t, complete) = try writeLegacyLog()
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path)
+        var stoppedAgain = stopped
+        stoppedAgain.disarm = .appStopped(at: start + 3)
+
+        // A throw would count as kept, and get the declined record a summary.
+        let recorded = try log.record(stoppedAgain)
+
+        #expect(!recorded)
+        #expect(try log.read().map(\.start) == [stopped.start, t.start, complete.start])
     }
 
     @Test("a session keeps only its first 100 network events, however often it's recorded")

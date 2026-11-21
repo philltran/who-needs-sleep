@@ -118,8 +118,9 @@ public struct NetworkEvent: Sendable, Equatable, Codable {
 public protocol SessionLog: Sendable {
     /// The kept sessions, oldest first.
     func read() throws(JournalError) -> [LidClosedSession]
-    /// Adds a finished session as `recording(_:)` says. False when it's
-    /// declined.
+    /// Adds a finished session as `recording(_:)` says, to the kept
+    /// sessions read through `recordedAgain` first, so a log an earlier
+    /// version wrote heals. False when it's declined.
     @discardableResult
     func record(_ session: LidClosedSession) throws(JournalError) -> Bool
 }
@@ -204,7 +205,13 @@ public final class FileSessionLog: SessionLog {
         guard let recorded = kept.recording(session) else {
             // Still heals a log an earlier version wrote; a declined record
             // stays declined whether or not that's written.
-            if kept != sessions { try? store.write(kept) }
+            if kept != sessions {
+                do {
+                    try store.write(kept)
+                } catch {
+                    Self.logger.error("couldn't write the healed session log; keeping the old one")
+                }
+            }
             return false
         }
         try store.write(recorded)
