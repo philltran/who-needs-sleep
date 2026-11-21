@@ -38,6 +38,7 @@ extension AgentArming {
     convenience init(watched: [WatchedAgent], controller: ArmingController, watchdog: WatchdogHealth, bootTime: any BootTime) {
         self.init(
             watched: watched, controller: controller, watchdog: watchdog, bootTime: bootTime,
-            sensors: FakeSafetySensors(), latchJournal: FakeSafetyLatchJournal())
+            sensors: FakeSafetySensors(), latchJournal: FakeSafetyLatchJournal(), sessionLog: FakeSessionLog(),
+            openSessionJournal: FakeOpenSessionJournal())
     }
 }

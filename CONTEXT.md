@@ -63,7 +63,13 @@ One continuous stretch during which the lid is closed while the app is armed, en
 _Avoid_: session (unqualified), run
 
 **Lid-open summary**:
-The short account shown when the lid opens after a lid-closed session: how long it lasted, network gaps and switches, and the disarm reason if one occurred.
+The short account shown when the lid opens after a lid-closed session: how long it lasted, network gaps and switches, and the disarm reason if one occurred, with when the Mac was seen going to sleep after the disarm (or, if it wasn't, when the app disarmed). It describes only the latest lid-closed session of that lid closure, and only if that session lasted over a minute and wasn't a desk-mode session. It updates the "Last lid-closed session" menu line, and is posted as a notification when permission allows. A session the app stopped during says "the app stopped after" the last time the app was known to be running, and is shown in the menu only. A start-unknown session gets no summary. At launch, the menu line shows the session log's latest session that would get a summary.
+
+**Session log**:
+The record of the last 50 lid-closed sessions, each with its start, end, arming reason, disarm reason, battery used, peak thermal state and network events. Desk-mode sessions are recorded too, and so is a session the app stopped during (a crash, quit or restart): one dropped at launch ends at its open session's last journaling, and one resumed that ends before the launch pass has decided ends at that reading. Left out are start-unknown sessions, resumed from an open-session or arming journal that couldn't be read, since nothing true is known of them but that they ran, and a session with no open session journaled, when the launch finds the lid open or no arming in this boot.
+
+**Open session**:
+The lid-closed session in progress, journaled when it starts and whenever one of its fields changes, so a relaunch in the same boot carries its clocks on (ADR-0013).
 
 **Desk mode**:
 macOS's own closed-lid operation while on power with an external display, in which the Mac stays awake regardless of this app.

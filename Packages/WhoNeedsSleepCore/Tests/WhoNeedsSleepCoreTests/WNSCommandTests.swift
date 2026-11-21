@@ -135,6 +135,61 @@ struct WNSCommandTests {
                 """)
     }
 
+    @Test("status --json fills in the battery and the thermal state from the safety rules' readings, keeping every key")
+    func statusJSONBatteryAndThermal() throws {
+        let status = AppStatus(
+            state: .disarmed(.noBusyAgent), override: nil, lidClosed: true,
+            power: PowerReading(onAC: false, batteryPercent: 64), thermal: .fair)
+        let app = FakeApp(replying: .status(status))
+
+        let printed = try json(WNSCommandLine.run(["status", "--json"], endpoint: app).output)
+
+        #expect(printed.count == 13)
+        #expect(printed["battery"] as? [String: AnyHashable] == ["percent": 64, "onAC": false])
+        #expect(printed["thermal"] as? String == "fair")
+        #expect(printed["network"] is NSNull)
+    }
+
+    @Test("an unreadable battery or thermal state stays null in --json and unknown for a person")
+    func statusUnreadableReadings() throws {
+        let status = AppStatus(state: .disarmed(.powerUnreadable), override: nil, lidClosed: true, power: nil, thermal: nil)
+        let app = FakeApp(replying: .status(status))
+
+        let printed = try json(WNSCommandLine.run(["status", "--json"], endpoint: app).output)
+        let human = WNSCommandLine.run(["status"], endpoint: app).output
+
+        #expect(printed["battery"] is NSNull)
+        #expect(printed["thermal"] is NSNull)
+        #expect(human.contains("Battery: unknown\nThermal: unknown\nNetwork: unknown\n"))
+    }
+
+    @Test("status prints the battery's charge and power source, and the thermal state, for a person")
+    func statusHumanBatteryAndThermal() {
+        for (power, line) in [
+            (PowerReading(onAC: true, batteryPercent: 80), "Battery: 80%, on AC"),
+            (PowerReading(onAC: false, batteryPercent: 64), "Battery: 64%, on battery"),
+        ] {
+            let status = AppStatus(
+                state: .disarmed(.noBusyAgent), override: nil, lidClosed: false, power: power, thermal: .serious)
+
+            let output = WNSCommandLine.run(["status"], endpoint: FakeApp(replying: .status(status))).output
+
+            #expect(output.contains("Lid: open\n\(line)\nThermal: serious\nNetwork: unknown\n"), "\(line)")
+        }
+    }
+
+    @Test("the battery and thermal state survive the socket's JSON")
+    func batteryAndThermalRoundTrip() throws {
+        let status = AppStatus(
+            state: .armed(.agent(name: "Claude Code", pid: 48962)), override: nil, lidClosed: true,
+            power: PowerReading(onAC: false, batteryPercent: 64), thermal: .critical)
+
+        let data = try JSONEncoder().encode(CLIResponse.status(status))
+        let decoded = try JSONDecoder().decode(CLIResponse.self, from: data)
+
+        #expect(decoded == .status(status))
+    }
+
     @Test("status names what ends an agent's arming, the override behind it, and every warning")
     func statusHumanAgentArmed() {
         let app = FakeApp(

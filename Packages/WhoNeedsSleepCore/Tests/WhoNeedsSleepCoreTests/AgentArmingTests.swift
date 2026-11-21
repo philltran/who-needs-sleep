@@ -145,4 +145,27 @@ struct AgentArmingTests {
                 == .armed(.agent(name: "Claude Code", pid: 48962)))
         #expect(!calls.entries.contains("disarm"))
     }
+
+    @Test("each reading lists the other processes keeping the Mac awake, a watched agent's included, but not the app's own")
+    func alsoKeepingAwake() {
+        let ownPID: Int32 = 90001
+        let arming = AgentArming(
+            watched: WatchedAgent.defaults,
+            controller: ArmingController(lidGuard: FakeLidGuard(calls), keepAwake: FakeKeepAwake(calls), journal: journal),
+            watchdog: .healthy, bootTime: FakeBootTime(booted: Recorded.start - 86400), sensors: FakeSafetySensors(),
+            latchJournal: FakeSafetyLatchJournal(), sessionLog: FakeSessionLog(),
+            openSessionJournal: FakeOpenSessionJournal(), ownPID: ownPID)
+        let snapshot = SystemSnapshot(
+            processes: [Recorded.loginShell, Recorded.claudeCode, Recorded.caffeinate(parent: Recorded.claudeCode)],
+            assertions: [
+                PowerAssertion(pid: 36350, type: "PreventUserIdleSystemSleep"),
+                PowerAssertion(pid: ownPID, type: "PreventUserIdleSystemSleep"),
+            ])
+
+        arming.update(with: snapshot, at: Recorded.start)
+        #expect(arming.alsoKeepingAwake == [KeepAwakeHolder(pid: 36350, name: "caffeinate", agent: "Claude Code")])
+
+        arming.update(with: nil, at: Recorded.start + 2)
+        #expect(arming.alsoKeepingAwake == [])
+    }
 }

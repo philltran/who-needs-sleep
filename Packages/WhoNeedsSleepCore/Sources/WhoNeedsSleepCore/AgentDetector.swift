@@ -11,6 +11,28 @@ public struct BusyAgent: Sendable, Equatable {
     }
 }
 
+/// A process other than the app holding a keep-awake request, for the menu's
+/// "Also keeping the Mac awake".
+public struct KeepAwakeHolder: Sendable, Equatable, CustomStringConvertible {
+    public var pid: Int32
+    /// The executable's name, the watched agent's name when it's the agent
+    /// itself, or "process <pid>" when it isn't in the process list.
+    public var name: String
+    /// The watched agent that launched it, if one did.
+    public var agent: String?
+
+    public init(pid: Int32, name: String, agent: String? = nil) {
+        self.pid = pid
+        self.name = name
+        self.agent = agent
+    }
+
+    /// "caffeinate (Claude Code)".
+    public var description: String {
+        agent.map { "\(name) (\($0))" } ?? name
+    }
+}
+
 /// Turns system snapshots into the set of busy watched agents (ADR-0009).
 ///
 /// Stateful only to apply each agent's hold-off: it remembers when each agent
@@ -49,6 +71,26 @@ public struct AgentDetector: Sendable {
         // Agents that have exited are forgotten, so a reused pid starts fresh.
         lastActive = stillRunning
         return busy
+    }
+
+    /// Every process holding a keep-awake request except `ownPID`, once
+    /// each, sorted by name. Watched agents' requests are included.
+    public func otherKeepAwakeRequests(in snapshot: SystemSnapshot, excluding ownPID: Int32) -> [KeepAwakeHolder] {
+        let tree = ProcessTree(snapshot.processes)
+        let byPID = Dictionary(snapshot.processes.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
+        let holders = Set(snapshot.assertions.filter { $0.isKeepAwakeRequest && $0.pid != ownPID }.map(\.pid))
+        return holders.map { pid in
+            guard let process = byPID[pid] else { return KeepAwakeHolder(pid: pid, name: "process \(pid)") }
+            if let agent = watched.first(where: { $0.process.matches(process) }) {
+                return KeepAwakeHolder(pid: pid, name: agent.name)
+            }
+            let launchedBy = watched.first { agent in
+                snapshot.processes.contains { agent.process.matches($0) && tree.descendants(of: $0.pid).contains(pid) }
+            }
+            let name = URL(fileURLWithPath: process.executablePath).lastPathComponent
+            return KeepAwakeHolder(pid: pid, name: name.isEmpty ? "process \(pid)" : name, agent: launchedBy?.name)
+        }
+        .sorted { ($0.description.lowercased(), $0.pid) < ($1.description.lowercased(), $1.pid) }
     }
 
     private func runsToolCommand(_ signature: CommandSignature, agentPID: Int32, in tree: ProcessTree) -> Bool {

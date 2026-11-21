@@ -20,6 +20,10 @@ public struct AppStatus: Sendable, Equatable, Codable {
     /// The lid closed (or unknown), on AC, with an external display. A label
     /// only: it changes no arming decision.
     public var deskMode: Bool
+    /// The safety rules' last power reading; nil when it can't be read.
+    public var battery: Battery?
+    /// The safety rules' last thermal reading; nil when it can't be read.
+    public var thermal: ThermalLevel?
     /// True only once the app has confirmed the lid-sleep flag is clear.
     /// False while armed, after a clear that failed and is being retried,
     /// before the launch pass has run, and while the lid guard is
@@ -63,12 +67,24 @@ public struct AppStatus: Sendable, Equatable, Codable {
         case open, closed
     }
 
+    /// The internal battery's charge and the power source.
+    public struct Battery: Sendable, Equatable, Codable {
+        public var percent: Int
+        /// On AC whether or not it's charging.
+        public var onAC: Bool
+
+        public init(percent: Int, onAC: Bool) {
+            self.percent = percent
+            self.onAC = onAC
+        }
+    }
+
     /// `flagCleared` defaults to whether it's disarmed, and `indicator` to
     /// the plain look for `armed` and `agent`.
     public init(
         armed: Bool, reason: String, agent: Agent? = nil, override: Override? = nil, endsAt: Date? = nil,
-        lid: Lid? = nil, deskMode: Bool = false, flagCleared: Bool? = nil, warnings: [String] = [],
-        indicator: MenuBarIndicator.Look? = nil
+        lid: Lid? = nil, deskMode: Bool = false, battery: Battery? = nil, thermal: ThermalLevel? = nil,
+        flagCleared: Bool? = nil, warnings: [String] = [], indicator: MenuBarIndicator.Look? = nil
     ) {
         self.armed = armed
         self.reason = reason
@@ -77,6 +93,8 @@ public struct AppStatus: Sendable, Equatable, Codable {
         self.endsAt = endsAt
         self.lid = lid
         self.deskMode = deskMode
+        self.battery = battery
+        self.thermal = thermal
         self.flagCleared = flagCleared ?? !armed
         self.warnings = warnings
         self.indicator = indicator ?? (armed ? (agent == nil ? .manualOverride : .agentArmed) : .disarmed)
@@ -96,6 +114,8 @@ public struct AppStatus: Sendable, Equatable, Codable {
         endsAt = try container.decodeIfPresent(Date.self, forKey: .endsAt)
         lid = try container.decodeIfPresent(Lid.self, forKey: .lid)
         deskMode = try container.decodeIfPresent(Bool.self, forKey: .deskMode) ?? false
+        battery = try container.decodeIfPresent(Battery.self, forKey: .battery)
+        thermal = try container.decodeIfPresent(ThermalLevel.self, forKey: .thermal)
         flagCleared = try container.decode(Bool.self, forKey: .flagCleared)
         warnings = try container.decode([String].self, forKey: .warnings)
         indicator = try container.decode(MenuBarIndicator.Look.self, forKey: .indicator)
@@ -111,10 +131,9 @@ public struct AppStatus: Sendable, Equatable, Codable {
         try container.encode(endsAt, forKey: .endsAt)
         try container.encode(lid, forKey: .lid)
         try container.encode(deskMode, forKey: .deskMode)
-        // Built by later slices: battery (#15), thermal (#15) and
-        // network (#17).
-        try container.encodeNil(forKey: .battery)
-        try container.encodeNil(forKey: .thermal)
+        try container.encode(battery, forKey: .battery)
+        try container.encode(thermal, forKey: .thermal)
+        // Built by a later slice (#17).
         try container.encodeNil(forKey: .network)
         try container.encode(flagCleared, forKey: .flagCleared)
         try container.encode(warnings, forKey: .warnings)
@@ -124,13 +143,15 @@ public struct AppStatus: Sendable, Equatable, Codable {
 
 extension AppStatus {
     /// The status of an app whose arming path is in `state`, with `override`
-    /// while it still arms, the lid closed or not (nil when unreadable), and
-    /// whether it's in desk mode.
+    /// while it still arms, the lid closed or not (nil when unreadable),
+    /// whether it's in desk mode, and the safety rules' power and thermal
+    /// readings (nil when unreadable).
     /// `disarmFailed` is a clear that failed and is being retried. `starting`
     /// is a launch pass that hasn't finished. The other flags are the menu's
     /// warnings.
     public init(
-        state: Decision, override: ManualOverride?, lidClosed: Bool?, deskMode: Bool = false, disarmFailed: Bool = false,
+        state: Decision, override: ManualOverride?, lidClosed: Bool?, deskMode: Bool = false,
+        power: PowerReading? = nil, thermal: ThermalLevel? = nil, disarmFailed: Bool = false,
         guardFailure: GuardFailure? = nil, displayStayedOn: Bool = false, watchedAgentsUnreadable: Bool = false,
         starting: Bool = false
     ) {
@@ -141,6 +162,7 @@ extension AppStatus {
                 watchedAgentsUnreadable: watchedAgentsUnreadable)
         let lid = lidClosed.map { $0 ? Lid.closed : .open }
         let pending = override.map { Override(until: $0.end) }
+        let battery = power.map { Battery(percent: $0.batteryPercent, onAC: $0.onAC) }
         let flagCleared = Self.flagCleared(state: state, disarmFailed: disarmFailed, starting: starting)
         let indicator = MenuBarIndicator(
             state: state, disarmFailed: disarmFailed, guardFailure: guardFailure, displayStayedOn: displayStayedOn,
@@ -150,16 +172,17 @@ extension AppStatus {
         case .armed(.agent(let name, let pid)):
             self.init(
                 armed: true, reason: state.description, agent: Agent(name: name, pid: pid), override: pending, lid: lid,
-                deskMode: deskMode, flagCleared: flagCleared, warnings: warnings, indicator: indicator)
+                deskMode: deskMode, battery: battery, thermal: thermal, flagCleared: flagCleared, warnings: warnings,
+                indicator: indicator)
         case .armed(.manualOverride(let end)):
             self.init(
                 armed: true, reason: state.description, override: pending, endsAt: end, lid: lid,
-                deskMode: deskMode, flagCleared: flagCleared, warnings: warnings, indicator: indicator)
+                deskMode: deskMode, battery: battery, thermal: thermal, flagCleared: flagCleared, warnings: warnings,
+                indicator: indicator)
         case .disarmed(let reason):
             self.init(
                 armed: false, reason: reason.description, override: pending, lid: lid, deskMode: deskMode,
-                flagCleared: flagCleared,
-                warnings: warnings, indicator: indicator)
+                battery: battery, thermal: thermal, flagCleared: flagCleared, warnings: warnings, indicator: indicator)
         }
     }
 
@@ -195,8 +218,8 @@ extension AppStatus {
         }
         lines += [
             "Lid: \(lid?.rawValue ?? "unknown")",
-            "Battery: unknown",
-            "Thermal: unknown",
+            "Battery: \(battery.map { "\($0.percent)%, on \($0.onAC ? "AC" : "battery")" } ?? "unknown")",
+            "Thermal: \(thermal?.rawValue ?? "unknown")",
             "Network: unknown",
         ]
         lines += warnings.map { "Warning: \($0)" }

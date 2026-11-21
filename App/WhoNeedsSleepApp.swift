@@ -108,6 +108,18 @@ struct StatusMenu: View {
         if model.watchedAgentsUnreadable {
             Text("The watched-agent setting can't be read, so no agent is watched.")
         }
+        if let lastSession = model.lastSessionLine {
+            Divider()
+            Text(lastSession)
+        }
+        if !model.alsoKeepingAwake.isEmpty {
+            Divider()
+            Section("Also keeping the Mac awake") {
+                ForEach(model.alsoKeepingAwake, id: \.pid) { holder in
+                    Text(holder.description)
+                }
+            }
+        }
         Divider()
         Menu("Keep Awake Manually") {
             ForEach(StatusMenu.overrideHours, id: \.self) { hours in

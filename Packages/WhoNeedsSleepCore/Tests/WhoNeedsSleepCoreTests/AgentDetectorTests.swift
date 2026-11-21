@@ -350,4 +350,65 @@ struct AgentDetectorTests {
             detector.busyAgents(in: SystemSnapshot(processes: working, assertions: []), at: Recorded.start + 10)
                 == [BusyAgent(name: "Codex", pid: 81000)])
     }
+
+    // MARK: Also keeping the Mac awake
+
+    @Test("other processes' keep-awake requests are listed once per process, named by executable, without our own")
+    func otherRequests() {
+        let detector = AgentDetector(watched: WatchedAgent.defaults)
+        let ours = Recorded.process(90001, parent: 1, "/Applications/WhoNeedsSleep.app/Contents/MacOS/WhoNeedsSleep")
+        let snapshot = SystemSnapshot(
+            processes: [Recorded.loginShell, Recorded.claudeDesktop, Recorded.chatGPTDesktop, ours],
+            assertions: [
+                PowerAssertion(pid: 3793, type: "PreventUserIdleSystemSleep"),
+                PowerAssertion(pid: 3793, type: "PreventUserIdleDisplaySleep"),
+                PowerAssertion(pid: 72810, type: "BackgroundTask"),
+                PowerAssertion(pid: 90001, type: "PreventUserIdleSystemSleep"),
+            ])
+
+        let holders = detector.otherKeepAwakeRequests(in: snapshot, excluding: 90001)
+
+        #expect(holders == [KeepAwakeHolder(pid: 3793, name: "Claude")])
+        #expect(holders.map(\.description) == ["Claude"])
+    }
+
+    @Test("a request a watched agent launched is listed too, with the agent that launched it")
+    func agentsRequestListed() {
+        let detector = AgentDetector(watched: WatchedAgent.defaults)
+        let snapshot = SystemSnapshot(
+            processes: [Recorded.loginShell, Recorded.claudeCode, Recorded.caffeinate(parent: Recorded.claudeCode)],
+            assertions: [PowerAssertion(pid: 36350, type: "PreventUserIdleSystemSleep")])
+
+        let holders = detector.otherKeepAwakeRequests(in: snapshot, excluding: 90001)
+
+        #expect(holders == [KeepAwakeHolder(pid: 36350, name: "caffeinate", agent: "Claude Code")])
+        #expect(holders.map(\.description) == ["caffeinate (Claude Code)"])
+    }
+
+    @Test("a watched agent holding a request itself is named as the agent")
+    func agentItselfNamed() {
+        let detector = AgentDetector(watched: WatchedAgent.defaults)
+        let snapshot = SystemSnapshot(
+            processes: [Recorded.loginShell, Recorded.claudeCode],
+            assertions: [PowerAssertion(pid: 48962, type: "NoIdleSleepAssertion")])
+
+        #expect(
+            detector.otherKeepAwakeRequests(in: snapshot, excluding: 90001).map(\.description) == ["Claude Code"])
+    }
+
+    @Test("a holder missing from the process list is named by its pid, and the list is sorted by name")
+    func unknownHolder() {
+        let detector = AgentDetector(watched: WatchedAgent.defaults)
+        let snapshot = SystemSnapshot(
+            processes: [Recorded.loginShell, Recorded.claudeDesktop],
+            assertions: [
+                PowerAssertion(pid: 4242, type: "PreventSystemSleep"),
+                PowerAssertion(pid: 3793, type: "PreventUserIdleSystemSleep"),
+            ])
+
+        #expect(
+            detector.otherKeepAwakeRequests(in: snapshot, excluding: 90001).map(\.description) == [
+                "Claude", "process 4242",
+            ])
+    }
 }

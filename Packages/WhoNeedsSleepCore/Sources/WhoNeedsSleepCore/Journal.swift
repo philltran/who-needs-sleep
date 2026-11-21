@@ -12,12 +12,22 @@ public struct JournalEntry: Sendable, Equatable, Codable {
     /// The manual override that hasn't ended, even while a busy agent is the
     /// reason, so a relaunch after a crash can restore it.
     public var override: ManualOverride?
+    /// The lid-closed session the app is armed in, if any, as the safety
+    /// clocks had it. A re-arm after a fail-closed disarm mid-session has a
+    /// later `armedAt` than the session's start, so a relaunch with no open
+    /// session journaled resumes from the earlier of the two. Optional, so
+    /// older files still read.
+    public var sessionStart: Date?
 
-    public init(armedAt: Date, reason: ArmingReason, expectedEnd: Date? = nil, override: ManualOverride? = nil) {
+    public init(
+        armedAt: Date, reason: ArmingReason, expectedEnd: Date? = nil, override: ManualOverride? = nil,
+        sessionStart: Date? = nil
+    ) {
         self.armedAt = armedAt
         self.reason = reason
         self.expectedEnd = expectedEnd
         self.override = override
+        self.sessionStart = sessionStart
     }
 }
 

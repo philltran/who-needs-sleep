@@ -80,11 +80,14 @@ public final class ArmingController {
     }
 
     /// `override` is the manual override that hasn't ended, journaled even
-    /// while a busy agent is the reason.
-    public func apply(_ decision: Decision, override: ManualOverride? = nil, at now: Date) {
+    /// while a busy agent is the reason, and `sessionStart` the lid-closed
+    /// session's, journaled with it.
+    public func apply(
+        _ decision: Decision, override: ManualOverride? = nil, sessionStart: Date? = nil, at now: Date
+    ) {
         switch decision {
         case .armed(let reason):
-            arm(reason, override: override, at: now)
+            arm(reason, override: override, sessionStart: sessionStart, at: now)
         case .disarmed(let reason):
             disarm(reason)
         }
@@ -110,7 +113,10 @@ public final class ArmingController {
     /// `readJournalAtLaunch()`). Disarming here clears the flag
     /// unconditionally, in case an earlier run crashed while armed; clearing
     /// a flag that isn't set changes nothing.
-    public func launch(_ decision: Decision, override: ManualOverride? = nil, journal stale: LaunchJournal, at now: Date) {
+    public func launch(
+        _ decision: Decision, override: ManualOverride? = nil, sessionStart: Date? = nil, journal stale: LaunchJournal,
+        at now: Date
+    ) {
         // An earlier run may have left the flag set either way.
         flagMayBeSet = true
         journalMayExist = true
@@ -119,7 +125,7 @@ public final class ArmingController {
         switch LaunchReconciliation.decide(journal: stale, decision: decision, at: now) {
         case .arm(let reason, let since):
             armedSince = since
-            arm(reason, override: override, at: now)
+            arm(reason, override: override, sessionStart: sessionStart, at: now)
         case .disarm(let reason):
             disarm(reason)
         }
@@ -187,16 +193,20 @@ public final class ArmingController {
         disarm(.quit)
     }
 
-    private func arm(_ reason: ArmingReason, override: ManualOverride?, at now: Date) {
+    private func arm(_ reason: ArmingReason, override: ManualOverride?, sessionStart: Date?, at now: Date) {
         if case .armed = state {
-            // Already armed: the schedule re-applies, so only a new reason or
-            // override needs recording.
-            if state != .armed(reason) || override != journaled?.override, record(reason, override: override, at: now) {
+            // Already armed: the schedule re-applies, so only a new reason,
+            // override or lid-closed session needs recording. A session's
+            // start leaves the entry when it ends, so the next session isn't
+            // given it.
+            if state != .armed(reason) || override != journaled?.override || sessionStart != journaled?.sessionStart,
+                record(reason, override: override, sessionStart: sessionStart, at: now)
+            {
                 state = .armed(reason)
             }
             return
         }
-        guard record(reason, override: override, at: now) else { return }
+        guard record(reason, override: override, sessionStart: sessionStart, at: now) else { return }
         if !holdsRequest {
             guard keepAwake.acquire() else {
                 disarm(.keepAwakeRequestFailed)
@@ -219,8 +229,10 @@ public final class ArmingController {
 
     /// Writes the journal; if it can't, disarms (fail closed).
     @discardableResult
-    private func record(_ reason: ArmingReason, override: ManualOverride?, at now: Date) -> Bool {
-        let entry = JournalEntry(armedAt: armedSince ?? now, reason: reason, expectedEnd: reason.end, override: override)
+    private func record(_ reason: ArmingReason, override: ManualOverride?, sessionStart: Date?, at now: Date) -> Bool {
+        let entry = JournalEntry(
+            armedAt: armedSince ?? now, reason: reason, expectedEnd: reason.end, override: override,
+            sessionStart: sessionStart)
         do {
             try journal.write(entry)
         } catch {

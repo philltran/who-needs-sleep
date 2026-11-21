@@ -29,6 +29,14 @@ final class AppModel {
     private(set) var starting = true
     /// A "Turn On Watchdog" or "Turn On Watchdog Again" click is running.
     private(set) var turningWatchdogOn = false
+    /// The other processes keeping the Mac awake, at the last snapshot.
+    private(set) var alsoKeepingAwake: [KeepAwakeHolder] = []
+
+    /// The "Last lid-closed session" menu line, once a lid-open summary has
+    /// been shown.
+    var lastSessionLine: String? {
+        summaries.menuLine
+    }
 
     var indicator: MenuBarIndicator {
         MenuBarIndicator(
@@ -60,10 +68,19 @@ final class AppModel {
     @ObservationIgnored private var cliSocket: CLISocketServer?
     /// `stop()` has run, so no `wns` request may arm again.
     @ObservationIgnored private var stopped = false
+    @ObservationIgnored private let notifications: UserNotificationSummaries
+    @ObservationIgnored private let summaries: LidOpenSummaries
+
+    init() {
+        let notifications = UserNotificationSummaries()
+        self.notifications = notifications
+        summaries = LidOpenSummaries(notifications: notifications)
+    }
 
     func start() {
         guard arming == nil else { return }
         startCLISocket()
+        notifications.becomeDelegate()
 
         let lidGuard: any LidGuard
         do {
@@ -88,12 +105,16 @@ final class AppModel {
         watchdog = WatchdogMonitor(journalFound: journal.recordsArming())
         let controller = ArmingController(
             lidGuard: lidGuard, keepAwake: IOPMKeepAwakeRequest(name: "who-needs-sleep: armed"), journal: journal)
+        let sessionLog = FileSessionLog.standard()
         // Not healthy until the watchdog has been heard from (fail closed).
         let arming = AgentArming(
             watched: watched, controller: controller, watchdog: watchdogHealth, bootTime: SysctlBootTime(),
             sensors: LiveSafetySensors(display: PmsetDisplayPower(), defaults: UserDefaults.standard),
-            latchJournal: FileSafetyLatchJournal.standard())
+            latchJournal: FileSafetyLatchJournal.standard(), sessionLog: sessionLog,
+            openSessionJournal: FileOpenSessionJournal.standard())
         self.arming = arming
+        // After AgentArming, which records a session the app stopped during.
+        summaries.seed(from: sessionLog)
         if let latch = arming.latch {
             let held =
                 switch latch {
@@ -339,7 +360,10 @@ final class AppModel {
             Self.logger.error("can't read the lid state at will-sleep")
         }
         let previous = arming.controller.guardFailure
-        arming.controller.systemWillSleep(lidClosed: lidClosed, at: Date())
+        let now = Date()
+        arming.controller.systemWillSleep(lidClosed: lidClosed, at: now)
+        // When the Mac slept, for the lid-open summary.
+        arming.systemWillSleep(at: now)
         if let failure = arming.controller.guardFailure, failure != previous {
             Self.logger.error("guard failure: the Mac is sleeping while armed, lid \(String(describing: failure.lidState), privacy: .public) (\(failure.reason.description, privacy: .public))")
         }
@@ -383,6 +407,11 @@ final class AppModel {
         disarmFailed = controller.disarmFailed
         guardFailure = controller.guardFailure
         deskMode = arming.deskMode
+        if arming.alsoKeepingAwake != alsoKeepingAwake { alsoKeepingAwake = arming.alsoKeepingAwake }
+        if let summary = arming.takeLidOpenSummary() {
+            Self.logger.notice("lid-open summary: \(summary.menuLine, privacy: .public)")
+            Task { await summaries.show(summary) }
+        }
         if case .disarmed = controller.state {
             displayOff.disarmed()
         }
@@ -479,7 +508,8 @@ extension AppModel: CLIApp {
         publish()
         return AppStatus(
             state: state, override: override, lidClosed: ClamshellFlagLidGuard.readLidClosed(), deskMode: deskMode,
-            disarmFailed: disarmFailed, guardFailure: guardFailure, displayStayedOn: displayStayedOn,
+            power: arming?.lastReading?.power, thermal: arming?.lastReading?.thermal, disarmFailed: disarmFailed,
+            guardFailure: guardFailure, displayStayedOn: displayStayedOn,
             watchedAgentsUnreadable: watchedAgentsUnreadable, starting: starting)
     }
 }

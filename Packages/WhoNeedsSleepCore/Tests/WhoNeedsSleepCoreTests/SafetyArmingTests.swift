@@ -23,7 +23,8 @@ struct SafetyArmingTests {
         AgentArming(
             watched: WatchedAgent.defaults,
             controller: ArmingController(lidGuard: FakeLidGuard(calls), keepAwake: FakeKeepAwake(calls), journal: journal),
-            watchdog: .healthy, bootTime: FakeBootTime(booted: bootedAt), sensors: sensors, latchJournal: latchJournal)
+            watchdog: .healthy, bootTime: FakeBootTime(booted: bootedAt), sensors: sensors, latchJournal: latchJournal,
+            sessionLog: FakeSessionLog(), openSessionJournal: FakeOpenSessionJournal())
     }
 
     var working: SystemSnapshot {

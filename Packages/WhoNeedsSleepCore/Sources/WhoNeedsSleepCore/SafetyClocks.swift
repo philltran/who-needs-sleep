@@ -34,9 +34,9 @@ public struct SafetyReading: Sendable, Equatable {
 /// session, kept outside Policy so it stays stateless. Each reading is folded
 /// in, in order.
 ///
-/// Kept in memory only: after a relaunch mid-session, the session and its
-/// clocks start again from the relaunch (ADR-0013). #15's SessionLog is the
-/// place to carry the session's start across.
+/// The session's start, and what its battery cap and warm clock count from,
+/// are journaled as the open session, so a relaunch in the same boot resumes
+/// them (ADR-0013); the thermal debounce starts again.
 public struct SafetyClocks: Sendable, Equatable {
     /// Readings further apart than this mean the Mac slept in between, so
     /// the thermal debounce and the warm clock start again: #9's wake gap.
@@ -55,14 +55,39 @@ public struct SafetyClocks: Sendable, Equatable {
     /// Since when the Mac has been warm in a lid-closed session on battery.
     public private(set) var warmSince: Date?
     /// The last switch from power to battery that a reading showed.
-    private var switchedToBattery: Date?
+    public private(set) var switchedToBattery: Date?
     /// The last readable power source.
     private var lastOnAC: Bool?
     private var lastReading: Date?
+    /// The warm clock was resumed, and the first reading since decides
+    /// whether it carries on.
+    private var warmthResumed = false
 
     public init() {}
 
+    /// Carries on an earlier run's lid-closed session. The battery cap
+    /// counts from its start, or its last switch to battery, as before. The
+    /// warm clock carries on if the first reading is warm (fair or worse),
+    /// however long the relaunch took, so the hot bag can only fire sooner;
+    /// a nominal or unreadable first reading clears it.
+    public init(resuming session: ResumedSession) {
+        switch session {
+        case .known(let open):
+            sessionStart = open.start
+            sessionLeftDeskMode = open.leftDeskMode
+            switchedToBattery = open.switchedToBattery
+            warmSince = open.warmSince
+            warmthResumed = open.warmSince != nil
+        case .unknown(let earliestStart):
+            sessionStart = earliestStart
+        }
+    }
+
     public mutating func fold(_ reading: SafetyReading) {
+        if warmthResumed {
+            warmthResumed = false
+            if reading.thermal.map({ $0 < .fair }) ?? true { warmSince = nil }
+        }
         if let last = lastReading, reading.now.timeIntervalSince(last) > Self.readingGap {
             if thermalSeriousSince != nil { thermalSeriousSince = reading.now }
             // Only warm evidence since the gap counts: an unreadable or

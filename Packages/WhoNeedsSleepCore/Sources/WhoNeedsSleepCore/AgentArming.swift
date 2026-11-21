@@ -8,7 +8,9 @@ import os
 /// again on the last agent activity first, so an override that has ended
 /// disarms instead of setting the flag again, and Policy runs again whenever
 /// the guard's health changes, so an unhealthy guard disarms at once; a change
-/// in the watchdog's health, or the user's choice, does the same.
+/// in the watchdog's health, or the user's choice, does the same. Each safety
+/// reading also follows the lid-closed session, for the session log, the
+/// open-session journal and the lid-open summary.
 @MainActor
 public final class AgentArming {
     private nonisolated static let logger = Logger(subsystem: "dev.who-needs-sleep.app", category: "safety")
@@ -22,6 +24,11 @@ public final class AgentArming {
     /// Whether the last reading was in desk mode: a label, not an input to
     /// any decision.
     public private(set) var deskMode = false
+    /// The last safety reading, for `wns status`.
+    public private(set) var lastReading: SafetyReading?
+    /// The other processes holding keep-awake requests at the last snapshot,
+    /// watched agents' included; empty when it couldn't be read.
+    public private(set) var alsoKeepingAwake: [KeepAwakeHolder] = []
     private var detector: AgentDetector
     private var agents = AgentActivity.read([])
     private var watchdog: WatchdogHealth
@@ -37,11 +44,31 @@ public final class AgentArming {
     /// The latch that couldn't be journaled, retried at every reading while
     /// it holds, so a relaunch in the same boot still finds it.
     private var latchWritePending: SafetyLatch?
+    private var recorder: SessionRecorder
+    private let sessionLog: any SessionLog
+    private let openSessionJournal: any OpenSessionJournal
+    /// The open session couldn't be journaled, so it's retried at every
+    /// reading while the session lasts.
+    private var openSessionWritePending = false
+    /// The open-session journal couldn't be cleared, so it's retried at
+    /// every reading outside a session. One left behind can only resume an
+    /// older start, so the battery cap errs sooner.
+    private var openSessionClearPending = false
+    /// An earlier run's session is resumed, and the launch pass hasn't
+    /// decided yet. The app wasn't keeping itself armed meanwhile, which is
+    /// fail closed, so the session carries on until then.
+    private var resumingSession: Bool
+    private var lidOpenSummary: LidOpenSummary?
+    /// Left out of "Also keeping the Mac awake".
+    private let ownPID: Int32
 
-    /// Reads the journaled safety latch, so it holds from the first decision.
+    /// Reads the journaled safety latch, so it holds from the first decision,
+    /// and the open session, so its clocks carry on. A journaled session that
+    /// doesn't carry on is recorded as ended when the app stopped.
     public init(
         watched: [WatchedAgent], controller: ArmingController, watchdog: WatchdogHealth, bootTime: any BootTime,
-        sensors: any SafetySensors, latchJournal: any SafetyLatchJournal
+        sensors: any SafetySensors, latchJournal: any SafetyLatchJournal, sessionLog: any SessionLog,
+        openSessionJournal: any OpenSessionJournal, ownPID: Int32 = ProcessInfo.processInfo.processIdentifier
     ) {
         detector = AgentDetector(watched: watched)
         self.controller = controller
@@ -49,7 +76,17 @@ public final class AgentArming {
         self.bootTime = bootTime
         self.sensors = sensors
         self.latchJournal = latchJournal
-        latch = latchJournal.latchAtLaunch(bootedAt: bootTime.bootedAt())
+        self.sessionLog = sessionLog
+        self.openSessionJournal = openSessionJournal
+        self.ownPID = ownPID
+        let bootedAt = bootTime.bootedAt()
+        latch = latchJournal.latchAtLaunch(bootedAt: bootedAt)
+        let atLaunch = openSessionJournal.sessionAtLaunch(
+            bootedAt: bootedAt, lidClosed: sensors.lidClosed(), armingJournal: controller.readJournalAtLaunch())
+        let resumed = atLaunch.resumed
+        clocks = resumed.map(SafetyClocks.init(resuming:)) ?? SafetyClocks()
+        recorder = SessionRecorder(resuming: resumed)
+        resumingSession = resumed != nil
         // Removes a latch from an earlier boot.
         if latch == nil {
             do {
@@ -58,6 +95,31 @@ public final class AgentArming {
                 Self.logger.error("couldn't clear an old safety latch; retrying while the lid is open")
                 latchClearPending = true
             }
+        }
+        // A session from an earlier boot, or one the lid opened on, is
+        // recorded and cleared first, so a later relaunch can't record it
+        // again even if what follows can't be journaled.
+        if let dropped = atLaunch.dropped {
+            if !dropped.startUnknown {
+                record(
+                    LidClosedSession(
+                        start: dropped.start, end: dropped.savedAt, armingReason: dropped.armingReason,
+                        disarm: .appStopped(at: dropped.savedAt), batteryAtStart: dropped.batteryAtStart,
+                        batteryAtEnd: nil, peakThermal: dropped.peakThermal, deskMode: !dropped.leftDeskMode))
+            }
+            clearOpenSession()
+        }
+        // A start-unknown session is journaled with its bound now, retried
+        // at every reading if that fails, so a later relaunch resumes it too.
+        // A known one is journaled by the launch pass's first reading, which
+        // always changes a field of one resumed from the arming journal.
+        switch resumed {
+        case .known:
+            break
+        case .unknown:
+            if let open = recorder.open { journalOpenSession(open) }
+        case nil:
+            if atLaunch.dropped == nil { clearOpenSession() }
         }
     }
 
@@ -75,7 +137,10 @@ public final class AgentArming {
         if userDisarm == nil {
             override = activeOverride(at: now) ?? stale.unexpiredOverride(at: now, bootedAt: bootTime.bootedAt())
         }
-        controller.launch(decide(snapshot, at: now), override: activeOverride(at: now), journal: stale, at: now)
+        let decision = decide(snapshot, at: now)
+        controller.launch(
+            decision, override: activeOverride(at: now), sessionStart: clocks.sessionStart, journal: stale, at: now)
+        resumingSession = false
         settle(at: now)
         return controller.state
     }
@@ -177,7 +242,7 @@ public final class AgentArming {
 
     @discardableResult
     private func apply(_ decision: Decision, at now: Date) -> Decision {
-        controller.apply(decision, override: activeOverride(at: now), at: now)
+        controller.apply(decision, override: activeOverride(at: now), sessionStart: clocks.sessionStart, at: now)
         settle(at: now)
         return controller.state
     }
@@ -186,6 +251,8 @@ public final class AgentArming {
     /// holds off a busy agent behind the override, and an expired override is
     /// no longer the latest disarm reason.
     private func settle(at now: Date) {
+        // The session log says when the app disarmed, and why.
+        recorder.observe(controller.state, at: now)
         guard case .armed = controller.state else { return }
         if userDisarm != .suppressingAgents { userDisarm = nil }
         if activeOverride(at: now) == nil { override = nil }
@@ -193,6 +260,10 @@ public final class AgentArming {
 
     private func decide(_ snapshot: SystemSnapshot?, at now: Date) -> Decision {
         agents = if let snapshot { .read(detector.busyAgents(in: snapshot, at: now)) } else { .unreadable }
+        alsoKeepingAwake =
+            snapshot.map {
+                detector.otherKeepAwakeRequests(in: $0, excluding: ownPID)
+            } ?? []
         // The busy stretch the user disarmed in has ended.
         if userDisarm == .suppressingAgents, agents == .read([]) { userDisarm = .agentsAllowed }
         return policyDecision(at: now)
@@ -228,17 +299,105 @@ public final class AgentArming {
         // An unknown lid counts as closed; an unreadable display list isn't
         // desk mode.
         deskMode = lidClosed != false && power?.onAC == true && sensors.externalDisplayIsPresent() == true
-        let failClosed = if case .disarmed(let reason) = controller.state { reason.isFailure } else { false }
+        let failClosed =
+            if case .disarmed(let reason) = controller.state { reason.isFailure || resumingSession } else { false }
         let reading = SafetyReading(
             lidClosed: lidClosed, power: power, thermal: sensors.thermal(), deskMode: deskMode,
             armed: controller.state.isArmed, failClosed: failClosed, now: now)
         clocks.fold(reading)
+        lastReading = reading
+        recordSession(reading)
         if lidClosed == false {
             endLatch()
         } else if let pending = latchWritePending {
             journal(pending)
         }
         return reading
+    }
+
+    /// The lid-open summary due since the last call, if any.
+    public func takeLidOpenSummary() -> LidOpenSummary? {
+        defer { lidOpenSummary = nil }
+        return lidOpenSummary
+    }
+
+    /// macOS is going to sleep: the first sleep after a disarm is when the
+    /// Mac slept, for the lid-open summary and the session log.
+    public func systemWillSleep(at now: Date) {
+        _ = perform(recorder.systemWillSleep(at: now))
+    }
+
+    /// Journals, records and summarises the lid-closed session after a
+    /// reading, and retries a journal write or clear that failed.
+    private func recordSession(_ reading: SafetyReading) {
+        let journaled = perform(recorder.fold(reading, clocks: clocks, state: controller.state))
+        if openSessionWritePending, !journaled, let open = recorder.open {
+            journalOpenSession(open)
+        } else if openSessionClearPending, clocks.sessionStart == nil {
+            clearOpenSession()
+        }
+    }
+
+    /// Returns whether the open session was journaled.
+    private func perform(_ effects: [SessionRecorder.Effect]) -> Bool {
+        var journaled = false
+        // A record the log declines (the app having stopped, after a
+        // complete record of the same session) gets no summary either, so
+        // the menu line stays the complete one.
+        var declined: Set<Date> = []
+        for effect in effects {
+            switch effect {
+            case .journal(let session):
+                journalOpenSession(session)
+                journaled = true
+            case .clearJournal:
+                openSessionWritePending = false
+                clearOpenSession()
+            case .record(let session):
+                if !record(session) { declined.insert(session.start) }
+            case .summary(let summary):
+                if !declined.contains(summary.session.start) { lidOpenSummary = summary }
+            }
+        }
+        return journaled
+    }
+
+    /// False when the log declines it. One that couldn't be written still
+    /// counts as kept, for its summary.
+    @discardableResult
+    private func record(_ session: LidClosedSession) -> Bool {
+        do {
+            return try sessionLog.record(session)
+        } catch {
+            Self.logger.error("couldn't add the lid-closed session to the session log")
+            return true
+        }
+    }
+
+    private func journalOpenSession(_ session: OpenSession) {
+        do {
+            try openSessionJournal.write(session)
+            openSessionWritePending = false
+            openSessionClearPending = false
+        } catch {
+            // Once per failure, not at every retry.
+            if !openSessionWritePending {
+                Self.logger.error("couldn't journal the lid-closed session; retrying while it lasts")
+            }
+            openSessionWritePending = true
+        }
+    }
+
+    private func clearOpenSession() {
+        do {
+            try openSessionJournal.clear()
+            openSessionClearPending = false
+        } catch {
+            if !openSessionClearPending {
+                Self.logger.error("couldn't clear the journaled lid-closed session; retrying")
+            }
+            openSessionClearPending = true
+        }
     }
 
     /// Holds even when it can't be journaled (fail closed).
