@@ -112,6 +112,9 @@ _Avoid_: false armed, slept while armed
 Something the user should see before closing the lid: the app can't do its job (a disarm reason that is a failure, an unhealthy watchdog, an unreadable watched-agent setting), or the lid may not behave as expected (a failed flag clear, a guard failure, a display that won't turn off). It comes in two kinds, chosen by whether the lid-sleep flag is confirmed cleared: a **warning (lid will sleep)** and a **warning (lid may not sleep)**. Whatever is unknown counts as "may not sleep" (ADR-0012).
 _Avoid_: error, alert (macOS alerts are a different thing)
 
+**Warning episode**:
+One continuous stretch during which the menu-bar icon shows a warning, of either kind. Its start is posted as a notification when permission allows. So is a change of kind, but only when the warnings themselves differ from those last notified: a standing warning whose kind flips only because the app armed or disarmed stays silent. Leaving the warnings ends it, so the next warning notifies again, however soon. Starting up records nothing, so an episode begins at the launch pass's result. It isn't remembered across a relaunch, so a warning still showing then notifies once again.
+
 ### Recovery
 
 **Watchdog**:

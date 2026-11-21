@@ -83,6 +83,8 @@ macOS's power management resets the flag on its own at some power, wake and disp
   - the app can't read which agents are running, the battery or power source, the thermal state or the safety settings;
   - the app can't read its record that a safety rule fired with the lid closed, so it won't arm until you open the lid;
   - the app disarmed, or couldn't arm, because something failed: it couldn't set or keep the lid-sleep flag, couldn't write its journal, couldn't create its keep-awake request, or couldn't reach macOS power management. The menu names which.
+
+  A warning is also posted as a notification when permission allows, so you see it even when the icon is hidden behind the notch. So is a change of its kind, between "closing the lid sleeps the Mac" and "may not sleep the Mac", when the warnings themselves changed too.
 - **You stay in control.** **Disarm** is in the menu whenever the app is armed or an override is set, **Quit who-needs-sleep** always is, and `wns disarm` works from a terminal.
 
 ### Planned
@@ -91,7 +93,6 @@ Not built yet:
 
 - **Hotspot failover** onto your phone's hotspot when Wi‑Fi drops during a lid-closed session ([#17](https://github.com/philltran/who-needs-sleep/issues/17)), and **switch-back** to a known network ([#18](https://github.com/philltran/who-needs-sleep/issues/18)).
 - **First-run screen, Settings window, Permissions and start at login** ([#19](https://github.com/philltran/who-needs-sleep/issues/19)).
-- **A notification when a warning starts** ([#27](https://github.com/philltran/who-needs-sleep/issues/27)).
 
 ## Requirements
 

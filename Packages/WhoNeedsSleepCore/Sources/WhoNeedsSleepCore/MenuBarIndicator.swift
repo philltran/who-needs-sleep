@@ -31,6 +31,13 @@ public struct MenuBarIndicator: Sendable, Equatable {
     /// that's what the warning outranks. Nil with no warning, when the first
     /// line already says it.
     public let stateLine: String?
+    /// The warning half of the menu's first line, such as "Warning, the
+    /// lid-sleep flag may still be set (+1 more)." Nil with no warning.
+    let warningLine: String?
+    /// The launch pass hasn't finished.
+    let starting: Bool
+    /// The warnings that apply, first the one the sentence names.
+    let warnings: [String]
 
     /// The sentence without the app-name prefix, for the menu's first line.
     public var menuLine: String {
@@ -51,6 +58,7 @@ public struct MenuBarIndicator: Sendable, Equatable {
         // first, as it's why the lid may not sleep (the maintainer's call in
         // #24). Then the disarm reason: it's the one warning with no menu
         // line of its own.
+        self.starting = starting
         var causes: [String] = []
         var warnings: [String] = []
         if case .disarmed(let reason) = state, reason.isFailure {
@@ -61,6 +69,7 @@ public struct MenuBarIndicator: Sendable, Equatable {
         warnings += Self.listedWarnings(
             guardFailure: guardFailure, displayStayedOn: displayStayedOn,
             watchedAgentsUnreadable: watchedAgentsUnreadable)
+        self.warnings = warnings
 
         let plainLook: Look
         let plain: String
@@ -85,12 +94,14 @@ public struct MenuBarIndicator: Sendable, Equatable {
             let flagCleared = AppStatus.flagCleared(state: state, disarmFailed: disarmFailed, starting: starting)
             look = flagCleared ? .warningWillSleep : .warningMayNotSleep
             let more = warnings.count > 1 ? " (+\(warnings.count - 1) more)" : ""
-            sentence = "\(Self.prefix)warning, \(first)\(more). \(look.lid)"
+            sentence = "\(Self.prefix)warning, \(first)\(more). \(look.lid)."
+            warningLine = "Warning, \(first)\(more)."
             stateLine = starting ? "Still starting up." : plain.prefix(1).uppercased() + plain.dropFirst() + "."
         } else {
             look = plainLook
-            sentence = "\(Self.prefix)\(plain). \(look.lid)"
+            sentence = "\(Self.prefix)\(plain). \(look.lid)."
             stateLine = nil
+            warningLine = nil
         }
     }
 
@@ -112,13 +123,13 @@ public struct MenuBarIndicator: Sendable, Equatable {
 }
 
 extension MenuBarIndicator.Look {
-    /// What closing the lid will do.
-    fileprivate var lid: String {
+    /// What closing the lid will do, with no full stop.
+    var lid: String {
         switch self {
-        case .agentArmed, .manualOverride: "Closing the lid won't sleep the Mac."
-        case .disarmed, .warningWillSleep: "Closing the lid sleeps the Mac."
-        case .starting: "Whether closing the lid sleeps the Mac isn't confirmed yet."
-        case .warningMayNotSleep: "Closing the lid may not sleep the Mac."
+        case .agentArmed, .manualOverride: "Closing the lid won't sleep the Mac"
+        case .disarmed, .warningWillSleep: "Closing the lid sleeps the Mac"
+        case .starting: "Whether closing the lid sleeps the Mac isn't confirmed yet"
+        case .warningMayNotSleep: "Closing the lid may not sleep the Mac"
         }
     }
 }

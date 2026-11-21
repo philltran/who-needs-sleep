@@ -78,8 +78,9 @@ extension SafetyRule {
     }
 }
 
-/// Where lid-open summaries are posted: macOS notifications, behind a thin
-/// adapter.
+/// Where lid-open summaries and warnings are posted: macOS notifications,
+/// behind a thin adapter. They share one permission, asked for the first
+/// time either would be shown.
 public protocol SummaryNotifications: Sendable {
     /// Asks for permission to notify; macOS asks the user only the first
     /// time. False when it's denied.
@@ -88,9 +89,9 @@ public protocol SummaryNotifications: Sendable {
 }
 
 /// Shows each lid-open summary: the "Last lid-closed session" menu line,
-/// then a notification if permission allows. Permission is asked for the
-/// first time a summary is shown, and the menu line doesn't wait for it or
-/// depend on it.
+/// then a notification if permission allows. Permission is asked the first
+/// time a notification would be shown, summary or warning, and the menu line
+/// doesn't wait for it or depend on it.
 @MainActor
 @Observable
 public final class LidOpenSummaries {

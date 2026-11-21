@@ -3,13 +3,14 @@ import os
 import UserNotifications
 import WhoNeedsSleepCore
 
-/// Lid-open summaries as macOS notifications. A thin adapter, not
-/// unit-tested: the decisions are in `LidOpenSummaries`.
+/// Lid-open summaries and warnings as macOS notifications. A thin adapter,
+/// not unit-tested: the decisions are in `LidOpenSummaries` and
+/// `WarningEpisode`.
 final class UserNotificationSummaries: NSObject, SummaryNotifications, UNUserNotificationCenterDelegate {
     private static let logger = Logger(subsystem: "dev.who-needs-sleep.app", category: "sessions")
 
-    /// Shows summaries as banners even while the menu is open, when the app
-    /// counts as frontmost.
+    /// Shows notifications as banners even while the menu is open, when the
+    /// app counts as frontmost.
     func becomeDelegate() {
         UNUserNotificationCenter.current().delegate = self
     }
@@ -33,7 +34,7 @@ final class UserNotificationSummaries: NSObject, SummaryNotifications, UNUserNot
         do {
             try await UNUserNotificationCenter.current().add(request)
         } catch {
-            Self.logger.error("couldn't post the lid-open summary: \(String(describing: error), privacy: .public)")
+            Self.logger.error("couldn't post a notification: \(String(describing: error), privacy: .public)")
         }
     }
 
