@@ -74,9 +74,6 @@ final class AppModel {
     @ObservationIgnored private let notifications: UserNotificationSummaries
     @ObservationIgnored private let summaries: LidOpenSummaries
     @ObservationIgnored private var warningEpisode = WarningEpisode()
-    /// The last warning notification still being posted, so the next waits
-    /// for it and they arrive in order.
-    @ObservationIgnored private var warningNotice: Task<Void, Never>?
     /// Read by the History window and `wns log` even when the app can't arm.
     @ObservationIgnored private let sessionLog = FileSessionLog.standard()
 
@@ -438,20 +435,16 @@ final class AppModel {
     }
 
     /// Posts a notification when the warning episode says to, with the
-    /// lid-open summaries' permission. When that's denied, the menu still
-    /// shows the warning.
+    /// lid-open summaries' permission. The prompt can wait on the user, so
+    /// the episode decides afterwards what's still due, in the current
+    /// warning's words. When permission is denied, the menu still shows the
+    /// warning.
     private func notifyIfWarningEpisodeChanged() {
-        let kind = indicator.look
-        guard let notification = warningEpisode.update(to: indicator) else { return }
-        Self.logger.notice("warning notification: \(notification.body, privacy: .public)")
-        let previous = warningNotice
-        warningNotice = Task { [weak self, notifications] in
-            await previous?.value
-            guard await notifications.requestPermission() else { return }
-            // The permission prompt can wait on the user; a warning that has
-            // since cleared or changed kind isn't worth posting.
-            guard self?.indicator.look == kind else { return }
-            await notifications.post(title: notification.title, body: notification.body)
+        guard let decided = warningEpisode.update(to: indicator) else { return }
+        Self.logger.notice("warning notification: \(decided.body, privacy: .public)")
+        Task { [weak self, notifications] in
+            guard await notifications.requestPermission(), let due = self?.warningEpisode.takeDue() else { return }
+            await notifications.post(title: due.title, body: due.body)
         }
     }
 

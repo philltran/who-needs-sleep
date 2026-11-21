@@ -3,9 +3,10 @@ import Testing
 import WhoNeedsSleepCore
 
 /// The episode rule for warning notifications: notify on entering a warning,
-/// and again on a change of kind that comes with a change of warnings, and
-/// otherwise stay silent until the indicator leaves the warnings. Starting
-/// up records nothing.
+/// and again on a change of kind from the previous look that comes with a
+/// change of warnings, and otherwise stay silent until the indicator leaves
+/// the warnings. Starting up records nothing. A notification waiting on
+/// permission is taken afterwards, once, in the current words.
 @Suite("Warning episodes")
 struct WarningEpisodeTests {
     let claudeCode = ArmingReason.agent(name: "Claude Code", pid: 48962)
@@ -196,5 +197,169 @@ struct WarningEpisodeTests {
         let notification = try #require(posted)
 
         #expect("\(notification.body) \(notification.title)." == warning.menuLine)
+    }
+
+    @Test("a change of kind is measured from the previous look, so a new warning after a silent flip back notifies")
+    func kindChangeAfterSilentFlipNotifies() {
+        var episode = WarningEpisode()
+        #expect(episode.update(to: MenuBarIndicator(state: .disarmed(.noBusyAgent), watchedAgentsUnreadable: true)) != nil)
+        #expect(
+            episode.update(to: MenuBarIndicator(state: .armed(.manualOverride(until: nil)), watchedAgentsUnreadable: true))
+                == nil)
+
+        #expect(
+            episode.update(
+                to: MenuBarIndicator(state: .disarmed(.watchdogUnhealthy(.notResponding)), watchedAgentsUnreadable: true))
+                == WarningNotification(
+                    title: "Closing the lid sleeps the Mac", body: "Warning, the watchdog isn't responding (+1 more)."))
+    }
+
+    @Test("after a silent flip, gaining or losing a warning of the look's own kind stays silent")
+    func sameKindAfterSilentFlipIsSilent() {
+        var gained = WarningEpisode()
+        #expect(gained.update(to: MenuBarIndicator(state: .disarmed(.noBusyAgent), guardFailure: guardFailure)) != nil)
+        #expect(gained.update(to: MenuBarIndicator(state: .armed(claudeCode), guardFailure: guardFailure)) == nil)
+        #expect(
+            gained.update(to: MenuBarIndicator(state: .armed(claudeCode), guardFailure: guardFailure, displayStayedOn: true))
+                == nil)
+
+        var dismissed = WarningEpisode()
+        let override = Decision.armed(.manualOverride(until: nil))
+        #expect(
+            dismissed.update(
+                to: MenuBarIndicator(
+                    state: .disarmed(.noBusyAgent), guardFailure: guardFailure, watchedAgentsUnreadable: true))
+                != nil)
+        #expect(
+            dismissed.update(to: MenuBarIndicator(state: override, guardFailure: guardFailure, watchedAgentsUnreadable: true))
+                == nil)
+        #expect(dismissed.update(to: MenuBarIndicator(state: override, watchedAgentsUnreadable: true)) == nil)
+    }
+
+    @Test("a guard failure re-worded by a time-zone change is the same warning, so an arming flip stays silent")
+    func rewordedWarningIsTheSame() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try #require(TimeZone(identifier: "UTC"))
+        var tokyo = utc
+        tokyo.timeZone = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        let before = MenuBarIndicator(state: .disarmed(.noBusyAgent), guardFailure: guardFailure, calendar: utc)
+        let after = MenuBarIndicator(state: .armed(claudeCode), guardFailure: guardFailure, calendar: tokyo)
+        #expect(before.menuLine.contains("slept at 08:00"))
+        #expect(after.menuLine.contains("slept at 17:00"))
+
+        var episode = WarningEpisode()
+        #expect(episode.update(to: before) != nil)
+
+        #expect(episode.update(to: after) == nil)
+    }
+
+    @Test("a notification due while permission is asked survives a silent kind flip, and is taken once in the current words")
+    func dueSurvivesSilentFlip() {
+        var episode = WarningEpisode()
+        let failure = "guard failure: the Mac slept at \(guardFailure.sleptAt.clockTime) while armed with the lid closed"
+        #expect(episode.update(to: MenuBarIndicator(state: .disarmed(.noBusyAgent), guardFailure: guardFailure)) != nil)
+        #expect(episode.update(to: MenuBarIndicator(state: .armed(claudeCode), guardFailure: guardFailure)) == nil)
+
+        #expect(
+            episode.takeDue()
+                == WarningNotification(title: "Closing the lid may not sleep the Mac", body: "Warning, \(failure)."))
+        #expect(episode.takeDue() == nil)
+    }
+
+    @Test("nothing is due for an episode that ended while permission was asked")
+    func endedEpisodeIsNotDue() {
+        var episode = WarningEpisode()
+        #expect(episode.update(to: mayNotSleep) != nil)
+        #expect(episode.update(to: disarmed) == nil)
+
+        #expect(episode.takeDue() == nil)
+    }
+
+    @Test("notifications queued behind one permission prompt deliver only the current episode's, once")
+    func queuedDeliversLatestOnce() {
+        var episode = WarningEpisode()
+        #expect(episode.update(to: mayNotSleep) != nil)
+        #expect(episode.update(to: disarmed) == nil)
+        #expect(episode.update(to: willSleep) != nil)
+        #expect(
+            episode.update(to: MenuBarIndicator(state: .disarmed(.watchdogUnhealthy(.notResponding)), disarmFailed: true))
+                != nil)
+
+        #expect(
+            episode.takeDue()
+                == WarningNotification(
+                    title: "Closing the lid may not sleep the Mac",
+                    body: "Warning, the lid-sleep flag may still be set (+1 more)."))
+        #expect(episode.takeDue() == nil)
+    }
+
+    @Test("once taken, a notification isn't due again, and a silent flip doesn't make it due")
+    func takenIsNotDueAgain() {
+        var episode = WarningEpisode()
+        #expect(episode.update(to: MenuBarIndicator(state: .disarmed(.noBusyAgent), guardFailure: guardFailure)) != nil)
+        #expect(episode.takeDue() != nil)
+
+        #expect(episode.update(to: MenuBarIndicator(state: .armed(claudeCode), guardFailure: guardFailure)) == nil)
+
+        #expect(episode.takeDue() == nil)
+    }
+
+    @Test("what's taken after a delayed permission is what was notified, so an arming flip afterwards stays silent")
+    func takenWarningsAreTheBaseline() {
+        var episode = WarningEpisode()
+        let failure = "guard failure: the Mac slept at \(guardFailure.sleptAt.clockTime) while armed with the lid closed"
+        #expect(episode.update(to: MenuBarIndicator(state: .disarmed(.noBusyAgent), guardFailure: guardFailure)) != nil)
+        #expect(
+            episode.update(
+                to: MenuBarIndicator(state: .disarmed(.noBusyAgent), guardFailure: guardFailure, displayStayedOn: true))
+                == nil)
+        #expect(
+            episode.takeDue()
+                == WarningNotification(title: "Closing the lid sleeps the Mac", body: "Warning, \(failure) (+1 more)."))
+
+        #expect(
+            episode.update(to: MenuBarIndicator(state: .armed(claudeCode), guardFailure: guardFailure, displayStayedOn: true))
+                == nil)
+    }
+
+    @Test("a change of kind after a notification was taken makes the next one due")
+    func laterChangeIsDue() {
+        var episode = WarningEpisode()
+        #expect(episode.update(to: willSleep) != nil)
+        #expect(episode.takeDue() != nil)
+
+        #expect(
+            episode.update(to: MenuBarIndicator(state: .disarmed(.watchdogUnhealthy(.notResponding)), disarmFailed: true))
+                != nil)
+
+        #expect(
+            episode.takeDue()
+                == WarningNotification(
+                    title: "Closing the lid may not sleep the Mac",
+                    body: "Warning, the lid-sleep flag may still be set (+1 more)."))
+    }
+
+    @Test("a change of kind that swaps one warning for another notifies")
+    func swappedWarningNotifies() {
+        var episode = WarningEpisode()
+        #expect(episode.update(to: MenuBarIndicator(state: .disarmed(.noBusyAgent), watchedAgentsUnreadable: true)) != nil)
+
+        #expect(
+            episode.update(to: MenuBarIndicator(state: .armed(claudeCode), displayStayedOn: true))
+                == WarningNotification(
+                    title: "Closing the lid may not sleep the Mac",
+                    body: "Warning, the display couldn't be turned off with the lid closed."))
+    }
+
+    @Test("a warning at launch whose settled kind matches its kind while starting notifies once, after the launch pass")
+    func launchWarningOfSameKindNotifies() {
+        var episode = WarningEpisode()
+        #expect(episode.update(to: MenuBarIndicator(state: .disarmed(.noBusyAgent), disarmFailed: true, starting: true)) == nil)
+
+        #expect(
+            episode.update(to: mayNotSleep)
+                == WarningNotification(
+                    title: "Closing the lid may not sleep the Mac", body: "Warning, the lid-sleep flag may still be set."))
+        #expect(episode.update(to: mayNotSleep) == nil)
     }
 }

@@ -84,7 +84,7 @@ macOS's power management resets the flag on its own at some power, wake and disp
   - the app can't read its record that a safety rule fired with the lid closed, so it won't arm until you open the lid;
   - the app disarmed, or couldn't arm, because something failed: it couldn't set or keep the lid-sleep flag, couldn't write its journal, couldn't create its keep-awake request, or couldn't reach macOS power management. The menu names which.
 
-  A warning is also posted as a notification when permission allows, so you see it even when the icon is hidden behind the notch. So is a change of its kind, between "closing the lid sleeps the Mac" and "may not sleep the Mac", when the warnings themselves changed too.
+  A warning is also posted as a notification when permission allows, so you see it even when the icon is hidden behind the notch. So is a change of its kind, between "closing the lid sleeps the Mac" and "may not sleep the Mac", when the warnings differ from those last notified.
 - **You stay in control.** **Disarm** is in the menu whenever the app is armed or an override is set, **Quit who-needs-sleep** always is, and `wns disarm` works from a terminal.
 
 ### Planned

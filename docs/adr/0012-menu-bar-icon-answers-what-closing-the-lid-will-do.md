@@ -8,6 +8,8 @@ The spec (#1, story 44) asks for a four-state icon, so the user can tell at a gl
 
 Detail settled in #24 (2026-11-16, the maintainer's decision): the sentence names first the warning that sets its kind. With the flag not confirmed cleared because of a warning (a failed flag clear, or a disarm because the app can't reach macOS power management), that warning comes first. Otherwise the order is a failure disarm reason, a failed flag clear, a guard failure, a display that stayed on, then an unreadable watched-agent setting. The disarm reason leads the rest because it's the one warning without a menu line of its own. When "may not sleep" comes from being armed or starting up, there's no warning to name it: while a warning takes the menu's first line, a second line gives the plain state ("Armed, Claude Code is busy.", "Still starting up.").
 
+Built in #27 (2026-11-21): a warning is posted as a notification, once per warning episode (CONTEXT.md). Entering a warning notifies. After that, the episode notifies only when the kind differs from the previous look's and the warnings differ from those it last notified, so a standing warning whose kind flips only because the app armed or disarmed stays silent. Warnings are compared by what they are, not their words, which can follow the time zone. Starting up notifies nothing and records nothing. A notification waiting on the permission prompt is posted afterwards in the current warning's words, once, which then count as those last notified, and not at all if its episode ended. A warning flapping behind a standing one notifies each time it changes the kind (no debounce). The looks, the sentence and `indicator` are unchanged.
+
 ## Decision
 
 - **Six looks, one question.** Each look says what closing the lid will do, and whether to look at the menu first:
@@ -39,7 +41,7 @@ Detail settled in #24 (2026-11-16, the maintainer's decision): the sentence name
   When more than one warning applies, it names the first and adds "(+N more)".
 - **Shape only: static and monochrome.** The glyphs are template images, so they follow light, dark and tinted menu bars. There's no colour, no animation and no pulse. With the lid closed nobody sees the menu bar, and animating the status item's layer is linked to items disappearing on macOS 26 (`docs/research/sleepless.md`). Dimming is the only effect.
 - **A fixed canvas.** Every glyph is drawn on the same 16×16 canvas, so a change of state never changes the status item's width or shifts its neighbours behind the notch.
-- **No notch detection.** The app doesn't try to tell whether its item is hidden. A follow-up blocked by #15 notifies on entering either warning, once per warning, using #15's notification permission.
+- **No notch detection.** The app doesn't try to tell whether its item is hidden. Instead, a warning is posted as a notification, using #15's notification permission (built in #27, above).
 
 ## Consequences
 

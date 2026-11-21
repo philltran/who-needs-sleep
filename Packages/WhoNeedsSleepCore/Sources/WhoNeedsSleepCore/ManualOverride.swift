@@ -32,7 +32,11 @@ extension Date {
     /// The 24-hour local time, such as "14:32", used in arming and disarm
     /// reasons and the menu.
     public var clockTime: String {
-        let time = Calendar.current.dateComponents([.hour, .minute], from: self)
+        clockTime(in: .current)
+    }
+
+    func clockTime(in calendar: Calendar) -> String {
+        let time = calendar.dateComponents([.hour, .minute], from: self)
         return String(format: "%02d:%02d", time.hour ?? 0, time.minute ?? 0)
     }
 }

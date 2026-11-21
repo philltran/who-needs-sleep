@@ -1,3 +1,5 @@
+import Foundation
+
 /// The menu-bar icon: what closing the lid will do, at a glance (ADR-0012).
 /// It takes the inputs `AppStatus` takes, so the icon and `wns status` can't
 /// disagree.
@@ -37,7 +39,33 @@ public struct MenuBarIndicator: Sendable, Equatable {
     /// The launch pass hasn't finished.
     let starting: Bool
     /// The warnings that apply, first the one the sentence names.
-    let warnings: [String]
+    let warnings: [Warning]
+
+    /// A warning by what it is, not by its words: a guard failure's clock
+    /// time follows the time zone.
+    enum Warning: Sendable, Equatable {
+        case disarmReason(DisarmReason)
+        case flagMayBeSet
+        case guardFailure(GuardFailure)
+        case displayStayedOn
+        case watchedAgentsUnreadable
+
+        func text(in calendar: Calendar) -> String {
+            switch self {
+            case .disarmReason(let reason):
+                return reason.description
+            case .flagMayBeSet:
+                return "the lid-sleep flag may still be set"
+            case .guardFailure(let failure):
+                let lid = failure.lidState == .closed ? "with the lid closed" : "(lid state unknown)"
+                return "guard failure: the Mac slept at \(failure.sleptAt.clockTime(in: calendar)) while armed \(lid)"
+            case .displayStayedOn:
+                return "the display couldn't be turned off with the lid closed"
+            case .watchedAgentsUnreadable:
+                return "the watched-agent setting can't be read, so no agent is watched"
+            }
+        }
+    }
 
     /// The sentence without the app-name prefix, for the menu's first line.
     public var menuLine: String {
@@ -49,24 +77,26 @@ public struct MenuBarIndicator: Sendable, Equatable {
 
     /// `disarmFailed` is a clear that failed and is being retried. `starting`
     /// is a launch pass that hasn't finished. The other flags are the menu's
-    /// warnings.
+    /// warnings. `calendar` gives a guard failure's clock time; the app
+    /// always passes the current one, as `listedWarnings` and so `wns status`
+    /// use, so the two can't disagree.
     public init(
         state: Decision, disarmFailed: Bool = false, guardFailure: GuardFailure? = nil, displayStayedOn: Bool = false,
-        watchedAgentsUnreadable: Bool = false, starting: Bool = false
+        watchedAgentsUnreadable: Bool = false, starting: Bool = false, calendar: Calendar = .current
     ) {
         // A warning that keeps the flag from being confirmed cleared comes
         // first, as it's why the lid may not sleep (the maintainer's call in
         // #24). Then the disarm reason: it's the one warning with no menu
         // line of its own.
         self.starting = starting
-        var causes: [String] = []
-        var warnings: [String] = []
+        var causes: [Warning] = []
+        var warnings: [Warning] = []
         if case .disarmed(let reason) = state, reason.isFailure {
-            if reason == .lidGuardUnavailable { causes.append(reason.description) } else { warnings.append(reason.description) }
+            if reason == .lidGuardUnavailable { causes.append(.disarmReason(reason)) } else { warnings.append(.disarmReason(reason)) }
         }
-        if disarmFailed { causes.append("the lid-sleep flag may still be set") }
+        if disarmFailed { causes.append(.flagMayBeSet) }
         warnings = causes + warnings
-        warnings += Self.listedWarnings(
+        warnings += Self.listed(
             guardFailure: guardFailure, displayStayedOn: displayStayedOn,
             watchedAgentsUnreadable: watchedAgentsUnreadable)
         self.warnings = warnings
@@ -90,7 +120,7 @@ public struct MenuBarIndicator: Sendable, Equatable {
             }
         }
 
-        if let first = warnings.first {
+        if let first = warnings.first?.text(in: calendar) {
             let flagCleared = AppStatus.flagCleared(state: state, disarmFailed: disarmFailed, starting: starting)
             look = flagCleared ? .warningWillSleep : .warningMayNotSleep
             let more = warnings.count > 1 ? " (+\(warnings.count - 1) more)" : ""
@@ -111,13 +141,17 @@ public struct MenuBarIndicator: Sendable, Equatable {
     static func listedWarnings(guardFailure: GuardFailure?, displayStayedOn: Bool, watchedAgentsUnreadable: Bool)
         -> [String]
     {
-        var warnings: [String] = []
-        if let guardFailure {
-            let lid = guardFailure.lidState == .closed ? "with the lid closed" : "(lid state unknown)"
-            warnings.append("guard failure: the Mac slept at \(guardFailure.sleptAt.clockTime) while armed \(lid)")
-        }
-        if displayStayedOn { warnings.append("the display couldn't be turned off with the lid closed") }
-        if watchedAgentsUnreadable { warnings.append("the watched-agent setting can't be read, so no agent is watched") }
+        listed(guardFailure: guardFailure, displayStayedOn: displayStayedOn, watchedAgentsUnreadable: watchedAgentsUnreadable)
+            .map { $0.text(in: .current) }
+    }
+
+    private static func listed(guardFailure: GuardFailure?, displayStayedOn: Bool, watchedAgentsUnreadable: Bool)
+        -> [Warning]
+    {
+        var warnings: [Warning] = []
+        if let guardFailure { warnings.append(.guardFailure(guardFailure)) }
+        if displayStayedOn { warnings.append(.displayStayedOn) }
+        if watchedAgentsUnreadable { warnings.append(.watchedAgentsUnreadable) }
         return warnings
     }
 }
