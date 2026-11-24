@@ -31,12 +31,16 @@ Anything else is `cannotConfirm`, which disarms (fail closed). We stop trying to
   - The watchdog's disarm is likewise unconditional.
 
 Amended in #9 (2026-11-14), filling gaps found while building it:
-- **`cannotConfirm` lasts until relaunch.** This covers a lost connection, an event source that didn't register, and 3 failed re-applies in a row. The app stays disarmed with the warning, and the menu says to relaunch. Otherwise the next poll would re-arm within seconds and hide the warning.
+- **`cannotConfirm` lasts until relaunch.** This covers a lost connection, an event source that didn't register, and 3 failed re-applies in a row. The app stays disarmed with the warning, and the menu says to relaunch. Otherwise the next poll would re-arm within seconds and hide the warning. Superseded for a lost connection by the #36 amendment below.
 - **"The last arm call succeeded" means the initial arm.** A failed initial arm disarms at once. The 3-in-a-row rule governs re-applies only.
 - **The failed re-apply count resets on disarm.**
 - **A refused idle-sleep request isn't guard health.** It keeps its own path: the app doesn't arm, shows the warning, and retries on every poll.
 - **Wake detection has a fallback.** The app re-applies on the system-power "has powered on" message. A timer tick more than two backstop intervals after the last one also counts as a wake. Whether a DarkWake sends the message is unverified on hardware.
 - **An unreadable lid state counts as a guard failure.** A will-sleep while armed with the lid state unreadable counts, marked "lid state unknown".
+
+Amended in #36 (2026-11-23), for a lost `IOPMrootDomain` connection:
+- **A lost connection no longer lasts until relaunch.** The app and the watchdog each use the same reconnecting lid guard type, in their own process. It opens a fresh connection on the next arm, disarm or watchdog "can disarm" check after the current one can't confirm, not when health is read. It also retries a call that loses its connection once on a fresh one. The app's disarm reopens a lost connection even when the flag is known clear, since no clear would otherwise reopen it. Once a fresh connection is open, health is `ok` again and normal Policy resumes, so a busy watched agent can arm again. The other `cannotConfirm` reasons still last until relaunch, and the failed re-apply limit still applies.
+- **The idle-sleep request is released when even a fresh connection can't clear the flag.** If no fresh connection opens, or the clear fails on it too, disarm releases the request anyway, so idle sleep can still take the Mac down. A clear refused on a connection that's still fine keeps the request, as before. Either way the flag still counts as possibly set: the failed clear stays shown, the arming journal is kept for the next launch and the watchdog, and every later disarm retries the clear.
 
 ## Consequences
 

@@ -30,7 +30,9 @@ public final class WatchdogRunner {
 
     /// `watchdogExecutable` is the watchdog's own executable; the app is
     /// found from the bundle around it.
-    public init(journal: any ArmingJournal, openLidGuard: @escaping () -> (any LidGuard)?, watchdogExecutable: URL) {
+    public init(
+        journal: any ArmingJournal, openLidGuard: @escaping @Sendable () -> (any LidGuard)?, watchdogExecutable: URL
+    ) {
         self.journal = journal
         appBundle = Self.appBundle(containing: watchdogExecutable)
         appExecutable = Self.appExecutable(forWatchdogAt: watchdogExecutable)
@@ -41,9 +43,14 @@ public final class WatchdogRunner {
     /// The watchdog as shipped in the app bundle.
     public static func standard() -> WatchdogRunner {
         let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
+        // Every open after the first is a reopen of a lost connection.
+        let openLidGuard: @Sendable () -> (any LidGuard)? = {
+            guard let opened = try? ClamshellFlagLidGuard() else { return nil }
+            logger.notice("opened a lid-guard connection to macOS power management")
+            return opened
+        }
         return WatchdogRunner(
-            journal: FileArmingJournal.standard(), openLidGuard: { try? ClamshellFlagLidGuard() },
-            watchdogExecutable: executable)
+            journal: FileArmingJournal.standard(), openLidGuard: openLidGuard, watchdogExecutable: executable)
     }
 
     /// The `.app` around an executable in its `Contents/MacOS`, or nil.

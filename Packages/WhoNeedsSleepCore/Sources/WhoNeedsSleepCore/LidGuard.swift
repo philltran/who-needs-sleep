@@ -21,6 +21,13 @@ public protocol LidGuard: Sendable {
     /// Whether the guard itself can still set the flag. The flag isn't read
     /// back (ADR-0007).
     var health: GuardHealth { get }
+    /// Opens a fresh connection now if there's no healthy one. Changes
+    /// nothing about the flag; does nothing for a guard that can't reconnect.
+    func reconnectIfNeeded()
+}
+
+extension LidGuard {
+    public func reconnectIfNeeded() {}
 }
 
 public enum LidGuardError: Error, Equatable {
@@ -30,6 +37,9 @@ public enum LidGuardError: Error, Equatable {
     case connectionFailed(kernReturn: Int32)
     /// The kernel rejected the request to set or clear the lid-sleep flag.
     case requestFailed(kernReturn: Int32)
+    /// The connection was lost, and the call failed again on a fresh one, or
+    /// no fresh one could be opened.
+    case reconnectFailed
 }
 
 /// Whether the guard can keep the flag set. The flag can't be read back

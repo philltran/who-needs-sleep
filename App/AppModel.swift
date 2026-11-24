@@ -88,11 +88,19 @@ final class AppModel {
         startCLISocket()
         notifications.becomeDelegate()
 
-        let lidGuard: any LidGuard
-        do {
-            lidGuard = try ClamshellFlagLidGuard()
-        } catch {
-            Self.logger.error("can't open the lid guard: \(String(describing: error), privacy: .public)")
+        // Reopens its connection whenever it's lost, so a dead one never
+        // blocks a clear for good. Every open after the first is a reopen.
+        let lidGuard = ReconnectingLidGuard {
+            do {
+                let opened = try ClamshellFlagLidGuard()
+                Self.logger.notice("opened a lid-guard connection to macOS power management")
+                return opened
+            } catch {
+                Self.logger.error("can't open the lid guard: \(String(describing: error), privacy: .public)")
+                return nil
+            }
+        }
+        guard lidGuard.health == .ok else {
             state = .disarmed(.lidGuardUnavailable)
             starting = false
             notifyIfWarningEpisodeChanged()

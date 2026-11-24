@@ -85,7 +85,9 @@ struct StatusMenu: View {
                 Text("Then \(ArmingReason.manualOverride(until: override.end).description).")
             }
         case .disarmed(let reason):
-            if case .guardCannotConfirm = reason {
+            // A lost connection is reopened on its own; nothing else
+            // recovers without a relaunch.
+            if case .guardCannotConfirm(let cannotConfirm) = reason, cannotConfirm != .connectionLost {
                 Text("Relaunch who-needs-sleep to try arming again.")
             }
             if model.turningWatchdogOn {

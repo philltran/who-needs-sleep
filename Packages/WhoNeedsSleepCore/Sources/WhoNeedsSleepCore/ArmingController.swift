@@ -6,8 +6,10 @@ import os
 /// Arming writes the journal, then takes the keep-awake request, then sets the
 /// flag; disarming releases the request only once the flag is cleared, then
 /// clears the journal. If any step of arming fails, it disarms (fail closed).
-/// A clear that fails keeps the request and the journal and is retried on
-/// every later decision until it succeeds.
+/// A clear that fails keeps the journal and is retried on every later decision
+/// until it succeeds. It keeps the request too, unless the clear failed even
+/// on a fresh connection (`LidGuardError.reconnectFailed`): then the request
+/// is released so idle sleep can still take the Mac down.
 ///
 /// While armed it re-applies the flag on a schedule (ADR-0007): a burst after
 /// each event that can clear the flag, and a blind backstop every 5 s. Times
@@ -42,7 +44,8 @@ public final class ArmingController {
     /// after the wake, until the user dismisses it. A new one replaces it.
     public private(set) var guardFailure: GuardFailure?
     /// The first reason the guard can't confirm it keeps the flag set, or ok.
-    /// Every reason lasts until the app relaunches.
+    /// A lost connection lasts until a fresh one opens; every other reason
+    /// lasts until the app relaunches.
     public var health: GuardHealth {
         for health in [lidGuard.health, eventSourceHealth, reapplyHealth] where health != .ok {
             return health
@@ -265,15 +268,30 @@ public final class ArmingController {
         nextBackstop = nil
         lastTick = nil
         failedReapplies = 0
+        // Set once even a fresh connection couldn't clear the flag.
+        var reconnectFailed = false
         if flagMayBeSet {
-            do {
+            do throws(LidGuardError) {
                 try lidGuard.disarm()
                 flagMayBeSet = false
+            } catch .reconnectFailed {
+                // Still possibly set, and the next decision retries, but
+                // holding the request too would keep idle sleep from taking
+                // the Mac down as well.
+                reconnectFailed = true
             } catch {
                 // Still possibly set; the next decision retries.
             }
+        } else if lidGuard.health != .ok {
+            // Nothing to clear, so no call would reopen a lost connection,
+            // and without one the app could never arm again.
+            lidGuard.reconnectIfNeeded()
         }
-        if holdsRequest, !flagMayBeSet {
+        if holdsRequest, !flagMayBeSet || reconnectFailed {
+            if flagMayBeSet {
+                Self.logger.error(
+                    "couldn't clear the lid-sleep flag on a fresh connection either; releasing the keep-awake request")
+            }
             keepAwake.release()
             holdsRequest = false
         }

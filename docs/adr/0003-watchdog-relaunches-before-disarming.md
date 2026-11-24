@@ -25,6 +25,7 @@ Amended in #8 (2026-11-14), recording how it was built:
   - The relaunches still count until they are 5 minutes old. So a crash inside the same window disarms again, and relaunching resumes only once both have happened.
 - **The watchdog's disarm** clears the flag through its own `IOPMrootDomain` connection. The flag is kernel state no process owns, so a dead app leaves it set.
   - The connection is opened at start, and reopened whenever there is none or it was lost. The old one is kept if reopening fails, so a lost connection can't block a disarm, and a failed open at start can't leave heartbeats saying "can't disarm" for good.
+  - A disarm that loses its connection mid-call retries at once on a fresh connection, through the same reconnecting lid guard type the app uses (#36). The watchdog state machine is unchanged.
   - A failed clear is retried every second until it succeeds or the app is heard again.
   - The watchdog reads the journal but never writes it. The app's next launch reconciles what's left.
 - **Its clock** is uptime, which pauses during sleep, so a wake never looks like a missed heartbeat.
