@@ -79,15 +79,15 @@ struct WNSCommandTests {
         }
     }
 
-    @Test("the human status is unchanged by the indicator")
-    func statusHumanIgnoresIndicator() {
+    @Test("the human status's headline follows the indicator, so a flag not confirmed cleared never reads as sleeping")
+    func statusHumanHeadlineFollowsIndicator() {
         let status = AppStatus(
             state: .disarmed(.watchdogUnhealthy(.notResponding)), override: nil, lidClosed: false, starting: true)
 
         #expect(status.indicator == .warningMayNotSleep)
         #expect(
             WNSCommandLine.run(["status"], endpoint: FakeApp(replying: .status(status))).output == """
-                Disarmed: closing the lid sleeps the Mac.
+                Disarmed: closing the lid may not sleep the Mac.
                 Reason: the watchdog isn't responding
                 Lid-sleep flag: not confirmed cleared yet (starting up)
                 Lid: open
@@ -385,6 +385,59 @@ struct WNSCommandTests {
         #expect(noGuard.humanReadable.contains("\nLid-sleep flag: can't be confirmed cleared\n"))
     }
 
+    @Test("the headline says the lid may not sleep the Mac unless the flag is confirmed cleared, and follows the menu's sentence")
+    func statusHumanHeadlineMatchesMenu() {
+        let noGuard = AppStatus(state: .disarmed(.lidGuardUnavailable), override: nil, lidClosed: nil)
+        let cleared = AppStatus(state: .disarmed(.noBusyAgent), override: nil, lidClosed: nil)
+        let armedAgent = AppStatus(
+            state: .armed(.agent(name: "Claude Code", pid: 48962)), override: nil, lidClosed: nil)
+        let armedOverride = AppStatus(state: .armed(.manualOverride(until: nil)), override: nil, lidClosed: nil)
+        let starting = AppStatus(
+            state: .disarmed(.noBusyAgent), override: nil, lidClosed: nil, starting: true)
+        let armedWithWarning = AppStatus(
+            state: .armed(.agent(name: "Claude Code", pid: 48962)), override: nil, lidClosed: nil, displayStayedOn: true)
+
+        #expect(noGuard.humanReadable.hasPrefix("Disarmed: closing the lid may not sleep the Mac.\n"))
+        #expect(noGuard.indicator == .warningMayNotSleep)
+        #expect(cleared.humanReadable.hasPrefix("Disarmed: closing the lid sleeps the Mac.\n"))
+        #expect(starting.humanReadable.hasPrefix("Disarmed: whether closing the lid sleeps the Mac isn't confirmed yet.\n"))
+        #expect(armedAgent.humanReadable.hasPrefix("Armed: closing the lid won't sleep the Mac.\n"))
+        #expect(armedOverride.humanReadable.hasPrefix("Armed: closing the lid won't sleep the Mac.\n"))
+        #expect(armedWithWarning.humanReadable.hasPrefix("Armed: closing the lid may not sleep the Mac.\n"))
+    }
+
+    @Test("a disarmed status whose flag isn't confirmed cleared defaults to a may-not-sleep look, and an explicit look wins")
+    func memberwiseIndicatorDefaultFailsClosed() {
+        let unconfirmed = AppStatus(armed: false, reason: "you disarmed", flagCleared: false)
+        let explicit = AppStatus(armed: false, reason: "you disarmed", flagCleared: false, indicator: .starting)
+
+        #expect(unconfirmed.indicator == .warningMayNotSleep)
+        #expect(explicit.indicator == .starting)
+        #expect(AppStatus(armed: false, reason: "you disarmed").indicator == .disarmed)
+    }
+
+    @Test("status prints the desk-mode line straight after the lid when in desk mode, and no such line otherwise")
+    func statusHumanDeskMode() {
+        let line = "Desk mode: macOS keeps the Mac awake with the lid closed, on power with an external display"
+        let deskMode = AppStatus(
+            state: .disarmed(.noBusyAgent), override: nil, lidClosed: true, deskMode: true, power: PowerReading(onAC: true, batteryPercent: 80))
+        let notDeskMode = AppStatus(
+            state: .disarmed(.noBusyAgent), override: nil, lidClosed: true, deskMode: false, power: PowerReading(onAC: true, batteryPercent: 80))
+
+        #expect(
+            WNSCommandLine.run(["status"], endpoint: FakeApp(replying: .status(deskMode))).output == """
+                Disarmed: closing the lid sleeps the Mac.
+                Reason: no watched agent is busy
+                Lid: closed
+                \(line)
+                Battery: 80%, on AC
+                Thermal: unknown
+                Network: unknown
+
+                """)
+        #expect(!WNSCommandLine.run(["status"], endpoint: FakeApp(replying: .status(notDeskMode))).output.contains("Desk mode:"))
+    }
+
     @Test("status shows a lid-sleep flag that may still be set, in both forms")
     func statusFlagNotCleared() throws {
         let app = FakeApp(replying: .status(AppStatus(armed: false, reason: "you disarmed", flagCleared: false)))
@@ -392,7 +445,7 @@ struct WNSCommandTests {
         #expect(
             WNSCommandLine.run(["status"], endpoint: app).output.hasPrefix(
                 """
-                Disarmed: closing the lid sleeps the Mac.
+                Disarmed: closing the lid may not sleep the Mac.
                 Reason: you disarmed
                 Lid-sleep flag: may still be set (retrying)
                 Lid: unknown

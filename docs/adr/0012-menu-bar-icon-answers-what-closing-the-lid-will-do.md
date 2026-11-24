@@ -33,7 +33,7 @@ Built in #27 (2026-11-21): a warning is posted as a notification, once per warni
   - the status item's tooltip, if `MenuBarExtra` allows one;
   - the menu's first line, without the app-name prefix.
 
-  `wns status --json` gains an always-present `indicator` key holding the look's name from the table. The human `wns status` output is unchanged.
+  `wns status --json` gains an always-present `indicator` key holding the look's name from the table. Amended in #52: the human `wns status` headline takes its wording from the look's sentence, so it never says closing the lid sleeps the Mac while the flag isn't confirmed cleared. In desk mode it adds a `Desk mode:` line.
 - **The sentence names the reason in the existing words,** from the arming and disarm reasons, for example:
   - "who-needs-sleep: armed, Claude Code is busy. Closing the lid won't sleep the Mac."
   - "who-needs-sleep: warning, the lid-sleep flag may still be set. Closing the lid may not sleep the Mac."

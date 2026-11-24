@@ -80,12 +80,14 @@ public struct AppStatus: Sendable, Equatable, Codable {
     }
 
     /// `flagCleared` defaults to whether it's disarmed, and `indicator` to
-    /// the plain look for `armed` and `agent`.
+    /// the plain look for `armed` and `agent`. Fail closed (#52): a disarmed
+    /// status whose flag isn't confirmed cleared defaults to `warningMayNotSleep`.
     public init(
         armed: Bool, reason: String, agent: Agent? = nil, override: Override? = nil, endsAt: Date? = nil,
         lid: Lid? = nil, deskMode: Bool = false, battery: Battery? = nil, thermal: ThermalLevel? = nil,
         flagCleared: Bool? = nil, warnings: [String] = [], indicator: MenuBarIndicator.Look? = nil
     ) {
+        let cleared = flagCleared ?? !armed
         self.armed = armed
         self.reason = reason
         self.agent = agent
@@ -95,9 +97,10 @@ public struct AppStatus: Sendable, Equatable, Codable {
         self.deskMode = deskMode
         self.battery = battery
         self.thermal = thermal
-        self.flagCleared = flagCleared ?? !armed
+        self.flagCleared = cleared
         self.warnings = warnings
-        self.indicator = indicator ?? (armed ? (agent == nil ? .manualOverride : .agentArmed) : .disarmed)
+        self.indicator =
+            indicator ?? (armed ? (agent == nil ? .manualOverride : .agentArmed) : (cleared ? .disarmed : .warningMayNotSleep))
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -189,10 +192,10 @@ extension AppStatus {
     /// `wns status` for a person: one fact per line, `unknown` for what
     /// can't be read or isn't built yet.
     public var humanReadable: String {
-        var lines = [
-            armed ? "Armed: closing the lid won't sleep the Mac." : "Disarmed: closing the lid sleeps the Mac.",
-            "Reason: \(reason)",
-        ]
+        // The headline is the look's lid sentence, so it agrees with the menu (#52).
+        let sentence = indicator.lid
+        let headline = (armed ? "Armed: " : "Disarmed: ") + sentence.prefix(1).lowercased() + sentence.dropFirst() + "."
+        var lines = [headline, "Reason: \(reason)"]
         if armed {
             if let agent {
                 lines.append("Ends: when \(agent.name) is no longer busy")
@@ -216,8 +219,12 @@ extension AppStatus {
             case .retrying: lines.append("Lid-sleep flag: may still be set (retrying)")
             }
         }
+        lines.append("Lid: \(lid?.rawValue ?? "unknown")")
+        // Desk mode keeps the Mac awake whatever the app does (#52).
+        if deskMode {
+            lines.append("Desk mode: macOS keeps the Mac awake with the lid closed, on power with an external display")
+        }
         lines += [
-            "Lid: \(lid?.rawValue ?? "unknown")",
             "Battery: \(battery.map { "\($0.percent)%, on \($0.onAC ? "AC" : "battery")" } ?? "unknown")",
             "Thermal: \(thermal?.rawValue ?? "unknown")",
             "Network: unknown",
