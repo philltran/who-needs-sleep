@@ -96,6 +96,7 @@ The sessions are newest first, at most 50, each with at most 100 network events,
       "disarmedAt" : "2026-11-15T18:00:02Z",
       "end" : "2026-11-15T18:00:02Z",
       "networkEvents" : [ ],
+      "networkEventsDropped" : 0,
       "peakThermal" : "fair",
       "sleptAt" : "2026-11-15T18:01:00Z",
       "start" : "2026-11-15T16:00:00Z"
@@ -116,7 +117,8 @@ The sessions are newest first, at most 50, each with at most 100 network events,
 | `batteryAtStart`, `batteryAtEnd` | number or null | The battery's charge at the session's first and last readable reading. `null` when none could be read. |
 | `batteryUsed` | number or null | `batteryAtStart` minus `batteryAtEnd`: negative when it charged. `null` when either is. |
 | `peakThermal` | string or null | The hottest thermal state read during the session: `"nominal"`, `"fair"`, `"serious"` or `"critical"`. `null` when none could be read. |
-| `networkEvents` | array | The network gaps and switches, oldest first, each `{"kind": string, "at": time}` with `kind` one of `wentOffline`, `cameBackOnline`, `joinedHotspot` or `switchedBack`. Only a session's first 100 are kept. Once a session has 100, `wns log` and the History window say `(only the first 100 are kept)`, whether or not there were more. Empty until hotspot failover is built (#17, #18). |
+| `networkEvents` | array | The network gaps and switches, oldest first, each `{"kind": string, "at": time}` with `kind` one of `wentOffline`, `cameBackOnline`, `joinedHotspot` or `switchedBack`. A session keeps all of them up to 100; of more, it keeps its first 10 followed by its last 90. Empty until hotspot failover is built (#17, #18). |
+| `networkEventsDropped` | number | How many network events the session didn't keep, between its first 10 and last 90; `0` when it kept them all. Where it's above 0, `wns log` and the History window show the gap in place, after the first 10: `…, joined the hotspot at 10:14, (37 more not kept), went offline at 12:31, …`. |
 | `deskMode` | boolean | `true` when the session was in desk mode throughout. |
 
 ## The socket

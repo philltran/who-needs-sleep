@@ -356,13 +356,15 @@ struct CLISocketTests {
                 == "{\"log\":{\"sessions\":["
                 + "{\"appStopped\":false,\"armingReason\":null,\"batteryAtEnd\":null,\"batteryAtStart\":null,"
                 + "\"batteryUsed\":null,\"deskMode\":true,\"disarmReason\":null,\"disarmedAt\":null,"
-                + "\"end\":\"2025-11-15T18:51:40Z\",\"networkEvents\":[],\"peakThermal\":null,\"sleptAt\":null,"
+                + "\"end\":\"2025-11-15T18:51:40Z\",\"networkEvents\":[],\"networkEventsDropped\":0,"
+                + "\"peakThermal\":null,\"sleptAt\":null,"
                 + "\"start\":\"2025-11-15T18:46:40Z\"},"
                 + "{\"appStopped\":false,\"armingReason\":\"agent-armed: Claude Code (48962)\",\"batteryAtEnd\":52,"
                 + "\"batteryAtStart\":80,\"batteryUsed\":28,\"deskMode\":false,"
                 + "\"disarmReason\":\"on battery for 2 h with the lid closed (battery cap)\","
                 + "\"disarmedAt\":\"2025-11-15T18:00:02Z\",\"end\":\"2025-11-15T18:00:02Z\","
                 + "\"networkEvents\":[{\"at\":\"2025-11-15T16:10:00Z\",\"kind\":\"wentOffline\"}],"
+                + "\"networkEventsDropped\":0,"
                 + "\"peakThermal\":\"fair\",\"sleptAt\":\"2025-11-15T18:01:00Z\",\"start\":\"2025-11-15T16:00:00Z\"}"
                 + "]}}\n")
     }
@@ -385,6 +387,26 @@ struct CLISocketTests {
         _ = try Self.answerOnce(at: path, in: directory, with: "{\"log\":{\"sessions\":[]}}\n")
 
         #expect(await send(.log) == .success(.log(SessionHistory(sessions: []))))
+    }
+
+    @Test("wns reads a log answer's count of dropped network events, and one with none or below 0 as 0")
+    func readsNetworkEventsDropped() async throws {
+        defer { cleanUp() }
+        let session =
+            "{\"appStopped\":false,\"armingReason\":null,\"batteryAtEnd\":null,\"batteryAtStart\":null,"
+            + "\"batteryUsed\":null,\"deskMode\":false,\"disarmReason\":null,\"disarmedAt\":null,"
+            + "\"end\":\"2025-11-15T18:00:02Z\",\"networkEvents\":[],%@\"peakThermal\":null,\"sleptAt\":null,"
+            + "\"start\":\"2025-11-15T16:00:00Z\"}"
+        let reply =
+            "{\"log\":{\"sessions\":[" + String(format: session, "\"networkEventsDropped\":37,") + ","
+            + String(format: session, "") + "," + String(format: session, "\"networkEventsDropped\":-5,") + "]}}\n"
+        _ = try Self.answerOnce(at: path, in: directory, with: reply)
+
+        guard case .success(.log(let history)) = await send(.log) else {
+            Issue.record("the log answer wasn't read")
+            return
+        }
+        #expect(history.sessions.map(\.networkEventsDropped) == [37, 0, 0])
     }
 
     @Test("the largest history the app can keep comes back as a log answer, well within wns's limit")
@@ -414,6 +436,7 @@ struct CLISocketTests {
         }
         #expect(history.sessions.count == FileSessionLog.retained)
         #expect(history.sessions.allSatisfy { $0.networkEvents.count == FileSessionLog.retainedNetworkEvents })
+        #expect(history.sessions.allSatisfy { $0.networkEventsDropped == FileSessionLog.retainedNetworkEvents * 2 })
         let server = CLISocketServer(path: path) { [history] _ in .log(history) }
         try server.start()
         defer { server.stop() }

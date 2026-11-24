@@ -46,14 +46,17 @@ public struct SessionHistory: Sendable, Equatable, Codable {
         public var batteryAtStart: Int?
         public var batteryAtEnd: Int?
         public var peakThermal: ThermalLevel?
-        /// Oldest first.
+        /// Oldest first: of more than 100, the first 10 then the last 90.
         public var networkEvents: [NetworkEvent]
+        /// How many network events weren't kept, between the first 10 and
+        /// the last 90; 0 when none was dropped.
+        public var networkEventsDropped: Int
         public var deskMode: Bool
 
         public init(
             start: Date, end: Date, armingReason: String?, disarmReason: String?, disarmedAt: Date?, sleptAt: Date?,
             appStopped: Bool, batteryAtStart: Int?, batteryAtEnd: Int?, peakThermal: ThermalLevel?,
-            networkEvents: [NetworkEvent], deskMode: Bool
+            networkEvents: [NetworkEvent], networkEventsDropped: Int = 0, deskMode: Bool
         ) {
             self.start = start
             self.end = end
@@ -66,6 +69,7 @@ public struct SessionHistory: Sendable, Equatable, Codable {
             self.batteryAtEnd = batteryAtEnd
             self.peakThermal = peakThermal
             self.networkEvents = networkEvents
+            self.networkEventsDropped = networkEventsDropped
             self.deskMode = deskMode
         }
 
@@ -75,7 +79,8 @@ public struct SessionHistory: Sendable, Equatable, Codable {
                 disarmReason: session.disarm?.reason, disarmedAt: session.disarm?.at, sleptAt: session.disarm?.sleptAt,
                 appStopped: session.disarm?.appStopped ?? false, batteryAtStart: session.batteryAtStart,
                 batteryAtEnd: session.batteryAtEnd, peakThermal: session.peakThermal,
-                networkEvents: session.networkEvents, deskMode: session.deskMode)
+                networkEvents: session.networkEvents, networkEventsDropped: session.networkEventsDropped,
+                deskMode: session.deskMode)
         }
 
         /// Percentage points used; negative when it charged. Nil when either
@@ -87,10 +92,12 @@ public struct SessionHistory: Sendable, Equatable, Codable {
 
         private enum CodingKeys: String, CodingKey {
             case start, end, armingReason, disarmReason, disarmedAt, sleptAt, appStopped, batteryAtStart,
-                batteryAtEnd, batteryUsed, peakThermal, networkEvents, deskMode
+                batteryAtEnd, batteryUsed, peakThermal, networkEvents, networkEventsDropped, deskMode
         }
 
-        /// `batteryUsed` is worked out again from the two readings.
+        /// `batteryUsed` is worked out again from the two readings. An answer
+        /// with no `networkEventsDropped`, or one below 0, reads as having
+        /// dropped none.
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             start = try container.decode(Date.self, forKey: .start)
@@ -104,6 +111,8 @@ public struct SessionHistory: Sendable, Equatable, Codable {
             batteryAtEnd = try container.decodeIfPresent(Int.self, forKey: .batteryAtEnd)
             peakThermal = try container.decodeIfPresent(ThermalLevel.self, forKey: .peakThermal)
             networkEvents = try container.decode([NetworkEvent].self, forKey: .networkEvents)
+            let dropped = try container.decodeIfPresent(Int.self, forKey: .networkEventsDropped) ?? 0
+            networkEventsDropped = max(0, dropped)
             deskMode = try container.decode(Bool.self, forKey: .deskMode)
         }
 
@@ -123,6 +132,7 @@ public struct SessionHistory: Sendable, Equatable, Codable {
             try container.encode(batteryUsed, forKey: .batteryUsed)
             try container.encode(peakThermal, forKey: .peakThermal)
             try container.encode(networkEvents, forKey: .networkEvents)
+            try container.encode(networkEventsDropped, forKey: .networkEventsDropped)
             try container.encode(deskMode, forKey: .deskMode)
         }
     }
@@ -203,12 +213,16 @@ extension SessionHistory.Entry {
             network: networkText(times), notes: notes.joined(separator: ", "))
     }
 
-    /// At the session log's cap, it says later events aren't kept.
+    /// When the session log dropped some, it says how many were dropped, in
+    /// place after the first 10.
     private func networkText(_ times: HistoryTimes) -> String {
-        guard !networkEvents.isEmpty else { return "none" }
-        let events = networkEvents.map { "\($0.kind.phrase) at \(times.time($0.at))" }.joined(separator: ", ")
-        let limit = FileSessionLog.retainedNetworkEvents
-        return networkEvents.count < limit ? events : "\(events) (only the first \(limit) are kept)"
+        guard !networkEvents.isEmpty || networkEventsDropped > 0 else { return "none" }
+        var events = networkEvents.map { "\($0.kind.phrase) at \(times.time($0.at))" }
+        if networkEventsDropped > 0 {
+            let gap = min(FileSessionLog.retainedNetworkEventsFirst, events.count)
+            events.insert("(\(networkEventsDropped) more not kept)", at: gap)
+        }
+        return events.joined(separator: ", ")
     }
 
     private func disarmText(_ times: HistoryTimes) -> String {

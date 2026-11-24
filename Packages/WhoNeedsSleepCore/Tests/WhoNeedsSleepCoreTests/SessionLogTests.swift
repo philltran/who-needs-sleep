@@ -106,26 +106,129 @@ struct SessionLogTests {
         #expect(try log.read().map(\.start) == [stopped.start, t.start, complete.start])
     }
 
-    @Test("a session keeps only its first 100 network events, however often it's recorded")
-    func networkEventsCapped() throws {
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let events = (0..<200).map {
+    /// `count` network events, alternating kinds, a second apart.
+    func events(_ count: Int) -> [NetworkEvent] {
+        (0..<count).map {
             NetworkEvent(kind: $0.isMultiple(of: 2) ? .wentOffline : .cameBackOnline, at: start + TimeInterval($0))
         }
+    }
+
+    @Test(
+        "a session keeps every network event up to 100, and of more the first 10 and last 90, with the right count",
+        arguments: [(0, 0), (1, 0), (99, 0), (100, 0), (101, 1), (102, 2), (1000, 900)])
+    func networkEventsCappedAtEverySize(count: Int, dropped: Int) throws {
+        let events = events(count)
+        var busy = session(startingAt: start)
+        busy.networkEvents = events
+
+        let recorded = try #require([LidClosedSession]().recording(busy)?.first)
+
+        #expect(FileSessionLog.retainedNetworkEvents == 100)
+        #expect(recorded.networkEventsDropped == dropped)
+        #expect(recorded.networkEvents.count == min(count, 100))
+        #expect(
+            recorded.networkEvents == (count <= 100 ? events : Array(events.prefix(10) + events.suffix(90))))
+    }
+
+    @Test("a session recorded again is capped the same way, without counting what was dropped twice")
+    func networkEventsCappedWhenRecordedAgain() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let events = events(200)
         var busy = session(startingAt: start)
         busy.networkEvents = Array(events.prefix(150))
 
         try log.record(busy)
 
-        #expect(FileSessionLog.retainedNetworkEvents == 100)
-        #expect(try log.read().first?.networkEvents == Array(events.prefix(100)))
+        let first = try #require(try log.read().first)
+        #expect(first.networkEvents == Array(events.prefix(10) + events[60..<150]))
+        #expect(first.networkEventsDropped == 50)
 
         // Recorded again with more events, and when the Mac slept.
         busy.networkEvents = events
         busy.disarm?.sleptAt = start + 7300
         try log.record(busy)
-        #expect(try log.read().first?.networkEvents == Array(events.prefix(100)))
-        #expect(try log.read().first?.disarm?.sleptAt == start + 7300)
+        let again = try #require(try log.read().first)
+        #expect(again.networkEvents == Array(events.prefix(10) + events.suffix(90)))
+        #expect(again.networkEventsDropped == 100)
+        #expect(again.disarm?.sleptAt == start + 7300)
+
+        // The kept record, recorded again as the log is read, and another
+        // session added after it.
+        #expect(try log.read().recordedAgain == [again])
+        try log.record(session(startingAt: start + 10_000))
+        #expect(try log.read().first == again)
+    }
+
+    @Test("a session that already dropped network events and has more than 100 again adds the new ones dropped")
+    func networkEventsDroppedAddsUp() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var busy = session(startingAt: start)
+        busy.networkEvents = events(150)
+        try log.record(busy)
+
+        var again = try #require(try log.read().first)
+        #expect(again.networkEventsDropped == 50)
+        let more = (0..<5).map { NetworkEvent(kind: .joinedHotspot, at: start + 1000 + TimeInterval($0)) }
+        again.networkEvents += more
+        try log.record(again)
+
+        let kept = try #require(try log.read().first)
+        #expect(kept.networkEventsDropped == 55)
+        #expect(kept.networkEvents == Array(again.networkEvents.prefix(10) + again.networkEvents.suffix(90)))
+    }
+
+    /// The log stored with the session's `key` set to `value`, or left out
+    /// when `value` is nil.
+    func storeSession(with key: String, as value: Any?) throws {
+        let stored = try JSONSerialization.jsonObject(with: JSONEncoder().encode([session(startingAt: start)]))
+        var sessions = try #require(stored as? [[String: Any]])
+        sessions[0][key] = value
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: sessions).write(to: url)
+    }
+
+    @Test("a stored count of dropped network events below 0 reads as 0")
+    func negativeNetworkEventsDropped() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try storeSession(with: "networkEventsDropped", as: -5)
+
+        #expect(try log.read().first?.networkEventsDropped == 0)
+    }
+
+    @Test(
+        "a stored session missing deskMode or networkEvents can't be read, not read with defaults",
+        arguments: ["deskMode", "networkEvents"])
+    func missingKeyUnreadable(missing: String) throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try storeSession(with: missing, as: nil)
+
+        #expect(throws: JournalError.unreadable) { try log.read() }
+    }
+
+    @Test(
+        "a log an earlier version wrote, with no count of dropped network events, reads as none dropped and heals",
+        arguments: [(100, 0), (150, 50)])
+    func legacyNetworkEventsHealed(count: Int, dropped: Int) throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let events = events(count)
+        var busy = session(startingAt: start)
+        busy.networkEvents = events
+        let stored = try JSONSerialization.jsonObject(with: JSONEncoder().encode([busy])) as? [[String: Any]]
+        let legacy = try #require(stored?.map { $0.filter { $0.key != "networkEventsDropped" } })
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: legacy).write(to: url)
+
+        let read = try #require(try log.read().first)
+        #expect(read.networkEventsDropped == 0)
+        #expect(read.networkEvents == events)
+
+        let healed = try #require(try log.read().recordedAgain.first)
+        #expect(healed.networkEventsDropped == dropped)
+        #expect(healed.networkEvents == (count <= 100 ? events : Array(events.prefix(10) + events.suffix(90))))
+
+        // Recording another session writes the healed log.
+        try log.record(session(startingAt: start + 10_000))
+        #expect(try log.read().first == healed)
     }
 
     @Test("recording the latest session again, by its start, replaces it, and another session is added")

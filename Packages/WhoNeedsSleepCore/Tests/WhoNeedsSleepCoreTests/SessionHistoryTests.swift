@@ -81,7 +81,7 @@ struct SessionHistoryTests {
         #expect(Set(ids).count == ids.count)
     }
 
-    @Test("a session read from a file with more network events than are kept shows only the first 100")
+    @Test("a session read from a file with more network events than are kept shows the first 10 and last 90")
     func legacyNetworkEventsCapped() throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         var busy = capped
@@ -92,7 +92,10 @@ struct SessionHistoryTests {
 
         let history = try SessionHistory.read(from: log)
 
-        #expect(history.sessions.first?.networkEvents == Array(busy.networkEvents.prefix(100)))
+        #expect(
+            history.sessions.first?.networkEvents
+                == Array(busy.networkEvents.prefix(10) + busy.networkEvents.suffix(90)))
+        #expect(history.sessions.first?.networkEventsDropped == 50)
     }
 
     let utc = TimeZone(identifier: "UTC")!
@@ -163,7 +166,7 @@ struct SessionHistoryTests {
                 == "went offline at 08:10, joined the hotspot at 08:11, switched back at 09:00, back online at 09:01")
     }
 
-    @Test("a row with as many network events as are kept says later ones aren't, and one with fewer doesn't")
+    @Test("a row with as many network events as are kept, none dropped, shows them all with no gap")
     func rowAtNetworkEventCap() {
         var busy = capped
         busy.networkEvents = (0..<FileSessionLog.retainedNetworkEvents).map {
@@ -173,10 +176,34 @@ struct SessionHistoryTests {
         let row = SessionHistory.Entry(busy).row(in: utc)
 
         #expect(row.network.hasPrefix("went offline at 08:00, went offline at 08:01, "))
-        #expect(row.network.hasSuffix(", went offline at 09:39 (only the first 100 are kept)"))
+        #expect(row.network.hasSuffix(", went offline at 09:38, went offline at 09:39"))
+        #expect(!row.network.contains("kept"))
 
         busy.networkEvents.removeLast()
         #expect(SessionHistory.Entry(busy).row(in: utc).network.hasSuffix(", went offline at 09:38"))
+    }
+
+    @Test("a row with network events dropped shows how many were dropped, in place after the first 10")
+    func rowWithNetworkEventsDropped() {
+        var busy = capped
+        // 137 events a minute apart, the 11th to the 47th dropped.
+        let events = (0..<137).map { NetworkEvent(kind: .wentOffline, at: start + TimeInterval($0) * 60) }
+        busy.networkEvents = Array(events.prefix(10) + events.suffix(90))
+        busy.networkEventsDropped = 37
+
+        let row = SessionHistory.Entry(busy).row(in: utc)
+
+        #expect(
+            row.network.hasPrefix(
+                "went offline at 08:00, went offline at 08:01, went offline at 08:02, went offline at 08:03, "
+                    + "went offline at 08:04, went offline at 08:05, went offline at 08:06, went offline at 08:07, "
+                    + "went offline at 08:08, went offline at 08:09, (37 more not kept), went offline at 08:47, "
+                    + "went offline at 08:48, "))
+        #expect(row.network.hasSuffix(", went offline at 10:16"))
+        #expect(row.network.components(separatedBy: "not kept").count == 2)
+
+        busy.networkEvents = []
+        #expect(SessionHistory.Entry(busy).row(in: utc).network == "(37 more not kept)")
     }
 
     @Test("wns log prints each session's row, newest first, one field per line")

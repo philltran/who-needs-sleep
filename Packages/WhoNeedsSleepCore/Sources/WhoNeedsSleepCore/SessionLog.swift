@@ -20,15 +20,20 @@ public struct LidClosedSession: Sendable, Equatable, Codable {
     /// The hottest thermal state read during the session; nil when none
     /// could be read.
     public var peakThermal: ThermalLevel?
-    /// Network gaps and switches, oldest first; the session log keeps the
-    /// first 100. Hotspot failover (#17, #18) adds them; empty until then.
+    /// Network gaps and switches, oldest first; of more than 100, the
+    /// session log keeps the first 10 and the last 90. Hotspot failover
+    /// (#17, #18) adds them; empty until then.
     public var networkEvents: [NetworkEvent]
+    /// How many network events the session log didn't keep, between the
+    /// first 10 and the last 90; 0 when it kept them all.
+    public var networkEventsDropped: Int
     /// In desk mode throughout, so it gets no lid-open summary.
     public var deskMode: Bool
 
     public init(
         start: Date, end: Date, armingReason: ArmingReason?, disarm: SessionDisarm?, batteryAtStart: Int?,
-        batteryAtEnd: Int?, peakThermal: ThermalLevel?, networkEvents: [NetworkEvent] = [], deskMode: Bool
+        batteryAtEnd: Int?, peakThermal: ThermalLevel?, networkEvents: [NetworkEvent] = [],
+        networkEventsDropped: Int = 0, deskMode: Bool
     ) {
         self.start = start
         self.end = end
@@ -38,6 +43,7 @@ public struct LidClosedSession: Sendable, Equatable, Codable {
         self.batteryAtEnd = batteryAtEnd
         self.peakThermal = peakThermal
         self.networkEvents = networkEvents
+        self.networkEventsDropped = networkEventsDropped
         self.deskMode = deskMode
     }
 
@@ -46,6 +52,28 @@ public struct LidClosedSession: Sendable, Equatable, Codable {
     public var batteryUsed: Int? {
         guard let batteryAtStart, let batteryAtEnd else { return nil }
         return batteryAtStart - batteryAtEnd
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case start, end, armingReason, disarm, batteryAtStart, batteryAtEnd, peakThermal, networkEvents,
+            networkEventsDropped, deskMode
+    }
+
+    /// A session an earlier version recorded has no `networkEventsDropped`,
+    /// and reads as having dropped none, as does a count below 0.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        start = try container.decode(Date.self, forKey: .start)
+        end = try container.decode(Date.self, forKey: .end)
+        armingReason = try container.decodeIfPresent(ArmingReason.self, forKey: .armingReason)
+        disarm = try container.decodeIfPresent(SessionDisarm.self, forKey: .disarm)
+        batteryAtStart = try container.decodeIfPresent(Int.self, forKey: .batteryAtStart)
+        batteryAtEnd = try container.decodeIfPresent(Int.self, forKey: .batteryAtEnd)
+        peakThermal = try container.decodeIfPresent(ThermalLevel.self, forKey: .peakThermal)
+        networkEvents = try container.decode([NetworkEvent].self, forKey: .networkEvents)
+        let dropped = try container.decodeIfPresent(Int.self, forKey: .networkEventsDropped) ?? 0
+        networkEventsDropped = max(0, dropped)
+        deskMode = try container.decode(Bool.self, forKey: .deskMode)
     }
 }
 
@@ -140,10 +168,19 @@ extension [LidClosedSession] {
     /// or dropped there, from its open-session journal replaces it: that
     /// session had ended, so the journal was stale. Either still replaces a
     /// record of the app having stopped.
-    /// Only the session's first 100 network events are kept.
+    /// Of more than 100 network events, the session keeps its first 10 and
+    /// last 90, adding how many it dropped to `networkEventsDropped`; one
+    /// already capped is kept as it is.
     public func recording(_ session: LidClosedSession, resumed: Bool = false) -> [LidClosedSession]? {
         var session = session
-        session.networkEvents = [NetworkEvent](session.networkEvents.prefix(FileSessionLog.retainedNetworkEvents))
+        let events = session.networkEvents
+        let dropped = events.count - FileSessionLog.retainedNetworkEvents
+        if dropped > 0 {
+            let head = FileSessionLog.retainedNetworkEventsFirst
+            let tail = FileSessionLog.retainedNetworkEvents - head
+            session.networkEvents = [NetworkEvent](events.prefix(head) + events.suffix(tail))
+            session.networkEventsDropped += dropped
+        }
         var sessions = self
         if let index = sessions.firstIndex(where: { $0.start == session.start }) {
             if session.disarm?.appStopped == true || resumed, sessions[index].disarm?.appStopped != true { return nil }
@@ -156,7 +193,7 @@ extension [LidClosedSession] {
 
     /// The log as if its sessions were recorded again, oldest first, so a
     /// log an earlier version wrote with a start repeated has each start
-    /// once, and every session its first 100 network events. Recording, the
+    /// once, and every session its network events capped. Recording, the
     /// History read and the launch menu line all read the log through it.
     public var recordedAgain: [LidClosedSession] {
         reduce(into: []) { sessions, session in
@@ -169,9 +206,13 @@ extension [LidClosedSession] {
 /// atomically on each record.
 public final class FileSessionLog: SessionLog {
     public static let retained = 50
-    /// A session's network events kept, the first ones; any later aren't.
-    /// It bounds the `log` answer (`docs/cli.md`).
+    /// A session's network events kept: of more, the first
+    /// `retainedNetworkEventsFirst` and the last of them. It bounds the
+    /// `log` answer (`docs/cli.md`).
     public static let retainedNetworkEvents = 100
+    /// Of a session's network events kept, how many are its first; the
+    /// rest are its last.
+    public static let retainedNetworkEventsFirst = 10
     private nonisolated static let logger = Logger(subsystem: "dev.who-needs-sleep.app", category: "sessions")
 
     private let store: JSONFileStore<[LidClosedSession]>

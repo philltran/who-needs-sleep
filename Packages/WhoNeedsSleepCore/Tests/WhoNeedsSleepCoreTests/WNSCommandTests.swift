@@ -539,7 +539,7 @@ struct WNSCommandTests {
         #expect(sessions.count == 2)
         let keys: Set = [
             "start", "end", "armingReason", "disarmReason", "disarmedAt", "sleptAt", "appStopped", "batteryAtStart",
-            "batteryAtEnd", "batteryUsed", "peakThermal", "networkEvents", "deskMode",
+            "batteryAtEnd", "batteryUsed", "peakThermal", "networkEvents", "networkEventsDropped", "deskMode",
         ]
         #expect(sessions.map { Set($0.keys) } == [keys, keys])
         for key in ["armingReason", "disarmReason", "disarmedAt", "sleptAt", "batteryAtStart", "batteryAtEnd",
@@ -547,6 +547,7 @@ struct WNSCommandTests {
         {
             #expect(sessions[0][key] is NSNull, "\(key)")
         }
+        #expect(sessions[0]["networkEventsDropped"] as? Int == 0)
         #expect(sessions[0]["appStopped"] as? Bool == true)
         #expect(sessions[0]["deskMode"] as? Bool == true)
         #expect(sessions[1]["start"] as? String == "2025-11-15T16:00:00Z")

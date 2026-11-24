@@ -143,7 +143,7 @@ struct JournalFormatTests {
     func sessionLog() throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = try place(
-            #"[{"start":821692800,"end":821700000,"armingReason":{"agent":{"name":"Claude Code","pid":48962}},"disarm":{"reason":"on battery for 2 h with the lid closed (battery cap)","rule":{"batteryCap":{"seconds":7200}},"at":821700000,"sleptAt":821700001,"appStopped":false},"batteryAtStart":80,"batteryAtEnd":52,"peakThermal":"fair","networkEvents":[{"kind":"wentOffline","at":821693400}],"deskMode":false},"#
+            #"[{"start":821692800,"end":821700000,"armingReason":{"agent":{"name":"Claude Code","pid":48962}},"disarm":{"reason":"on battery for 2 h with the lid closed (battery cap)","rule":{"batteryCap":{"seconds":7200}},"at":821700000,"sleptAt":821700001,"appStopped":false},"batteryAtStart":80,"batteryAtEnd":52,"peakThermal":"fair","networkEvents":[{"kind":"wentOffline","at":821693400}],"networkEventsDropped":37,"deskMode":false},"#
                 + #"{"start":821710800,"end":821711700,"armingReason":{"manualOverride":{}},"disarm":{"reason":"the app stopped during the session","at":821711700,"appStopped":true},"networkEvents":[],"deskMode":true}]"#,
             named: "session-log.json")
 
@@ -154,7 +154,8 @@ struct JournalFormatTests {
                     disarm: SessionDisarm(
                         .latched(.batteryCap(.seconds(7200))), at: Self.armedAt + 7200, sleptAt: Self.armedAt + 7201),
                     batteryAtStart: 80, batteryAtEnd: 52, peakThermal: .fair,
-                    networkEvents: [NetworkEvent(kind: .wentOffline, at: Self.armedAt + 600)], deskMode: false),
+                    networkEvents: [NetworkEvent(kind: .wentOffline, at: Self.armedAt + 600)],
+                    networkEventsDropped: 37, deskMode: false),
                 LidClosedSession(
                     start: Self.armedAt + 18_000, end: Self.armedAt + 18_900, armingReason: .manualOverride(until: nil),
                     disarm: .appStopped(at: Self.armedAt + 18_900), batteryAtStart: nil, batteryAtEnd: nil,
