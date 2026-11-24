@@ -36,7 +36,7 @@ Amended in #8 (2026-11-14), recording how it was built:
 - **Its clock** is uptime, which pauses during sleep, so a wake never looks like a missed heartbeat.
 - **Healthy** means all of these, and anything else names a problem:
   - the LaunchAgent is registered and enabled (`SMAppService`);
-  - a heartbeat reply arrived within 25 s;
+  - a heartbeat reply arrived within 25 s. This is checked when each round ends. Once replies stop, rounds come about 15 s apart (the 10 s wait plus the 5 s reply wait), so a lost watchdog is noticed about 30 s after its last reply (#49);
   - the reply says the watchdog can reach power management.
 
   Each round waits up to 5 s for its own reply before health is read, so a late round isn't judged on the previous reply. At launch, that wait comes before the first decision, so a relaunched app doesn't disarm first.

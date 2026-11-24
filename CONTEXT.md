@@ -125,7 +125,7 @@ _Avoid_: helper, daemon, backstop
 The regular signal the app sends the watchdog, armed or not, saying whether it is armed; while armed, it proves the app is alive. Silence from an app that says it isn't armed counts too when the journal says it armed (or can't be read), since the journal is written before the flag.
 
 **Healthy watchdog**:
-A watchdog that is registered and enabled, is unchanged since it was turned on (the same code identity macOS pinned), has answered a heartbeat within the last 25 seconds, and can still reach macOS power management to disarm. The app refuses to arm, and disarms, without one.
+A watchdog that is registered and enabled, is unchanged since it was turned on (the same code identity macOS pinned), has answered a heartbeat within the last 25 seconds, checked at each heartbeat round, so a lost watchdog is noticed about 30 seconds after its last answer, and can still reach macOS power management to disarm. The app refuses to arm, and disarms, without one.
 
 **Grace**:
 The 20 seconds the app has to send a heartbeat before the watchdog disarms: after the watchdog relaunches it, or when the watchdog starts and finds the journal saying the app armed.
