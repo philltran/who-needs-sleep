@@ -11,13 +11,21 @@ public struct ProcessRecord: Sendable, Equatable {
     public var executablePath: String
     /// The command-line arguments after `argv[0]`.
     public var arguments: [String]
+    /// The total elapsed time of the process's children that have ended and
+    /// been reaped, in Mach absolute time units, or nil when it can't be read.
+    /// Only compared between readings: growth means a child ended in between.
+    public var reapedChildrenElapsed: UInt64?
 
-    public init(pid: Int32, parentPID: Int32, startTime: Date, executablePath: String, arguments: [String]) {
+    public init(
+        pid: Int32, parentPID: Int32, startTime: Date, executablePath: String, arguments: [String],
+        reapedChildrenElapsed: UInt64? = nil
+    ) {
         self.pid = pid
         self.parentPID = parentPID
         self.startTime = startTime
         self.executablePath = executablePath
         self.arguments = arguments
+        self.reapedChildrenElapsed = reapedChildrenElapsed
     }
 }
 

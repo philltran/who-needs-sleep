@@ -382,6 +382,168 @@ struct AgentDetectorTests {
                 == [BusyAgent(name: "Codex", pid: 81000)])
     }
 
+    // MARK: A tool command that ended between snapshots (#42)
+
+    @Test("a Codex app-server whose reaped-children time grows, with no child seen, is busy through the hold-off")
+    func codexCommandEndedBetweenSnapshots() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let codex = [BusyAgent(name: "Codex", pid: 81000)]
+
+        #expect(detector.busyAgents(in: Self.idleCodex(appServerReaped: 1_000), at: Recorded.start) == [])
+        #expect(detector.busyAgents(in: Self.idleCodex(appServerReaped: 1_001), at: Recorded.start + 2) == codex)
+        #expect(detector.busyAgents(in: Self.idleCodex(appServerReaped: 1_001), at: Recorded.start + 2 + 299) == codex)
+        #expect(detector.busyAgents(in: Self.idleCodex(appServerReaped: 1_001), at: Recorded.start + 2 + 301) == [])
+    }
+
+    @Test("an app-server's first reading is only a baseline, whatever its value")
+    func codexFirstReadingIsBaseline() {
+        for value: UInt64 in [0, 514_000, 175_000_000_000_000] {
+            var detector = AgentDetector(watched: WatchedAgent.defaults)
+            #expect(detector.busyAgents(in: Self.idleCodex(appServerReaped: value), at: Recorded.start) == [], "\(value)")
+        }
+    }
+
+    @Test("a new app-server on a reused pid starts a new baseline instead of reading as growth")
+    func codexReusedHostPIDIsBaseline() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        var relaunched = Recorded.codexAppServer
+        relaunched.startTime = Recorded.start + 1
+        relaunched.reapedChildrenElapsed = 5_000
+        let afterRelaunch = SystemSnapshot(
+            processes: [Recorded.loginShell, Recorded.codexCLI, relaunched, Recorded.codexUpdateLoop], assertions: [])
+
+        #expect(detector.busyAgents(in: Self.idleCodex(appServerReaped: 1_000), at: Recorded.start) == [])
+        #expect(detector.busyAgents(in: afterRelaunch, at: Recorded.start + 2) == [])
+    }
+
+    @Test(
+        "an unchanged or unreadable reaped-children time adds no activity",
+        arguments: [
+            [1_000, 1_000, 1_000],
+            [1_000, nil, nil],
+            [nil, 1_000, 1_000],
+            [nil, nil, nil],
+            // A nil between two readings breaks the pair, so the next reading is a new baseline.
+            [1_000, nil, 2_000],
+        ] as [[UInt64?]])
+    func codexNoGrowthAddsNothing(readings: [UInt64?]) {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        for (index, value) in readings.enumerated() {
+            let busy = detector.busyAgents(in: Self.idleCodex(appServerReaped: value), at: Recorded.start + TimeInterval(2 * index))
+            #expect(busy == [], "reading \(index)")
+        }
+    }
+
+    @Test("an unreadable reading doesn't end a hold-off a running command started")
+    func codexUnreadableKeepsHoldOff() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let codex = [BusyAgent(name: "Codex", pid: 81000)]
+
+        #expect(
+            detector.busyAgents(
+                in: Self.idleCodex(appServerReaped: nil, extra: [Recorded.bareCommand(parent: Recorded.codexAppServer)]),
+                at: Recorded.start) == codex)
+        #expect(detector.busyAgents(in: Self.idleCodex(appServerReaped: nil), at: Recorded.start + 299) == codex)
+        #expect(detector.busyAgents(in: Self.idleCodex(appServerReaped: nil), at: Recorded.start + 301) == [])
+    }
+
+    @Test("growth on the Codex CLI or its update loop adds no activity: only the app-server's counts")
+    func codexOnlyHostCounts() {
+        func snapshot(cli: UInt64, updateLoop loopValue: UInt64) -> SystemSnapshot {
+            var codexCLI = Recorded.codexCLI
+            codexCLI.reapedChildrenElapsed = cli
+            var updateLoop = Recorded.codexUpdateLoop
+            updateLoop.reapedChildrenElapsed = loopValue
+            var appServer = Recorded.codexAppServer
+            appServer.reapedChildrenElapsed = 1_000
+            return SystemSnapshot(processes: [Recorded.loginShell, codexCLI, appServer, updateLoop], assertions: [])
+        }
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+
+        #expect(detector.busyAgents(in: snapshot(cli: 1_000, updateLoop: 1_000), at: Recorded.start) == [])
+        #expect(detector.busyAgents(in: snapshot(cli: 9_000, updateLoop: 1_000), at: Recorded.start + 2) == [])
+        #expect(detector.busyAgents(in: snapshot(cli: 9_000, updateLoop: 9_000), at: Recorded.start + 4) == [])
+    }
+
+    @Test("Claude Code is unchanged: growth on its own reaped-children time adds no activity")
+    func claudeCodeIgnoresReapedChildren() {
+        func snapshot(_ value: UInt64) -> SystemSnapshot {
+            var claudeCode = Recorded.claudeCode
+            claudeCode.reapedChildrenElapsed = value
+            return SystemSnapshot(processes: [Recorded.loginShell, claudeCode], assertions: [])
+        }
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+
+        #expect(detector.busyAgents(in: snapshot(1_000), at: Recorded.start) == [])
+        #expect(detector.busyAgents(in: snapshot(9_000), at: Recorded.start + 2) == [])
+    }
+
+    @Test("a Codex turn of commands that all end between snapshots stays busy while one ends within each hold-off")
+    func codexTurnOfShortCommands() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let codex = [BusyAgent(name: "Codex", pid: 81000)]
+        var reaped: UInt64 = 175_000_000_000_000
+
+        #expect(detector.busyAgents(in: Self.idleCodex(appServerReaped: reaped), at: Recorded.start) == [])
+        // A short command ends just before the next snapshot, then every
+        // 250 s; no snapshot ever sees one running.
+        for seconds in stride(from: 2, through: 1_500, by: 2) {
+            if seconds == 2 || seconds % 250 == 0 { reaped += 514_000 }
+            let busy = detector.busyAgents(in: Self.idleCodex(appServerReaped: reaped), at: Recorded.start + TimeInterval(seconds))
+            #expect(busy == codex, "\(seconds) s")
+        }
+        // Once commands stop ending, the hold-off runs out as usual.
+        #expect(detector.busyAgents(in: Self.idleCodex(appServerReaped: reaped), at: Recorded.start + 1_500 + 299) == codex)
+        #expect(detector.busyAgents(in: Self.idleCodex(appServerReaped: reaped), at: Recorded.start + 1_500 + 301) == [])
+    }
+
+    @Test("a reading taken while a command is seen running is still kept as the next baseline")
+    func codexReadingKeptWhileCommandRuns() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let codex = [BusyAgent(name: "Codex", pid: 81000)]
+        let running = Self.idleCodex(appServerReaped: 1_000, extra: [Recorded.bareCommand(parent: Recorded.codexAppServer)])
+
+        #expect(detector.busyAgents(in: Self.idleCodex(appServerReaped: 1_000), at: Recorded.start) == [])
+        #expect(detector.busyAgents(in: running, at: Recorded.start + 2) == codex)
+        // The command ended between readings: growth over the +2 s reading.
+        #expect(detector.busyAgents(in: Self.idleCodex(appServerReaped: 2_000), at: Recorded.start + 4) == codex)
+        #expect(detector.busyAgents(in: Self.idleCodex(appServerReaped: 2_000), at: Recorded.start + 4 + 299) == codex)
+        #expect(detector.busyAgents(in: Self.idleCodex(appServerReaped: 2_000), at: Recorded.start + 4 + 301) == [])
+    }
+
+    @Test("with two app-servers in Codex's tree, growth on either one counts")
+    func codexSecondHostCounts() {
+        func snapshot(first: UInt64, second: UInt64) -> SystemSnapshot {
+            var appServer = Recorded.codexAppServer
+            appServer.reapedChildrenElapsed = first
+            // A self-update's new app-server under the update loop, beside the old one.
+            var updatedAppServer = Recorded.process(
+                81050, parent: Recorded.codexUpdateLoop.pid, Recorded.codexBinary("0.169.0"),
+                ["app-server", "--listen", "unix://", "--managed-daemon"])
+            updatedAppServer.reapedChildrenElapsed = second
+            return SystemSnapshot(
+                processes: [Recorded.loginShell, Recorded.codexCLI, appServer, Recorded.codexUpdateLoop, updatedAppServer],
+                assertions: [])
+        }
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+
+        #expect(detector.busyAgents(in: snapshot(first: 1_000, second: 1_000), at: Recorded.start) == [])
+        #expect(
+            detector.busyAgents(in: snapshot(first: 1_000, second: 2_000), at: Recorded.start + 2)
+                == [BusyAgent(name: "Codex", pid: 81000)])
+    }
+
+    /// Codex at its prompt, its app-server reporting `appServerReaped` as its
+    /// reaped children's elapsed time.
+    static func idleCodex(appServerReaped: UInt64?, extra: [ProcessRecord] = []) -> SystemSnapshot {
+        let processes = Recorded.idleCodex.map { process in
+            var process = process
+            if process == Recorded.codexAppServer { process.reapedChildrenElapsed = appServerReaped }
+            return process
+        }
+        return SystemSnapshot(processes: [Recorded.loginShell] + processes + extra, assertions: [])
+    }
+
     // MARK: Also keeping the Mac awake
 
     @Test("other processes' keep-awake requests are listed once per process, named by executable, without our own")

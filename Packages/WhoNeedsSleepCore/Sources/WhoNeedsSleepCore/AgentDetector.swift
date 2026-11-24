@@ -36,10 +36,12 @@ public struct KeepAwakeHolder: Sendable, Equatable, CustomStringConvertible {
 /// Turns system snapshots into the set of busy watched agents (ADR-0009).
 ///
 /// Stateful only to apply each agent's hold-off: it remembers when each agent
-/// process last showed a keep-awake request or a tool command.
+/// process last showed a keep-awake request or a tool command, and each
+/// Codex app-server's last reaped-children time.
 public struct AgentDetector: Sendable {
     public var watched: [WatchedAgent]
-    private var lastActive: [AgentProcessID: Date] = [:]
+    private var lastActive: [ProcessID: Date] = [:]
+    private var lastReaped: [ProcessID: UInt64] = [:]
 
     public init(watched: [WatchedAgent]) {
         self.watched = watched
@@ -48,14 +50,20 @@ public struct AgentDetector: Sendable {
     public mutating func busyAgents(in snapshot: SystemSnapshot, at now: Date) -> [BusyAgent] {
         let tree = ProcessTree(snapshot.processes)
         var busy: [BusyAgent] = []
-        var stillRunning: [AgentProcessID: Date] = [:]
+        var stillRunning: [ProcessID: Date] = [:]
+        var reaped: [ProcessID: UInt64] = [:]
         for agent in watched {
             for process in snapshot.processes where agent.process.matches(process) {
-                let id = AgentProcessID(process)
+                let id = ProcessID(process)
                 let family = Set(tree.descendants(of: process.pid) + [process.pid])
                 let holdsRequest = snapshot.assertions.contains { $0.isKeepAwakeRequest && family.contains($0.pid) }
+                // Called ahead of the short-circuiting checks so every host's
+                // reading is kept as the next baseline.
+                let finishedCommand = finishedToolCommand(
+                    agent.commandSignature, agentPID: process.pid, in: tree, readings: &reaped)
                 let active =
-                    holdsRequest || runsToolCommand(agent.commandSignature, agentPID: process.pid, in: tree)
+                    holdsRequest || finishedCommand
+                    || runsToolCommand(agent.commandSignature, agentPID: process.pid, in: tree)
                 if active {
                     stillRunning[id] = now
                 } else if let last = lastActive[id] {
@@ -68,8 +76,10 @@ public struct AgentDetector: Sendable {
                 }
             }
         }
-        // Agents that have exited are forgotten, so a reused pid starts fresh.
+        // Agents and hosts that have exited are forgotten, so a reused pid
+        // starts fresh.
         lastActive = stillRunning
+        lastReaped = reaped
         return busy
     }
 
@@ -105,10 +115,31 @@ public struct AgentDetector: Sendable {
                 }
         }
     }
+
+    /// Whether a tool command ended since the last snapshot: a host's
+    /// reaped-children time grew since its last reading, however short the
+    /// command was (ADR-0009's #42 amendment). Only the "every child except
+    /// helpers" signature reads it. A host's first reading is only a baseline,
+    /// and one that can't be read counts nothing and starts a new baseline.
+    /// Stores each host's reading in `readings`.
+    private func finishedToolCommand(
+        _ signature: CommandSignature, agentPID: Int32, in tree: ProcessTree,
+        readings: inout [ProcessID: UInt64]
+    ) -> Bool {
+        guard case .everyChildExceptHelpers(let host, _) = signature else { return false }
+        var finished = false
+        for process in tree.family(of: agentPID) where host.matches(process) {
+            guard let value = process.reapedChildrenElapsed else { continue }
+            let id = ProcessID(process)
+            if let last = lastReaped[id], value > last { finished = true }
+            readings[id] = value
+        }
+        return finished
+    }
 }
 
-/// One agent process across snapshots. The start time tells a reused pid apart.
-private struct AgentProcessID: Hashable, Sendable {
+/// One process across snapshots. The start time tells a reused pid apart.
+private struct ProcessID: Hashable, Sendable {
     let pid: Int32
     let startTime: Date
 

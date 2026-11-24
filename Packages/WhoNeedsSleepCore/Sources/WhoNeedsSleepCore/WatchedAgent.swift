@@ -29,7 +29,8 @@ public enum CommandSignature: Sendable, Equatable, Codable {
     /// Every child of a `host` process counts, except `helpers`. Hosts are
     /// found by pattern anywhere in the agent's tree, not by position. Codex
     /// runs tool commands bare under its `codex app-server`, which a self-update
-    /// moves under its update loop.
+    /// moves under its update loop. A child of a host that ended since the last
+    /// snapshot counts too, read from the host's reaped-children time.
     case everyChildExceptHelpers(host: ProcessPattern, helpers: [ProcessPattern])
 }
 

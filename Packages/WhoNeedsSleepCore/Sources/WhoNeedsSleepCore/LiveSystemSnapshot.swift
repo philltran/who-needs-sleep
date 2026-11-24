@@ -3,8 +3,9 @@ import Foundation
 import IOKit.pwr_mgt
 
 /// Reads a SystemSnapshot from the running system: every process from
-/// `libproc`, its arguments from `KERN_PROCARGS2`, and the power assertions
-/// by owning process from IOKit. Read-only; it changes nothing.
+/// `libproc`, its arguments from `KERN_PROCARGS2`, its reaped children's
+/// elapsed time from `proc_pid_rusage`, and the power assertions by owning
+/// process from IOKit. Read-only; it changes nothing.
 public enum LiveSystemSnapshot {
     public enum ReadError: Error, Equatable {
         case processListUnreadable
@@ -37,7 +38,19 @@ public enum LiveSystemSnapshot {
             timeIntervalSince1970: TimeInterval(info.pbi_start_tvsec) + TimeInterval(info.pbi_start_tvusec) / 1_000_000)
         return ProcessRecord(
             pid: pid, parentPID: pid_t(info.pbi_ppid), startTime: startTime,
-            executablePath: executablePath(pid), arguments: arguments(pid))
+            executablePath: executablePath(pid), arguments: arguments(pid),
+            reapedChildrenElapsed: reapedChildrenElapsed(of: pid))
+    }
+
+    /// The elapsed time of the process's children that have ended and been
+    /// reaped (`ri_child_elapsed_abstime`, in Mach absolute time units), or
+    /// nil when it can't be read. Readable for any same-user process.
+    public static func reapedChildrenElapsed(of pid: pid_t) -> UInt64? {
+        var usage = rusage_info_v4()
+        let result = withUnsafeMutablePointer(to: &usage) { pointer in
+            pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+        }
+        return result == 0 ? usage.ri_child_elapsed_abstime : nil
     }
 
     private static func executablePath(_ pid: pid_t) -> String {

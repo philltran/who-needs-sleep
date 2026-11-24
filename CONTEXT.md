@@ -38,7 +38,7 @@ A coding-agent program on the user's list whose activity can arm the app (by def
 _Avoid_: tracked app, trigger app
 
 **Busy**:
-A watched agent is busy while it, or anything it launched, is asking macOS to stay awake or is running a tool command, and until its hold-off has passed after both stop.
+A watched agent is busy while it, or anything it launched, is asking macOS to stay awake or is running a tool command or has just finished one, and until its hold-off has passed after all of them stop.
 _Avoid_: running (an agent can be running yet idle at a prompt)
 
 **Keep-awake request**:
