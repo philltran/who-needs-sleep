@@ -504,6 +504,69 @@ struct WatchdogTests {
         #expect(watchdog.handle(.tick, at: start + 25 + Watchdog.grace) == [.disarm])
     }
 
+    @Test("an app the kill found gone with its journal cleared quit normally: nothing is relaunched or disarmed")
+    func killFoundQuitDoesNotRelaunch() {
+        var watchdog = watching()
+        #expect(watchdog.handle(.tick, at: start + 25) == [.kill(pid: app)])
+
+        #expect(watchdog.handle(.appExited(pid: app, journalFound: false), at: start + 25) == [])
+        #expect(watchdog.nextDeadline == nil)
+        #expect(watchdog.appPID == nil)
+        #expect(watchdog.handle(.tick, at: start + 25 + Watchdog.killWait) == [])
+        #expect(watchdog.handle(.tick, at: start + 25 + Watchdog.grace) == [])
+    }
+
+    @Test("a killed app seen exiting with its journal cleared quit normally: nothing is relaunched, and its late heartbeat is dropped")
+    func killLandedQuitDoesNotRelaunch() {
+        var watchdog = watching()
+        _ = watchdog.handle(.tick, at: start + 25)
+
+        #expect(watchdog.handle(.appExited(pid: app, journalFound: false), at: start + 26) == [])
+        #expect(watchdog.nextDeadline == nil)
+        #expect(watchdog.appPID == nil)
+        expectDropped(&watchdog, pid: app, at: start + 26.5)
+        #expect(watchdog.handle(.tick, at: start + 25 + Watchdog.killWait) == [])
+        // The user launches the app again, and it's watched as usual.
+        #expect(watchdog.handle(.heartbeat(armed: true, pid: 5151), at: start + 40) == [])
+        #expect(watchdog.appPID == 5151)
+    }
+
+    @Test("a silent app killed on the journal's word that exits with its journal cleared quit normally: nothing is relaunched")
+    func journalKillQuitDoesNotRelaunch() {
+        var watchdog = heardDisarmed()
+        _ = watchdog.handle(.tick, at: start + 25)
+        #expect(watchdog.handle(.journalChecked(journalFound: true), at: start + 25) == [.kill(pid: app)])
+
+        #expect(watchdog.handle(.appExited(pid: app, journalFound: false), at: start + 25.5) == [])
+        #expect(watchdog.nextDeadline == nil)
+        #expect(watchdog.appPID == nil)
+    }
+
+    @Test("a killed app's exit with its journal cleared spends no relaunch, so a later crash is still relaunched")
+    func killQuitSpendsNoRelaunch() {
+        var watchdog = watching()
+        let (second, pid) = crashAndRecover(&watchdog, times: 2, from: start)
+        #expect(watchdog.handle(.tick, at: second + 3 + 25) == [.kill(pid: pid)])
+        #expect(watchdog.handle(.appExited(pid: pid, journalFound: false), at: second + 28) == [])
+
+        // The user launches it again and it crashes, inside the same 5 minutes.
+        _ = watchdog.handle(.heartbeat(armed: true, pid: 6000), at: second + 40)
+        #expect(watchdog.handle(.appExited(pid: 6000, journalFound: true), at: second + 50) == [.relaunch])
+    }
+
+    @Test("a kill wait that ends with no exit seen still relaunches, since the journal can't tell a quit from a hang then")
+    func killWaitRelaunchesWithoutExit() {
+        var watchdog = watching()
+        #expect(watchdog.handle(.tick, at: start + 25) == [.kill(pid: app)])
+
+        #expect(watchdog.handle(.tick, at: start + 25 + Watchdog.killWait) == [.relaunch])
+        #expect(watchdog.appPID == nil)
+        #expect(watchdog.nextDeadline == start + 25 + Watchdog.killWait + Watchdog.grace)
+        // A cleared-journal exit seen after the relaunch changes nothing.
+        #expect(watchdog.handle(.appExited(pid: app, journalFound: false), at: start + 27.5) == [])
+        #expect(watchdog.nextDeadline == start + 25 + Watchdog.killWait + Watchdog.grace)
+    }
+
     @Test("one crash followed by a late heartbeat from it spends exactly one relaunch")
     func staleHeartbeatSpendsOneRelaunch() {
         var watchdog = relaunched(at: start + 4)

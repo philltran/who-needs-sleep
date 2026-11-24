@@ -11,8 +11,9 @@ public struct Watchdog: Sendable {
     /// half intervals, so timer coalescing alone can't trip it. From an app
     /// that said it isn't armed, it's when the journal is first checked.
     public static let missedHeartbeat: Uptime = 25
-    /// How long a killed app gets to be seen exiting before it's relaunched
-    /// anyway.
+    /// How long a killed app gets to be seen exiting. With no exit seen by
+    /// then, it's relaunched regardless, since the journal can't tell a quit
+    /// from a hang.
     public static let killWait: Uptime = 2
     /// How long a relaunched app, or an app the watchdog started without
     /// hearing, gets to heartbeat before the watchdog disarms.
@@ -61,7 +62,10 @@ public struct Watchdog: Sendable {
         /// didn't say it armed. It's checked again every heartbeat interval
         /// until the app is heard.
         case checkingJournal(since: Uptime)
-        /// The hung app was killed; it's relaunched once it exits.
+        /// The hung app was killed. Its exit is read like any other: it's
+        /// relaunched if the journal says it armed (or can't be read), and
+        /// not if it's cleared. With no exit seen, it's relaunched after the
+        /// kill wait regardless.
         case killing(pid: Int32, since: Uptime)
         /// Waiting for a heartbeat before disarming.
         case grace(since: Uptime)
@@ -120,9 +124,6 @@ public struct Watchdog: Sendable {
             appPID = pid
             state = armed ? .watching(lastHeartbeat: now) : .heardDisarmed(lastHeartbeat: now)
             return []
-        case (.appExited(let pid, _), .killing(let killed, _)) where pid == killed:
-            exited = (pid, now)
-            return relaunch(at: now)
         case (.appExited(let pid, let journalFound), _):
             guard pid == appPID else { return [] }
             exited = (pid, now)
@@ -130,6 +131,9 @@ public struct Watchdog: Sendable {
             state = .idle
             // A cleared journal means the app disarmed before it went, whatever
             // its last heartbeat said; one left behind means it may be armed.
+            // That holds for an app being killed too, whether the kill found
+            // it gone or SIGKILL landed: only the journal tells a quit from a
+            // crash or hang.
             return journalFound ? relaunch(at: now) : []
         case (.tick, _):
             return tick(at: now)
