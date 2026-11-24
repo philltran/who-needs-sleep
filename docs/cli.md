@@ -35,7 +35,7 @@ wns log [--json]
 | Code | Meaning |
 | --- | --- |
 | 0 | The command did what it asked. |
-| 1 | It didn't. The app isn't running, didn't answer, or refused. Or `arm` left the Mac disarmed (for example, with no healthy watchdog), or `disarm` left it armed, couldn't clear the lid-sleep flag, or can't confirm it's cleared yet. Or, for `log`, the app couldn't read the session log. |
+| 1 | It didn't. The app isn't running, didn't answer (though a request the app was answering just as `wns` gave up can still take effect), or refused. Or `arm` left the Mac disarmed (for example, with no healthy watchdog), or `disarm` left it armed, couldn't clear the lid-sleep flag, or can't confirm it's cleared yet. Or, for `log`, the app couldn't read the session log. |
 | 2 | A usage error, such as an unknown command or a bad duration. Nothing was sent to the app. |
 
 ## `wns status --json`
@@ -127,6 +127,8 @@ The app listens on a Unix domain socket at `~/Library/Application Support/who-ne
 - The directory is 0700 and the socket 0600.
 - The app checks every connection with `getpeereid` and drops any peer that isn't running as the same user, unanswered.
 - Each connection is served on its own and has 2 s from being accepted to send its whole request. At most 8 are served at once.
+- A request whose `wns` has already given up is dropped, not carried out.
+- Keep your end open until the answer arrives: a connection whose sending side is shut down (as `nc -U` does when its input ends) reads as given up, and its request is dropped.
 
 Each connection carries one request and one answer, each a single line of JSON:
 

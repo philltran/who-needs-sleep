@@ -61,6 +61,20 @@ public enum CLISocket {
         }
     }
 
+    /// Whether the peer has hung up, without waiting or reading anything: a
+    /// peek that finds the end of the stream. Unread bytes, nothing to read
+    /// yet, or an error all count as still there. A peer that has only shut
+    /// down its sending side, as `nc -U` does when its input ends, reads as
+    /// gone too: the two can't be told apart.
+    package static func peerHasGone(_ fd: Int32) -> Bool {
+        var byte: UInt8 = 0
+        while true {
+            let count = recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT)
+            if count < 0, errno == EINTR { continue }
+            return count == 0
+        }
+    }
+
     enum ReadResult {
         case line(Data)
         case timedOut
@@ -158,7 +172,9 @@ public struct UnixSocketEndpoint: CLIEndpoint {
 ///
 /// Each connection is served on its own, so a slow peer can't hold up
 /// another. A peer has 2 s from being accepted to send its whole request,
-/// and at most 8 are served at once; more are closed unanswered.
+/// and at most 8 are served at once; more are closed unanswered. A request
+/// whose peer has hung up by the time the main actor reaches it is dropped,
+/// not carried out.
 public final class CLISocketServer: Sendable {
     private static let logger = Logger(subsystem: "dev.who-needs-sleep.app", category: "wns")
     /// A request is a few dozen bytes.
@@ -393,6 +409,14 @@ public final class CLISocketServer: Sendable {
         }
         let handler = handler
         DispatchQueue.main.async { [self] in
+            // wns gives up after 5 s and hangs up. A request it has given up
+            // on isn't carried out late, so its exit 1 holds. A request from
+            // a peer that hangs up from here on is still carried out.
+            guard !CLISocket.peerHasGone(fd) else {
+                Self.logger.error("dropped a wns request whose client had gone")
+                finish(fd)
+                return
+            }
             let response = MainActor.assumeIsolated { handler(request) }
             connectionQueue.async { [self] in reply(response, to: fd) }
         }

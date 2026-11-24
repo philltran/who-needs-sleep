@@ -533,6 +533,97 @@ struct CLISocketTests {
         #expect(!FileManager.default.fileExists(atPath: path))
     }
 
+    @Test("a peer whose other end is closed reads as gone")
+    func closedPeerHasGone() throws {
+        let (mine, theirs) = try Self.socketPair()
+        defer { close(mine) }
+        close(theirs)
+
+        #expect(CLISocket.peerHasGone(mine))
+    }
+
+    @Test("a peer that's still open, with nothing to read, reads as present")
+    func silentPeerIsPresent() throws {
+        let (mine, theirs) = try Self.socketPair()
+        defer { close(mine); close(theirs) }
+
+        #expect(!CLISocket.peerHasGone(mine))
+    }
+
+    @Test("a peer that's still open, with unread bytes waiting, reads as present, and the bytes stay unread")
+    func peerWithBytesIsPresent() throws {
+        let (mine, theirs) = try Self.socketPair()
+        defer { close(mine); close(theirs) }
+        try #require(write(theirs, "{", 1) == 1)
+
+        #expect(!CLISocket.peerHasGone(mine))
+        // Without waiting, so a byte the check swallowed fails here at once.
+        var byte: UInt8 = 0
+        #expect(recv(mine, &byte, 1, MSG_DONTWAIT) == 1 && byte == UInt8(ascii: "{"))
+    }
+
+    @Test("requests whose wns gave up before the app reached them are dropped, never carried out, and free their places")
+    func lateRequestDropped() async throws {
+        defer { cleanUp() }
+        let handled = RequestLog()
+        let server = server(handled: handled)
+        try server.start()
+        defer { server.stop() }
+        let release = try #require(await Self.holdMain())
+        defer { release.signal() }
+
+        // More than the 8 the app serves at once, all given up on in the
+        // same hold. The ones past the 8 are turned away unanswered.
+        let late = await withTaskGroup(of: Result<CLIResponse, CLIEndpointError>.self) { group in
+            for _ in 0..<10 { group.addTask { await send(.arm(seconds: 7200), timeout: 0.3) } }
+            return await group.reduce(into: []) { $0.append($1) }
+        }
+        release.signal()
+
+        #expect(late.filter { $0 == .failure(.noAnswer) }.count == 8)
+        #expect(late.filter { $0 == .failure(.brokenAnswer) }.count == 2)
+        // A place is taken when a connection is accepted, and a dropped
+        // request gives its own back on the main queue. That runs in order,
+        // so once this block has run, the server has reached every request
+        // it read during the hold. One it read later, on a busy machine,
+        // gets up to 2 s more.
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        var status = await send(.status)
+        var tries = 0
+        while status == .failure(.brokenAnswer), tries < 20 {
+            tries += 1
+            try await Task.sleep(for: .milliseconds(100))
+            status = await send(.status)
+        }
+        #expect(status == .success(.status(answer)))
+        #expect(handled.requests == [.status])
+    }
+
+    @Test("a peer that shuts down its sending side, as nc -U does when its input ends, reads as gone: dropped unanswered")
+    func halfClosedPeerDropped() async throws {
+        defer { cleanUp() }
+        let handled = RequestLog()
+        let server = server(handled: handled)
+        try server.start()
+        defer { server.stop() }
+        let release = try #require(await Self.holdMain())
+        defer { release.signal() }
+
+        // Shut down before the main queue reaches the request, whatever the
+        // timing.
+        let fd = try #require(Self.connected(to: path))
+        defer { close(fd) }
+        let line = "{\"command\":\"status\"}\n"
+        try #require(line.withCString { write(fd, $0, strlen($0)) } == line.utf8.count)
+        try #require(shutdown(fd, SHUT_WR) == 0)
+        release.signal()
+
+        let reply = await Self.blocking { Self.readToEnd(fd, within: 3) }
+
+        #expect(reply == "")
+        #expect(handled.requests == [])
+    }
+
     @Test("a path too long for a socket is refused at start")
     func pathTooLong() {
         let server = CLISocketServer(path: directory + "/" + String(repeating: "x", count: 104)) { _ in .refused("") }
@@ -562,6 +653,51 @@ struct CLISocketTests {
             }
         }
         try #require(bound == 0)
+    }
+
+    /// Holds the main queue, where the server hands requests over, until the
+    /// returned semaphore is signalled, and for no more than 5 s whatever
+    /// happens. Nil if the hold didn't start within 5 s.
+    static func holdMain() async -> DispatchSemaphore? {
+        let held = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        DispatchQueue.main.async {
+            held.signal()
+            _ = release.wait(timeout: .now() + 5)
+        }
+        guard await blocking({ held.wait(timeout: .now() + 5) == .success }) else {
+            release.signal()
+            return nil
+        }
+        return release
+    }
+
+    /// Everything `fd` reads up to its end, or nil if the end doesn't come
+    /// within `timeout`.
+    static func readToEnd(_ fd: Int32, within timeout: TimeInterval) -> String? {
+        let deadline = Date.now + timeout
+        var received = [UInt8]()
+        var buffer = [UInt8](repeating: 0, count: 1024)
+        while true {
+            let left = deadline.timeIntervalSinceNow
+            guard left > 0 else { return nil }
+            var readable = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            guard poll(&readable, 1, Int32(left * 1000) + 1) > 0 else { return nil }
+            let count = read(fd, &buffer, buffer.count)
+            guard count > 0 else { return count == 0 ? String(decoding: received, as: UTF8.self) : nil }
+            received += buffer[..<count]
+        }
+    }
+
+    /// Two connected Unix stream sockets, neither raising SIGPIPE.
+    static func socketPair() throws -> (Int32, Int32) {
+        var fds: [Int32] = [-1, -1]
+        try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
+        var on: Int32 = 1
+        for fd in fds {
+            _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        }
+        return (fds[0], fds[1])
     }
 
     /// A socket connected to `path`, or nil.
