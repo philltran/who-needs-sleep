@@ -61,6 +61,13 @@ public final class AgentArming {
     /// decided yet. The app wasn't keeping itself armed meanwhile, which is
     /// fail closed, so the session carries on until then.
     private var resumingSession: Bool
+    /// The launch pass is still to come. Until it runs, the user's choices,
+    /// a change in the watchdog's health and a failed event source are only
+    /// recorded, for the launch pass to apply, and a reading applies nothing,
+    /// so the indicator stays on starting up (ADR-0012) and no state reaches
+    /// the session recorder (readings still fold in). The safety latch is
+    /// still set or ended meanwhile: latching early errs safe.
+    private var awaitingLaunch: Bool
     private var lidOpenSummary: LidOpenSummary?
     /// Left out of "Also keeping the Mac awake".
     private let ownPID: Int32
@@ -69,12 +76,16 @@ public final class AgentArming {
     /// and the open session, so its clocks carry on. A journaled session that
     /// doesn't carry on is recorded as ended when the app stopped, unless it
     /// journaled a disarm that isn't fail closed, which gives its true end.
+    /// `awaitingLaunch` says `launch(with:watchdog:at:)` will run first, as
+    /// the app's does; until then nothing applies a decision.
     public init(
         watched: [WatchedAgent], controller: ArmingController, watchdog: WatchdogHealth, bootTime: any BootTime,
         sensors: any SafetySensors, latchJournal: any SafetyLatchJournal, sessionLog: any SessionLog,
-        openSessionJournal: any OpenSessionJournal, ownPID: Int32 = ProcessInfo.processInfo.processIdentifier
+        openSessionJournal: any OpenSessionJournal, ownPID: Int32 = ProcessInfo.processInfo.processIdentifier,
+        awaitingLaunch: Bool = false
     ) {
         detector = AgentDetector(watched: watched)
+        self.awaitingLaunch = awaitingLaunch
         self.controller = controller
         self.watchdog = watchdog
         self.bootTime = bootTime
@@ -153,15 +164,21 @@ public final class AgentArming {
         controller.launch(
             decision, override: activeOverride(at: now), sessionStart: clocks.sessionStart, journal: stale, at: now)
         resumingSession = false
+        awaitingLaunch = false
         settle(at: now)
         return controller.state
     }
 
     /// Pass nil when the snapshot couldn't be read; that disarms (fail
-    /// closed). Returns what the app is now doing.
+    /// closed). Returns what the app is now doing. Before the launch pass,
+    /// which reads its own snapshot, it only sets or ends the safety latch.
     @discardableResult
     public func update(with snapshot: SystemSnapshot?, at now: Date) -> Decision {
-        apply(decide(snapshot, at: now), at: now)
+        guard !awaitingLaunch else {
+            _ = policyDecision(at: now)
+            return controller.state
+        }
+        return apply(decide(snapshot, at: now), at: now)
     }
 
     /// The user's "Keep awake manually" for `duration`, or until they turn it
@@ -171,6 +188,7 @@ public final class AgentArming {
     @discardableResult
     public func startOverride(for duration: TimeInterval?, at now: Date) -> Decision {
         override = .starting(at: now, for: duration)
+        guard !awaitingLaunch else { return controller.state }
         return apply(policyDecision(at: now), at: now)
     }
 
@@ -181,6 +199,7 @@ public final class AgentArming {
     public func disarmManually(at now: Date) -> Decision {
         override = nil
         userDisarm = .suppressingAgents
+        guard !awaitingLaunch else { return controller.state }
         return apply(policyDecision(at: now), at: now)
     }
 
@@ -221,6 +240,7 @@ public final class AgentArming {
     @discardableResult
     public func watchdogHealthChanged(_ health: WatchdogHealth, at now: Date) -> Decision {
         watchdog = health
+        guard !awaitingLaunch else { return controller.state }
         return apply(policyDecision(at: now), at: now)
     }
 
@@ -243,6 +263,8 @@ public final class AgentArming {
 
     @discardableResult
     private func recheckHealth(at now: Date) -> Decision {
+        // The launch pass applies what changed meanwhile.
+        guard !awaitingLaunch else { return controller.state }
         // The watchdog clause is defence in depth: losing the watchdog already
         // disarms through `watchdogHealthChanged`, and a disarmed controller
         // ignores re-applies.

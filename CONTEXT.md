@@ -21,11 +21,11 @@ Why the app is currently armed: either a busy watched agent or a manual override
 Armed because at least one watched agent is busy.
 
 **Manual override**:
-Armed because the user chose to be, for a chosen duration that always ends on its own unless the user picks "until I turn it off". A busy watched agent outranks it as the arming reason; the override takes over when the agent finishes (ADR-0010).
+Armed because the user chose to be, for a chosen duration that always ends on its own unless the user picks "until I turn it off". A busy watched agent outranks it as the arming reason; the override takes over when the agent finishes (ADR-0010). One chosen while the app is starting up takes effect at the launch pass.
 _Avoid_: manual mode, force on
 
 **Manual disarm**:
-The user choosing "Disarm": the app disarms whatever the arming reason, ends any manual override, and doesn't arm for a watched agent until a reading shows none busy. A manual override chosen meanwhile still arms (ADR-0010).
+The user choosing "Disarm": the app disarms whatever the arming reason, ends any manual override, and doesn't arm for a watched agent until a reading shows none busy. A manual override chosen meanwhile still arms (ADR-0010). A disarm chosen while the app is starting up takes effect at the launch pass, over a journaled override.
 _Avoid_: pause, turn off
 
 **Disarm reason**:

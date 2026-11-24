@@ -121,11 +121,13 @@ final class AppModel {
         let controller = ArmingController(
             lidGuard: lidGuard, keepAwake: IOPMKeepAwakeRequest(name: "who-needs-sleep: armed"), journal: journal)
         // Not healthy until the watchdog has been heard from (fail closed).
+        // Until the launch pass, the user's choices and health changes are
+        // only recorded, so the menu stays on starting up.
         let arming = AgentArming(
             watched: watched, controller: controller, watchdog: watchdogHealth, bootTime: SysctlBootTime(),
             sensors: LiveSafetySensors(display: PmsetDisplayPower(), defaults: UserDefaults.standard),
             latchJournal: FileSafetyLatchJournal.standard(), sessionLog: sessionLog,
-            openSessionJournal: FileOpenSessionJournal.standard())
+            openSessionJournal: FileOpenSessionJournal.standard(), awaitingLaunch: true)
         self.arming = arming
         // After AgentArming, which records a session the app stopped during.
         summaries.seed(from: sessionLog)
