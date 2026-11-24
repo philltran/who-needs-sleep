@@ -85,13 +85,176 @@ struct WatchdogTests {
         #expect(watchdog.handle(.tick, at: start + 27) == [.relaunch])
     }
 
-    @Test("while the app is disarmed a silent heartbeat isn't a hang")
+    @Test("while the app is disarmed with no journal, a silent heartbeat isn't a hang; the journal is checked again every 10 s")
     func disarmedSilenceIgnored() {
         var watchdog = Watchdog(journalFound: false, at: start)
         _ = watchdog.handle(.heartbeat(armed: false, pid: app), at: start)
 
+        #expect(watchdog.handle(.tick, at: start + 25) == [.checkJournal])
+        #expect(watchdog.handle(.journalChecked(journalFound: false), at: start + 25) == [])
+        #expect(watchdog.appPID == app)
+        #expect(watchdog.nextDeadline == start + 25 + Watchdog.heartbeatInterval)
+        #expect(watchdog.handle(.tick, at: start + 34) == [])
+        for check in 1...60 {
+            let time = start + 25 + Uptime(check) * Watchdog.heartbeatInterval
+            #expect(watchdog.handle(.tick, at: time) == [.checkJournal])
+            #expect(watchdog.handle(.journalChecked(journalFound: false), at: time) == [])
+            #expect(watchdog.nextDeadline == time + Watchdog.heartbeatInterval)
+        }
+    }
+
+    @Test("a later check that finds the journal kills the silent app, then relaunches it")
+    func laterCheckFindingJournalKills() {
+        var watchdog = heardDisarmed()
+        _ = watchdog.handle(.tick, at: start + 25)
+        _ = watchdog.handle(.journalChecked(journalFound: false), at: start + 25)
+
+        #expect(watchdog.handle(.tick, at: start + 35) == [.checkJournal])
+        #expect(watchdog.handle(.journalChecked(journalFound: true), at: start + 35) == [.kill(pid: app)])
+        #expect(watchdog.nextDeadline == start + 35 + Watchdog.killWait)
+        #expect(watchdog.handle(.appExited(pid: app, journalFound: true), at: start + 35.2) == [.relaunch])
+    }
+
+    @Test("a journal that can't be read counts as armed, so the silent app is killed")
+    func unreadableJournalKills() {
+        var watchdog = heardDisarmed()
+        let journal = FakeJournal(CallLog())
+        journal.unreadable = true
+
+        #expect(watchdog.handle(.tick, at: start + 25) == [.checkJournal])
+        // The answer comes from the journal's fail-closed read, which says
+        // an unreadable journal records arming.
+        #expect(watchdog.handle(.journalChecked(journalFound: journal.recordsArming()), at: start + 25) == [.kill(pid: app)])
+    }
+
+    @Test("a silent app killed on the journal's word that isn't seen exiting is relaunched after the kill wait")
+    func journalKillRelaunchesAfterWait() {
+        var watchdog = heardDisarmed()
+        _ = watchdog.handle(.tick, at: start + 25)
+        _ = watchdog.handle(.journalChecked(journalFound: true), at: start + 25)
+
+        expectDropped(&watchdog, pid: app, at: start + 26)
+        #expect(watchdog.handle(.tick, at: start + 25 + Watchdog.killWait) == [.relaunch])
+        #expect(watchdog.nextDeadline == start + 27 + Watchdog.grace)
+    }
+
+    @Test("any heartbeat from the tracked app, armed or not, moves the deadline")
+    func heartbeatMovesDeadline() {
+        var watchdog = heardDisarmed()
+
+        _ = watchdog.handle(.heartbeat(armed: false, pid: app), at: start + 20)
+        #expect(watchdog.nextDeadline == start + 20 + Watchdog.missedHeartbeat)
+        #expect(watchdog.handle(.tick, at: start + 25) == [])
+
+        _ = watchdog.handle(.heartbeat(armed: true, pid: app), at: start + 30)
+        #expect(watchdog.nextDeadline == start + 30 + Watchdog.missedHeartbeat)
+        #expect(watchdog.handle(.tick, at: start + 45) == [])
+    }
+
+    @Test("a heartbeat while the journal is being checked stops the checks")
+    func heartbeatStopsChecks() {
+        var watchdog = heardDisarmed()
+        _ = watchdog.handle(.tick, at: start + 25)
+        _ = watchdog.handle(.journalChecked(journalFound: false), at: start + 25)
+
+        #expect(watchdog.handle(.heartbeat(armed: false, pid: app), at: start + 30) == [])
+        #expect(watchdog.nextDeadline == start + 30 + Watchdog.missedHeartbeat)
+        #expect(watchdog.handle(.tick, at: start + 35) == [])
+        // A check answered late, after the app was heard, changes nothing.
+        #expect(watchdog.handle(.journalChecked(journalFound: true), at: start + 36) == [])
+    }
+
+    @Test("an armed heartbeat while the journal is being checked watches the app as armed again")
+    func armedHeartbeatDuringChecksWatches() {
+        var watchdog = heardDisarmed()
+        _ = watchdog.handle(.tick, at: start + 25)
+        _ = watchdog.handle(.journalChecked(journalFound: false), at: start + 25)
+
+        #expect(watchdog.handle(.heartbeat(armed: true, pid: app), at: start + 30) == [])
+        // The armed app keeps the watch against another process's heartbeat.
+        #expect(watchdog.handle(.heartbeat(armed: false, pid: 777), at: start + 40) == [])
+        #expect(watchdog.appPID == app)
+        #expect(watchdog.handle(.tick, at: start + 55) == [.kill(pid: app)])
+    }
+
+    @Test("another process's heartbeat while the journal is being checked takes over, as it does from any app that isn't armed")
+    func otherHeartbeatDuringChecksTakesOver() {
+        var watchdog = heardDisarmed()
+        _ = watchdog.handle(.tick, at: start + 25)
+        _ = watchdog.handle(.journalChecked(journalFound: false), at: start + 25)
+
+        #expect(watchdog.handle(.heartbeat(armed: false, pid: 777), at: start + 30) == [])
+        #expect(watchdog.appPID == 777)
+        #expect(watchdog.nextDeadline == start + 30 + Watchdog.missedHeartbeat)
+    }
+
+    @Test("a healthy idle app heartbeating every 10 s is never checked against the journal")
+    func healthyIdleAppNeverChecked() {
+        var watchdog = heardDisarmed()
+
+        for beat in 1...60 {
+            let time = start + Uptime(beat) * Watchdog.heartbeatInterval
+            // The timer fires only at the deadline; check it never fell due.
+            #expect(watchdog.nextDeadline.map { $0 > time } == true)
+            #expect(watchdog.handle(.heartbeat(armed: false, pid: app), at: time) == [])
+            #expect(watchdog.handle(.tick, at: time + 5) == [])
+        }
+    }
+
+    @Test("a journal answer the silence didn't ask for changes nothing")
+    func unaskedJournalAnswerIgnored() {
+        var idle = heardDisarmed()
+        #expect(idle.handle(.journalChecked(journalFound: true), at: start + 5) == [])
+        #expect(idle.nextDeadline == start + Watchdog.missedHeartbeat)
+
+        var armed = watching()
+        #expect(armed.handle(.journalChecked(journalFound: true), at: start + 5) == [])
+        #expect(armed.nextDeadline == start + Watchdog.missedHeartbeat)
+
+        var empty = Watchdog(journalFound: false, at: start)
+        #expect(empty.handle(.journalChecked(journalFound: true), at: start + 5) == [])
+        #expect(empty.nextDeadline == nil)
+    }
+
+    @Test("with no tracked app, idle still has no deadline")
+    func idleWithoutAppHasNoDeadline() {
+        var watchdog = heardDisarmed()
+        _ = watchdog.handle(.appExited(pid: app, journalFound: false), at: start + 4)
+
+        #expect(watchdog.appPID == nil)
         #expect(watchdog.nextDeadline == nil)
         #expect(watchdog.handle(.tick, at: start + 600) == [])
+    }
+
+    @Test("a silent-app kill that would be the 4th relaunch in 5 minutes disarms instead of relaunching")
+    func journalKillCountsTowardsCrashLoop() {
+        var watchdog = watching()
+        let (third, pid) = crashAndRecover(&watchdog, times: 3, from: start)
+        _ = watchdog.handle(.heartbeat(armed: false, pid: pid), at: third + 5)
+
+        #expect(watchdog.handle(.tick, at: third + 30) == [.checkJournal])
+        #expect(watchdog.handle(.journalChecked(journalFound: true), at: third + 30) == [.kill(pid: pid)])
+        #expect(watchdog.handle(.appExited(pid: pid, journalFound: true), at: third + 30.1) == [.disarm])
+    }
+
+    /// A watchdog that has heard the app say it isn't armed.
+    func heardDisarmed() -> Watchdog {
+        var watchdog = Watchdog(journalFound: false, at: start)
+        _ = watchdog.handle(.heartbeat(armed: false, pid: app), at: start)
+        return watchdog
+    }
+
+    @Test("a tracked app silent for 25 s after saying it isn't armed is hung if the journal says it armed: it's killed, then relaunched")
+    func silentWithJournalKills() {
+        var watchdog = heardDisarmed()
+
+        #expect(watchdog.nextDeadline == start + Watchdog.missedHeartbeat)
+        #expect(watchdog.handle(.tick, at: start + 24) == [])
+        #expect(watchdog.handle(.tick, at: start + 25) == [.checkJournal])
+        #expect(watchdog.handle(.journalChecked(journalFound: true), at: start + 25) == [.kill(pid: app)])
+        // Still tracked, so its exit is watched and the relaunch follows it.
+        #expect(watchdog.appPID == app)
+        #expect(watchdog.handle(.appExited(pid: app, journalFound: true), at: start + 25.1) == [.relaunch])
     }
 
     /// A watchdog that has just relaunched a crashed app.
@@ -126,7 +289,9 @@ struct WatchdogTests {
         var watchdog = relaunched(at: start + 4)
 
         #expect(watchdog.handle(.heartbeat(armed: false, pid: 5151), at: start + 10) == [])
-        #expect(watchdog.handle(.tick, at: start + 60) == [])
+        // Its silence is only checked against the journal, which it cleared.
+        #expect(watchdog.handle(.tick, at: start + 60) == [.checkJournal])
+        #expect(watchdog.handle(.journalChecked(journalFound: false), at: start + 60) == [])
     }
 
     @Test("starting with a journal waits 20 s for a heartbeat, then disarms")

@@ -122,7 +122,7 @@ The separate companion that keeps watch over the app and, if the app stops respo
 _Avoid_: helper, daemon, backstop
 
 **Heartbeat**:
-The regular signal the app sends the watchdog, armed or not, saying whether it is armed; while armed, it proves the app is alive.
+The regular signal the app sends the watchdog, armed or not, saying whether it is armed; while armed, it proves the app is alive. Silence from an app that says it isn't armed counts too when the journal says it armed (or can't be read), since the journal is written before the flag.
 
 **Healthy watchdog**:
 A watchdog that is registered and enabled, is unchanged since it was turned on (the same code identity macOS pinned), has answered a heartbeat within the last 25 seconds, and can still reach macOS power management to disarm. The app refuses to arm, and disarms, without one.

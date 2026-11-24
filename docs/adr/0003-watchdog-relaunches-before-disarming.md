@@ -18,6 +18,8 @@ Amended in #8 (2026-11-14), recording how it was built:
 - **Crash vs hang.** The watchdog watches the tracked app's process for an exit.
   - An exit relaunches at once if the journal still says the app armed (or can't be read). A cleared journal means a normal quit, whatever the last heartbeat said.
   - No heartbeat for 25 s while armed is a hang. The watchdog sends SIGKILL, then relaunches once the exit is seen, or after 2 s.
+  - Silence from a tracked app that isn't armed is a hang too when the journal says it armed (or can't be read). The journal is written before the flag, so this catches a hang before the first armed heartbeat.
+    - A journal the app couldn't clear counts as armed here too. The app keeps the journal when a clear fails and retries it, so a disarmed app with an uncleared journal that stalls (or naps) for 25 s is killed and relaunched, and a clear that keeps failing can end in the crash-loop disarm. The flag is never at risk, so this is accepted.
   - Before the kill it checks that the pid's executable is still the app. A process that's gone, or a reused pid, counts as the app having exited. That is also how an exit the watchdog missed comes to light.
 - **Relaunch** is `NSWorkspace.openApplication` on the bundle around the watchdog's executable, without activating it or opening a second instance. The relaunched app resumes through launch reconciliation (#9).
 - **Grace.** A relaunched app gets 20 s to heartbeat before the watchdog disarms. So does an app the watchdog didn't hear from when it started with a journal present (after a watchdog crash or at login).
@@ -38,7 +40,7 @@ Amended in #8 (2026-11-14), recording how it was built:
   Each round waits up to 5 s for its own reply before health is read, so a late round isn't judged on the previous reply. At launch, that wait comes before the first decision, so a relaunched app doesn't disarm first.
 - **Policy gate.** The watchdog gate ranks after an unconfirmed guard and before the agents, so the reason (and the warning icon) shows even with no busy agent. Losing the watchdog while armed disarms (fail closed).
 - **Registration is the user's.** A "Turn On Watchdog" menu button registers the LaunchAgent, and an "Open Login Items Settings" button covers approval. Nothing registers it automatically. A standalone unregister and uninstall come later.
-- **App Nap.** While armed, the app opts out of App Nap, so it isn't killed as hung.
+- **App Nap.** While armed, the app opts out of App Nap, so it isn't killed as hung. A napping app that isn't armed isn't killed either, as long as its journal is cleared: a journal left uncleared, or one that can't be read, counts as armed.
 
 Not yet checked on hardware:
 - the kill, hang and crash-loop paths with the real LaunchAgent (passed, below);

@@ -8,7 +8,8 @@ public struct Watchdog: Sendable {
     /// How often the app sends its heartbeat.
     public static let heartbeatInterval: Uptime = 10
     /// No heartbeat for this long while armed means the app hung. Two and a
-    /// half intervals, so timer coalescing alone can't trip it.
+    /// half intervals, so timer coalescing alone can't trip it. From an app
+    /// that said it isn't armed, it's when the journal is first checked.
     public static let missedHeartbeat: Uptime = 25
     /// How long a killed app gets to be seen exiting before it's relaunched
     /// anyway.
@@ -33,6 +34,9 @@ public struct Watchdog: Sendable {
         case tick
         /// The last disarm couldn't clear the flag.
         case disarmFailed
+        /// The answer to `checkJournal`: whether the journal says the app
+        /// armed (or can't be read).
+        case journalChecked(journalFound: Bool)
     }
 
     public enum Action: Sendable, Equatable {
@@ -41,11 +45,22 @@ public struct Watchdog: Sendable {
         case relaunch
         /// Clear the lid-sleep flag, unconditionally (ADR-0007).
         case disarm
+        /// Read the journal and answer with `journalChecked`.
+        case checkJournal
     }
 
     private enum State: Sendable {
         case idle
         case watching(lastHeartbeat: Uptime)
+        /// The app said it isn't armed. It heartbeats armed or not, so
+        /// silence means it hung. That's a hang to act on only if the
+        /// journal says it armed (or can't be read): the journal is written
+        /// before the flag, so the app may have armed unheard.
+        case heardDisarmed(lastHeartbeat: Uptime)
+        /// The app went silent after saying it isn't armed, and the journal
+        /// didn't say it armed. It's checked again every heartbeat interval
+        /// until the app is heard.
+        case checkingJournal(since: Uptime)
         /// The hung app was killed; it's relaunched once it exits.
         case killing(pid: Int32, since: Uptime)
         /// Waiting for a heartbeat before disarming.
@@ -79,7 +94,8 @@ public struct Watchdog: Sendable {
     public var nextDeadline: Uptime? {
         switch state {
         case .idle: nil
-        case .watching(let last): last + Self.missedHeartbeat
+        case .watching(let last), .heardDisarmed(let last): last + Self.missedHeartbeat
+        case .checkingJournal(let since): since + Self.heartbeatInterval
         case .killing(_, let since): since + Self.killWait
         case .grace(let since): since + Self.grace
         case .retryingDisarm(let since): since + Self.disarmRetry
@@ -102,7 +118,7 @@ public struct Watchdog: Sendable {
         case (.heartbeat(let armed, let pid), _):
             exited = nil
             appPID = pid
-            state = armed ? .watching(lastHeartbeat: now) : .idle
+            state = armed ? .watching(lastHeartbeat: now) : .heardDisarmed(lastHeartbeat: now)
             return []
         case (.appExited(let pid, _), .killing(let killed, _)) where pid == killed:
             exited = (pid, now)
@@ -120,6 +136,15 @@ public struct Watchdog: Sendable {
         case (.disarmFailed, _):
             state = .retryingDisarm(since: now)
             return []
+        case (.journalChecked(let journalFound), .checkingJournal):
+            // Silent and armed (or unknowable) is a hang, the same as while
+            // watching. Not armed, a hung app is harmless.
+            guard journalFound, let pid = appPID else { return [] }
+            state = .killing(pid: pid, since: now)
+            return [.kill(pid: pid)]
+        case (.journalChecked, _):
+            // Only a check the silence asked for counts.
+            return []
         }
     }
 
@@ -132,6 +157,9 @@ public struct Watchdog: Sendable {
             guard let pid = appPID else { return relaunch(at: now) }
             state = .killing(pid: pid, since: now)
             return [.kill(pid: pid)]
+        case .heardDisarmed, .checkingJournal:
+            state = .checkingJournal(since: now)
+            return [.checkJournal]
         case .killing(let pid, _):
             // Relaunched without the exit seen; the killed app's last
             // heartbeat may still come.

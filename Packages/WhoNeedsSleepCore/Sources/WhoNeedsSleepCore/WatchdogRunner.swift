@@ -148,6 +148,13 @@ public final class WatchdogRunner {
             return []
         case .disarm:
             return disarm()
+        case .checkJournal:
+            // Read the same way as for an exit; unreadable counts as armed.
+            let journalFound = journal.recordsArming()
+            if journalFound {
+                Self.logger.error("the app went silent after saying it isn't armed, and the journal says it armed or can't be read")
+            }
+            return [.journalChecked(journalFound: journalFound)]
         }
     }
 
@@ -155,10 +162,10 @@ public final class WatchdogRunner {
     /// that's gone, or a reused pid, counts as the app having exited.
     private func kill(_ pid: Int32) -> [Watchdog.Event] {
         guard Self.isApp(Self.executable(of: pid), appExecutable: appExecutable) else {
-            Self.logger.notice("the armed app (\(pid)) is gone; counting it as exited")
+            Self.logger.notice("the app (\(pid)) is gone; counting it as exited")
             return [.appExited(pid: pid, journalFound: journal.recordsArming())]
         }
-        Self.logger.error("no heartbeat from the armed app (\(pid)); killing it")
+        Self.logger.error("no heartbeat from the app (\(pid)); killing it")
         guard Darwin.kill(pid, SIGKILL) == 0 else {
             let error = errno
             Self.logger.error("couldn't kill the app (\(pid)): errno \(error)")
