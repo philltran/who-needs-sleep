@@ -171,6 +171,22 @@ struct CLISocketTests {
         #expect(handled.requests == [])
     }
 
+    @Test(
+        "an arm with no length, or a misspelled one, is refused and the app never sees it",
+        arguments: ["{\"command\":\"arm\"}\n", "{\"command\":\"arm\",\"second\":7200}\n"])
+    func armWithoutLength(line: String) async throws {
+        defer { cleanUp() }
+        let handled = RequestLog()
+        let server = server(handled: handled)
+        try server.start()
+        defer { server.stop() }
+
+        let reply = await Self.blocking { [path] in Self.rawExchange(line, at: path) }
+
+        #expect(reply == "{\"error\":\"the request couldn't be read\"}\n")
+        #expect(handled.requests == [])
+    }
+
     @Test("a silent peer and a slow one don't hold up another request")
     func slowPeersDontStarve() async throws {
         defer { cleanUp() }

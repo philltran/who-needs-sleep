@@ -21,7 +21,16 @@ public enum CLIRequest: Sendable, Equatable, Codable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         switch try container.decode(String.self, forKey: .command) {
         case "status": self = .status
-        case "arm": self = .arm(seconds: try container.decodeIfPresent(TimeInterval.self, forKey: .seconds))
+        case "arm":
+            // The key must be there: a missing one, or a misspelled one, isn't
+            // read as `null`, which would start an override until it's turned off.
+            guard container.contains(.seconds) else {
+                throw DecodingError.keyNotFound(
+                    CodingKeys.seconds,
+                    DecodingError.Context(
+                        codingPath: container.codingPath, debugDescription: "arm needs a seconds key, or null"))
+            }
+            self = .arm(seconds: try container.decode(TimeInterval?.self, forKey: .seconds))
         case "disarm": self = .disarm
         case "log": self = .log
         case let command:

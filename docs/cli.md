@@ -131,7 +131,7 @@ Each connection carries one request and one answer, each a single line of JSON:
 | Request | Answer |
 | --- | --- |
 | `{"command":"status"}` | `{"status":{…}}`, the object above |
-| `{"command":"arm","seconds":7200}` (`null` for "until I turn it off") | the status after arming, or `{"error":"…"}` unless the length is more than 0 and at most 24 h |
+| `{"command":"arm","seconds":7200}`; the `seconds` key is required, and `null` means "until I turn it off" | the status after arming, or `{"error":"…"}` unless the length is more than 0 and at most 24 h. A request without the `seconds` key gets `{"error":"the request couldn't be read"}` and arms nothing |
 | `{"command":"disarm"}` | the status after disarming |
 | `{"command":"log"}` | `{"log":{"sessions":[…]}}`, the object above, or `{"error":"the session log can't be read"}` |
 
