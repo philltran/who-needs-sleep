@@ -59,6 +59,11 @@ public struct Watchdog: Sendable {
     /// the app is heard again, so nothing is relaunched until then. The
     /// adapter watches this process for its exit.
     public private(set) var appPID: Int32?
+    /// The process whose exit was handled last, and when. A heartbeat takes
+    /// one more queue hop than an exit, so its last one can arrive after the
+    /// exit; that heartbeat is dropped. Only for a heartbeat interval, so a
+    /// reused pid is heard after that. Forgotten once a heartbeat is heard.
+    private var exited: (pid: Int32, at: Uptime)?
     /// When recent relaunches happened, for spotting a crash loop.
     private var relaunches: [Uptime] = []
 
@@ -83,6 +88,9 @@ public struct Watchdog: Sendable {
 
     public mutating func handle(_ event: Event, at now: Uptime) -> [Action] {
         switch (event, state) {
+        case (.heartbeat(_, let pid), _) where isLate(pid, at: now):
+            // Sent before an exit that's already been handled.
+            return []
         case (.heartbeat(_, let pid), .killing(let killed, _)) where pid == killed:
             // Too late: it's being killed.
             return []
@@ -92,13 +100,16 @@ public struct Watchdog: Sendable {
             // gone counts as its exit.
             return []
         case (.heartbeat(let armed, let pid), _):
+            exited = nil
             appPID = pid
             state = armed ? .watching(lastHeartbeat: now) : .idle
             return []
         case (.appExited(let pid, _), .killing(let killed, _)) where pid == killed:
+            exited = (pid, now)
             return relaunch(at: now)
         case (.appExited(let pid, let journalFound), _):
             guard pid == appPID else { return [] }
+            exited = (pid, now)
             appPID = nil
             state = .idle
             // A cleared journal means the app disarmed before it went, whatever
@@ -121,12 +132,21 @@ public struct Watchdog: Sendable {
             guard let pid = appPID else { return relaunch(at: now) }
             state = .killing(pid: pid, since: now)
             return [.kill(pid: pid)]
-        case .killing:
+        case .killing(let pid, _):
+            // Relaunched without the exit seen; the killed app's last
+            // heartbeat may still come.
+            exited = (pid, now)
             return relaunch(at: now)
         case .grace, .retryingDisarm:
             state = .idle
             return [.disarm]
         }
+    }
+
+    /// Whether a heartbeat from `pid` was sent before its exit was handled.
+    private func isLate(_ pid: Int32, at now: Uptime) -> Bool {
+        guard let exited else { return false }
+        return pid == exited.pid && now < exited.at + Self.heartbeatInterval
     }
 
     private mutating func relaunch(at now: Uptime) -> [Action] {

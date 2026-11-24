@@ -174,68 +174,75 @@ struct WatchdogTests {
         #expect(watchdog.handle(.tick, at: start + 25) == [])
     }
 
-    /// Crashes the armed app and lets the relaunched one heartbeat, `times`
-    /// times, 30 s apart from `from`. Returns when the last crash happened.
-    func crashAndRecover(_ watchdog: inout Watchdog, times: Int, from: Uptime) -> Uptime {
+    /// Crashes the armed app and lets the relaunched one, under a new pid,
+    /// heartbeat, `times` times, 30 s apart from `from`. Returns when the
+    /// last crash happened and the pid of the app running now.
+    func crashAndRecover(
+        _ watchdog: inout Watchdog, times: Int, from: Uptime
+    ) -> (time: Uptime, pid: Int32) {
         var time = from
+        var pid = app
         for _ in 0..<times {
             time += 30
-            #expect(watchdog.handle(.appExited(pid: app, journalFound: true), at: time) == [.relaunch])
-            _ = watchdog.handle(.heartbeat(armed: true, pid: app), at: time + 3)
+            #expect(watchdog.handle(.appExited(pid: pid, journalFound: true), at: time) == [.relaunch])
+            pid += 1
+            _ = watchdog.handle(.heartbeat(armed: true, pid: pid), at: time + 3)
         }
-        return time
+        return (time, pid)
     }
 
     @Test("a 4th relaunch due within 5 minutes is a crash loop: it disarms instead")
     func crashLoopDisarms() {
         var watchdog = watching()
-        let third = crashAndRecover(&watchdog, times: 3, from: start)
+        let (third, pid) = crashAndRecover(&watchdog, times: 3, from: start)
 
-        #expect(watchdog.handle(.appExited(pid: app, journalFound: true), at: third + 30) == [.disarm])
+        #expect(watchdog.handle(.appExited(pid: pid, journalFound: true), at: third + 30) == [.disarm])
+        #expect(watchdog.nextDeadline == nil)
+        expectDropped(&watchdog, pid: pid, at: third + 30.5)
         #expect(watchdog.nextDeadline == nil)
     }
 
     @Test("a hang that would be the 4th relaunch in 5 minutes kills the app, then disarms instead of relaunching")
     func crashLoopAfterHang() {
         var watchdog = watching()
-        let third = crashAndRecover(&watchdog, times: 3, from: start)
+        let (third, pid) = crashAndRecover(&watchdog, times: 3, from: start)
 
-        #expect(watchdog.handle(.tick, at: third + 3 + 25) == [.kill(pid: app)])
-        #expect(watchdog.handle(.appExited(pid: app, journalFound: true), at: third + 29) == [.disarm])
+        #expect(watchdog.handle(.tick, at: third + 3 + 25) == [.kill(pid: pid)])
+        #expect(watchdog.handle(.appExited(pid: pid, journalFound: true), at: third + 29) == [.disarm])
     }
 
     @Test("relaunches more than 5 minutes apart aren't a crash loop")
     func spacedRelaunchesAreFine() {
         var watchdog = watching()
-        let third = crashAndRecover(&watchdog, times: 3, from: start)
+        let (third, pid) = crashAndRecover(&watchdog, times: 3, from: start)
 
         // The first relaunch, at start + 30, has aged out by start + 331.
-        #expect(watchdog.handle(.appExited(pid: app, journalFound: true), at: start + 331) == [.relaunch])
+        #expect(watchdog.handle(.appExited(pid: pid, journalFound: true), at: start + 331) == [.relaunch])
         #expect(third < start + 331)
     }
 
     @Test("a relaunch due exactly 5 minutes after the first relaunch isn't a crash loop")
     func crashLoopWindowEndsAtFiveMinutes() {
         var watchdog = watching()
-        _ = crashAndRecover(&watchdog, times: 3, from: start)
+        let (_, pid) = crashAndRecover(&watchdog, times: 3, from: start)
 
         // The first relaunch was at start + 30.
-        #expect(watchdog.handle(.appExited(pid: app, journalFound: true), at: start + 330) == [.relaunch])
+        #expect(watchdog.handle(.appExited(pid: pid, journalFound: true), at: start + 330) == [.relaunch])
     }
 
     @Test("a relaunch due just inside 5 minutes of the first relaunch is a crash loop")
     func crashLoopWindowIncludesJustUnderFiveMinutes() {
         var watchdog = watching()
-        _ = crashAndRecover(&watchdog, times: 3, from: start)
+        let (_, pid) = crashAndRecover(&watchdog, times: 3, from: start)
 
-        #expect(watchdog.handle(.appExited(pid: app, journalFound: true), at: start + 329.9) == [.disarm])
+        #expect(watchdog.handle(.appExited(pid: pid, journalFound: true), at: start + 329.9) == [.disarm])
     }
 
     @Test("after a crash loop, relaunching resumes only once the app heartbeats again on its own and the 5-minute window has aged")
     func crashLoopStopsUntilHeartbeatAndWindowAged() {
         var watchdog = watching()
-        let third = crashAndRecover(&watchdog, times: 3, from: start)
-        _ = watchdog.handle(.appExited(pid: app, journalFound: true), at: third + 30)
+        let (third, pid) = crashAndRecover(&watchdog, times: 3, from: start)
+        _ = watchdog.handle(.appExited(pid: pid, journalFound: true), at: third + 30)
 
         // The user launches it again, it arms, and crashes in the same window.
         #expect(watchdog.handle(.heartbeat(armed: true, pid: 6000), at: third + 40) == [])
@@ -277,6 +284,172 @@ struct WatchdogTests {
 
         #expect(watchdog.handle(.heartbeat(armed: true, pid: 777), at: start + 6) == [])
         #expect(watchdog.handle(.tick, at: start + 31) == [.kill(pid: 777)])
+    }
+
+    @Test("a late armed heartbeat from the crashed app changes nothing, and the relaunched app is heard")
+    func staleArmedHeartbeatDropped() {
+        var watchdog = relaunched(at: start + 4)
+        let deadline = watchdog.nextDeadline
+
+        #expect(watchdog.handle(.heartbeat(armed: true, pid: app), at: start + 4.1) == [])
+        #expect(watchdog.appPID == nil)
+        #expect(watchdog.nextDeadline == deadline)
+
+        #expect(watchdog.handle(.heartbeat(armed: true, pid: 5151), at: start + 6) == [])
+        #expect(watchdog.appPID == 5151)
+        #expect(watchdog.nextDeadline == start + 6 + Watchdog.missedHeartbeat)
+    }
+
+    @Test("a late disarmed heartbeat from the crashed app doesn't call off the grace, which still ends in a disarm")
+    func staleDisarmedHeartbeatKeepsGrace() {
+        var watchdog = relaunched(at: start + 4)
+        let deadline = watchdog.nextDeadline
+
+        #expect(watchdog.handle(.heartbeat(armed: false, pid: app), at: start + 4.1) == [])
+        #expect(watchdog.appPID == nil)
+        #expect(watchdog.nextDeadline == deadline)
+        #expect(watchdog.handle(.tick, at: start + 4 + Watchdog.grace) == [.disarm])
+    }
+
+    @Test("a late heartbeat from a killed app seen exiting is dropped after the relaunch")
+    func killedAppExitRecorded() {
+        var watchdog = watching()
+        _ = watchdog.handle(.tick, at: start + 25)
+        _ = watchdog.handle(.appExited(pid: app, journalFound: true), at: start + 25.5)
+        let deadline = watchdog.nextDeadline
+
+        #expect(watchdog.handle(.heartbeat(armed: true, pid: app), at: start + 26) == [])
+        #expect(watchdog.appPID == nil)
+        #expect(watchdog.nextDeadline == deadline)
+        #expect(watchdog.handle(.tick, at: start + 25.5 + Watchdog.grace) == [.disarm])
+    }
+
+    @Test("a late heartbeat from an app the kill found gone is dropped after the relaunch")
+    func killFoundExitRecorded() {
+        var watchdog = watching()
+        #expect(watchdog.handle(.tick, at: start + 25) == [.kill(pid: app)])
+        // The kill found the pid gone, or no longer the app, and reports it
+        // as the app's exit at once.
+        #expect(watchdog.handle(.appExited(pid: app, journalFound: true), at: start + 25) == [.relaunch])
+        let deadline = watchdog.nextDeadline
+
+        #expect(watchdog.handle(.heartbeat(armed: false, pid: app), at: start + 25.2) == [])
+        #expect(watchdog.appPID == nil)
+        #expect(watchdog.nextDeadline == deadline)
+        #expect(watchdog.handle(.tick, at: start + 25 + Watchdog.grace) == [.disarm])
+    }
+
+    @Test("one crash followed by a late heartbeat from it spends exactly one relaunch")
+    func staleHeartbeatSpendsOneRelaunch() {
+        var watchdog = relaunched(at: start + 4)
+        _ = watchdog.handle(.heartbeat(armed: true, pid: app), at: start + 4.1)
+
+        // The relaunched app is watched from its first heartbeat; nothing is
+        // killed or relaunched while it keeps beating.
+        for beat in 0...6 {
+            let time = start + 6 + Uptime(beat) * 10
+            #expect(watchdog.handle(.heartbeat(armed: true, pid: 5151), at: time) == [])
+            #expect(watchdog.handle(.tick, at: time + 5) == [])
+        }
+
+        // Two more relaunches fit the budget; only the 4th crash is a loop.
+        #expect(watchdog.handle(.appExited(pid: 5151, journalFound: true), at: start + 70) == [.relaunch])
+        _ = watchdog.handle(.heartbeat(armed: true, pid: 5152), at: start + 72)
+        #expect(watchdog.handle(.appExited(pid: 5152, journalFound: true), at: start + 80) == [.relaunch])
+        _ = watchdog.handle(.heartbeat(armed: true, pid: 5153), at: start + 82)
+        #expect(watchdog.handle(.appExited(pid: 5153, journalFound: true), at: start + 90) == [.disarm])
+    }
+
+    /// Sends a late heartbeat, armed and not, from `pid` and expects it to
+    /// change nothing: no action, the same app pid and the same deadline.
+    func expectDropped(_ watchdog: inout Watchdog, pid: Int32, at time: Uptime) {
+        for armed in [true, false] {
+            let appPID = watchdog.appPID, deadline = watchdog.nextDeadline
+            #expect(watchdog.handle(.heartbeat(armed: armed, pid: pid), at: time) == [])
+            #expect(watchdog.appPID == appPID)
+            #expect(watchdog.nextDeadline == deadline)
+        }
+    }
+
+    @Test("a late heartbeat from an app that quit doesn't start a watch")
+    func staleHeartbeatAfterQuitDropped() {
+        var watchdog = watching()
+        _ = watchdog.handle(.appExited(pid: app, journalFound: false), at: start + 4)
+
+        expectDropped(&watchdog, pid: app, at: start + 4.1)
+        #expect(watchdog.nextDeadline == nil)
+    }
+
+    @Test("a late heartbeat from an app that crash-looped doesn't stop a disarm retry")
+    func staleHeartbeatWhileRetryingDisarmDropped() {
+        var watchdog = watching()
+        let (third, pid) = crashAndRecover(&watchdog, times: 3, from: start)
+        #expect(watchdog.handle(.appExited(pid: pid, journalFound: true), at: third + 30) == [.disarm])
+        _ = watchdog.handle(.disarmFailed, at: third + 30)
+
+        expectDropped(&watchdog, pid: pid, at: third + 30.5)
+        #expect(watchdog.handle(.tick, at: third + 30 + Watchdog.disarmRetry) == [.disarm])
+    }
+
+    @Test("a heartbeat from the pid of an app that quit is heard once a heartbeat interval has passed, so a reused pid isn't ignored")
+    func reusedPIDAfterQuitHeard() {
+        var watchdog = watching()
+        _ = watchdog.handle(.appExited(pid: app, journalFound: false), at: start + 4)
+
+        #expect(watchdog.handle(.heartbeat(armed: true, pid: app), at: start + 4 + Watchdog.heartbeatInterval) == [])
+        #expect(watchdog.appPID == app)
+        #expect(watchdog.nextDeadline == start + 4 + Watchdog.heartbeatInterval + Watchdog.missedHeartbeat)
+    }
+
+    @Test("a relaunched app that got the crashed app's pid is heard once a heartbeat interval has passed")
+    func reusedPIDAfterRelaunchHeard() {
+        var watchdog = relaunched(at: start + 4)
+
+        expectDropped(&watchdog, pid: app, at: start + 4 + Watchdog.heartbeatInterval - 0.1)
+        #expect(watchdog.handle(.heartbeat(armed: true, pid: app), at: start + 4 + Watchdog.heartbeatInterval) == [])
+        #expect(watchdog.appPID == app)
+        #expect(watchdog.handle(.tick, at: start + 4 + Watchdog.grace) == [])
+    }
+
+    @Test("an app relaunched after the kill wait is heard, and the killed app's late heartbeat is dropped")
+    func killWaitRelaunchHearsNewApp() {
+        var watchdog = watching()
+        _ = watchdog.handle(.tick, at: start + 25)
+        #expect(watchdog.handle(.tick, at: start + 25 + Watchdog.killWait) == [.relaunch])
+
+        expectDropped(&watchdog, pid: app, at: start + 27.5)
+        #expect(watchdog.handle(.heartbeat(armed: true, pid: 5151), at: start + 28) == [])
+        #expect(watchdog.appPID == 5151)
+    }
+
+    @Test("a late disarmed heartbeat from an app killed without its exit being seen doesn't call off the grace")
+    func killWaitRelaunchKeepsGrace() {
+        var watchdog = watching()
+        _ = watchdog.handle(.tick, at: start + 25)
+        _ = watchdog.handle(.tick, at: start + 25 + Watchdog.killWait)
+
+        #expect(watchdog.handle(.heartbeat(armed: false, pid: app), at: start + 27.5) == [])
+        #expect(watchdog.handle(.tick, at: start + 27 + Watchdog.grace) == [.disarm])
+    }
+
+    @Test("another process exiting after a crash doesn't make the crashed app's late heartbeat count")
+    func otherExitKeepsCrashedPIDLate() {
+        var watchdog = relaunched(at: start + 4)
+
+        #expect(watchdog.handle(.appExited(pid: 999, journalFound: true), at: start + 5) == [])
+        expectDropped(&watchdog, pid: app, at: start + 6)
+        #expect(watchdog.handle(.tick, at: start + 4 + Watchdog.grace) == [.disarm])
+    }
+
+    @Test("once another pid's heartbeat is heard, the crashed app's pid is an ordinary one again")
+    func exitedPIDForgotten() {
+        var watchdog = relaunched(at: start + 4)
+        _ = watchdog.handle(.heartbeat(armed: false, pid: 5151), at: start + 6)
+
+        // The pid is reused by a new launch of the app.
+        #expect(watchdog.handle(.heartbeat(armed: true, pid: app), at: start + 8) == [])
+        #expect(watchdog.appPID == app)
+        #expect(watchdog.handle(.tick, at: start + 8 + Watchdog.missedHeartbeat) == [.kill(pid: app)])
     }
 
     @Test("a disarmed app can be replaced by another process's heartbeat")

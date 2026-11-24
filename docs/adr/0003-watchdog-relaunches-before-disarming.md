@@ -14,6 +14,7 @@ Amended in #8 (2026-11-14), recording how it was built:
 - **Only the app in its own bundle is heard.** The watchdog accepts a connection only when the peer's executable (`proc_pidpath` of the connection's pid) is the app executable of the bundle the watchdog lives in, as that bundle's Info.plist names it (`CFBundleExecutable`). So a second copy of the app, such as an Xcode build next to the installed one, can't heartbeat.
   - A code-signing requirement isn't set, because it is weak under ad-hoc signing. It is worth adding with Developer ID.
   - Even from the app, a heartbeat from another pid never replaces an armed app that hasn't exited. That app keeps the watch until it exits, or until it is killed for missing its own heartbeat.
+  - A heartbeat from a pid whose exit was already handled is dropped. Heartbeats can arrive after the exit, because they take one more queue hop. The drop lasts one heartbeat interval (10 s) from the handled exit, so a reused pid is heard after that. A relaunch after the kill wait, with the exit never seen, counts as the killed pid's exit.
 - **Crash vs hang.** The watchdog watches the tracked app's process for an exit.
   - An exit relaunches at once if the journal still says the app armed (or can't be read). A cleared journal means a normal quit, whatever the last heartbeat said.
   - No heartbeat for 25 s while armed is a hang. The watchdog sends SIGKILL, then relaunches once the exit is seen, or after 2 s.
