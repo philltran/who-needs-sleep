@@ -44,6 +44,28 @@ enum Recorded {
             ["\(home)/.nvm/versions/node/v24.14.1/bin/npm", "exec", "@shopify/dev-mcp@1.17.0"])
     }
 
+    /// A background shell (`run_in_background`) still running a long command,
+    /// such as a dev server: the same `zsh -c` child of the native `claude`
+    /// binary as a foreground tool command. This returns only the shell;
+    /// callers add the command's own child under it, and a `caffeinate` if
+    /// they want one. The snapshot and cwd ids are placeholders, not the
+    /// recorded ids. This is ADR-0009's known limitation: the shape can't be
+    /// told from a foreground command.
+    static func claudeBackgroundShell(parent: ProcessRecord, command: String = "sleep 90", pid: Int32 = 58113)
+        -> ProcessRecord
+    {
+        process(
+            pid, parent: parent.pid, "/bin/zsh",
+            [
+                "-c",
+                "source \(home)/.claude/shell-snapshots/snapshot-zsh-1-bg40.sh 2>/dev/null || true"
+                    + " && \\builtin setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL NO_BRACE_CCL NO_MAGIC_EQUAL_SUBST NO_EQUALS 2>/dev/null || true"
+                    + " && { \\builtin unalias -- 'which'; \\builtin unset -f -- 'which'; } >/dev/null 2>&1 || true"
+                    + " && { \\builtin unalias -- 'unsetenv'; \\builtin unset -f -- 'unsetenv'; } >/dev/null 2>&1 || true"
+                    + " && eval '\(command)' < /dev/null && pwd -P >| /tmp/claude-bg40-cwd",
+            ])
+    }
+
     // MARK: Claude Code installed with npm (issue #22, 2.1.325)
 
     static let nodeBin = "\(home)/.nvm/versions/node/v24.14.1/bin"

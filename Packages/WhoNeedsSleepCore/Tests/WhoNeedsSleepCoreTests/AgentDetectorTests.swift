@@ -71,6 +71,37 @@ struct AgentDetectorTests {
         #expect(detector.busyAgents(in: idle, at: Recorded.start + 91) == [])
     }
 
+    @Test(
+        "KNOWN LIMITATION (ADR-0009): a Claude Code background shell left running reads busy on every reading, with or without a keep-awake request",
+        arguments: [false, true])
+    func backgroundShellIsKnownLimitation(withCaffeinate: Bool) {
+        // KNOWN LIMITATION, pinned as existing behaviour, not wanted behaviour
+        // (ADR-0009): a background shell has the same shape as a tool command,
+        // so it looks busy for as long as it runs. The fix is ADR-0009's
+        // planned lifecycle hooks.
+        // The withCaffeinate: false case is the pin: busy comes from the shell
+        // alone. The withCaffeinate: true case passes on the keep-awake request
+        // by itself, so it documents "with or without" and doesn't pin the shell.
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let shell = Recorded.claudeBackgroundShell(parent: Recorded.claudeCode)
+        let sleep = Recorded.process(58114, parent: shell.pid, "/bin/sleep", ["90"])
+        let caffeinate = Recorded.caffeinate(parent: Recorded.claudeCode)
+        let base = [Recorded.loginShell, Recorded.claudeCode, shell, sleep]
+        let working = SystemSnapshot(
+            processes: withCaffeinate ? base + [caffeinate] : base,
+            assertions: withCaffeinate ? [PowerAssertion(pid: caffeinate.pid, type: "PreventUserIdleSystemSleep")] : [])
+        let claudeCode = [BusyAgent(name: "Claude Code", pid: 48962)]
+
+        // Every reading while the shell is present stays busy, far past the 90 s hold-off.
+        for seconds in [0, 91, 600, 3600] {
+            #expect(detector.busyAgents(in: working, at: Recorded.start + TimeInterval(seconds)) == claudeCode, "\(seconds) s")
+        }
+        // Once the shell exits, the hold-off counts from its last busy reading.
+        let idle = SystemSnapshot(processes: [Recorded.loginShell, Recorded.claudeCode], assertions: [])
+        #expect(detector.busyAgents(in: idle, at: Recorded.start + 3600 + 89) == claudeCode)
+        #expect(detector.busyAgents(in: idle, at: Recorded.start + 3600 + 91) == [])
+    }
+
     @Test("Codex stays busy just inside its 5 min hold-off and stops just past it")
     func codexHoldOff() {
         var detector = AgentDetector(watched: WatchedAgent.defaults)
