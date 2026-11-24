@@ -91,6 +91,54 @@ struct JournalFormatTests {
         #expect(try FileOpenSessionJournal(url: url).read() == session)
     }
 
+    /// The disarm a later version journals (#45); the fixtures above, with
+    /// none, are an earlier version's.
+    @Test("the open session with a disarm reads back from its stored form, fail closed or not", arguments: [
+        (
+            #"{"start":821692800,"leftDeskMode":true,"savedAt":821696401,"armingReason":{"agent":{"name":"Claude Code","pid":48962}},"batteryAtStart":80,"startUnknown":false,"disarm":{"stretch":{"reason":"on battery for 2 h with the lid closed (battery cap)","rule":{"batteryCap":{"seconds":7200}},"at":821696400,"sleptAt":821696401,"appStopped":false},"since":821696400,"failClosed":false}}"#,
+            OpenSession(
+                start: armedAt, leftDeskMode: true, savedAt: end + 1, armingReason: .agent(name: "Claude Code", pid: 48962),
+                batteryAtStart: 80, peakThermal: nil,
+                disarm: OpenSessionDisarm(
+                    stretch: SessionDisarm(.latched(.batteryCap(.seconds(7200))), at: end, sleptAt: end + 1), since: end,
+                    failClosed: false))
+        ),
+        (
+            #"{"start":821692800,"leftDeskMode":false,"savedAt":821696400,"startUnknown":false,"disarm":{"stretch":{"reason":"can't read the thermal state","at":821696400,"appStopped":false},"since":821696400,"failClosed":true}}"#,
+            OpenSession(
+                start: armedAt, leftDeskMode: false, savedAt: end, armingReason: nil, batteryAtStart: nil,
+                peakThermal: nil,
+                disarm: OpenSessionDisarm(
+                    stretch: SessionDisarm(.thermalUnreadable, at: end), since: end, failClosed: true))
+        ),
+    ])
+    func openSessionWithDisarm(json: String, session: OpenSession) throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = try place(json, named: "open-session.json")
+
+        #expect(try FileOpenSessionJournal(url: url).read() == session)
+    }
+
+    @Test("an open session with a disarm, and one without, round-trips through its file")
+    func openSessionRoundTrip() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let journal = FileOpenSessionJournal(url: directory.appendingPathComponent("open-session.json"))
+        var session = OpenSession(
+            start: Self.armedAt, leftDeskMode: true, switchedToBattery: Self.armedAt + 600, savedAt: Self.end,
+            armingReason: .agent(name: "Claude Code", pid: 48962), batteryAtStart: 80, peakThermal: .fair)
+        session.disarm = OpenSessionDisarm(
+            stretch: SessionDisarm(.latched(.hotBag(.seconds(300))), at: Self.end - 60, sleptAt: Self.end),
+            since: Self.end - 30, failClosed: false)
+
+        try journal.write(session)
+        #expect(try journal.read() == session)
+
+        session.disarm = nil
+        try journal.write(session)
+        #expect(try journal.read() == session)
+    }
+
     @Test("the session log reads back from its stored form")
     func sessionLog() throws {
         defer { try? FileManager.default.removeItem(at: directory) }

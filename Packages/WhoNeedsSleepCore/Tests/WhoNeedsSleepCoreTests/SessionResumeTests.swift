@@ -628,6 +628,237 @@ struct SessionResumeTests {
         #expect(summary.session.disarm == expected)
     }
 
+    // MARK: The journaled disarm (#45)
+
+    /// A session the battery cap disarms at +7202 with the lid closed, and
+    /// the Mac sleeps at +7203, before the next reading.
+    func cappedThenSlept() -> AgentArming {
+        let crashed = agentArming(bootedAt: booted)
+        crashed.update(with: working, at: start)
+        crashed.update(with: working, at: start + 2)
+        #expect(crashed.update(with: working, at: start + 7202) == cap)
+        crashed.systemWillSleep(at: start + 7203)
+        return crashed
+    }
+
+    /// The record of `cappedThenSlept`'s session, as the running app would
+    /// have made it.
+    var cappedRecord: LidClosedSession {
+        LidClosedSession(
+            start: start + 2, end: start + 7202, armingReason: .agent(name: "Claude Code", pid: 48962),
+            disarm: SessionDisarm(.latched(.batteryCap(.seconds(7200))), at: start + 7202, sleptAt: start + 7203),
+            batteryAtStart: 80, batteryAtEnd: nil, peakThermal: .nominal, deskMode: false)
+    }
+
+    @Test("a battery-cap disarm journaled before the Mac slept gives the session's true record after a restart")
+    func journaledDisarmAfterRestart() {
+        _ = cappedThenSlept()
+
+        let (arming, _) = relaunch(at: start + 9000, bootedAt: start + 8000)
+
+        #expect(sessionLog.sessions == [cappedRecord])
+        #expect(sessionLog.sessions.first?.disarm?.appStopped == false)
+        #expect(arming.takeLidOpenSummary() == nil)
+    }
+
+    /// A fail-closed disarm at +7000, a sleep at +7001, then the battery cap
+    /// at +7202 takes over the stretch, before the next reading.
+    func reasonChangedThenSlept() -> AgentArming {
+        let crashed = agentArming(bootedAt: booted)
+        crashed.update(with: working, at: start)
+        crashed.update(with: working, at: start + 2)
+        sensors.thermalLevel = nil
+        #expect(crashed.update(with: working, at: start + 7000) == .disarmed(.thermalUnreadable))
+        crashed.systemWillSleep(at: start + 7001)
+        #expect(crashed.update(with: working, at: start + 7202) == cap)
+        sensors.thermalLevel = .nominal
+        return crashed
+    }
+
+    enum StopPath: CaseIterable {
+        case laterBoot, lidOpenAtLaunch, beforeLaunchPass, launchPassDisarms
+    }
+
+    @Test(
+        "after a change of reason, each path records the session ending at the change, with the stretch's first disarm and sleep",
+        arguments: StopPath.allCases)
+    func reasonChangeRecordedAtChange(path: StopPath) {
+        _ = reasonChangedThenSlept()
+        switch path {
+        case .laterBoot:
+            _ = relaunch(at: start + 9000, bootedAt: start + 8000)
+        case .lidOpenAtLaunch:
+            sensors.lid = false
+            _ = agentArming(bootedAt: booted)
+        case .beforeLaunchPass:
+            let arming = agentArming(bootedAt: booted)
+            sensors.lid = false
+            arming.recheckPolicy(at: start + 9000)
+        case .launchPassDisarms:
+            let (arming, decision) = relaunch(at: start + 9000, bootedAt: booted)
+            #expect(decision == cap)
+            sensors.lid = false
+            arming.update(with: working, at: start + 9002)
+        }
+
+        #expect(sessionLog.sessions.map(\.end) == [start + 7202])
+        #expect(
+            sessionLog.sessions.map(\.disarm)
+                == [SessionDisarm(.latched(.batteryCap(.seconds(7200))), at: start + 7000, sleptAt: start + 7001)])
+    }
+
+    @Test("a fail-closed disarm journaled before a restart still gives the app-stopped record, at the last journal write")
+    func failClosedDisarmAfterRestart() {
+        let crashed = agentArming(bootedAt: booted)
+        crashed.update(with: working, at: start)
+        crashed.update(with: working, at: start + 2)
+        sensors.thermalLevel = nil
+        #expect(crashed.update(with: working, at: start + 3000) == .disarmed(.thermalUnreadable))
+        crashed.systemWillSleep(at: start + 3001)
+        sensors.thermalLevel = .nominal
+
+        _ = relaunch(at: start + 9000, bootedAt: start + 8000)
+
+        #expect(sessionLog.sessions.map(\.end) == [start + 3001])
+        #expect(sessionLog.sessions.map(\.disarm) == [.appStopped(at: start + 3001)])
+    }
+
+    @Test("a non-fail-closed disarm journaled before the lid opened gives the session's true record at launch")
+    func journaledDisarmLidOpen() {
+        _ = cappedThenSlept()
+        sensors.lid = false
+
+        let arming = agentArming(bootedAt: booted)
+
+        #expect(sessionLog.sessions == [cappedRecord])
+        #expect(openSession.session == nil)
+        arming.update(with: working, at: start + 9000)
+        #expect(arming.takeLidOpenSummary() == nil)
+    }
+
+    @Test("a resumed session that ends before the launch pass, with a journaled disarm, is recorded from that disarm")
+    func journaledDisarmBeforeLaunchPass() throws {
+        _ = cappedThenSlept()
+        let arming = agentArming(bootedAt: booted)
+
+        sensors.lid = false
+        arming.recheckPolicy(at: start + 9000)
+
+        #expect(sessionLog.sessions == [cappedRecord])
+        #expect(openSession.session == nil)
+        // The running app's own record, so its summary notifies too (D45-1).
+        let summary = try #require(arming.takeLidOpenSummary())
+        #expect(summary.session == cappedRecord)
+        #expect(summary.notifies)
+    }
+
+    @Test("a same-boot relaunch the launch pass disarms keeps the journaled stretch, so the session ends at the disarm")
+    func resumedStretchThroughLaunchPass() {
+        _ = cappedThenSlept()
+
+        let (arming, decision) = relaunch(at: start + 9000, bootedAt: booted)
+        #expect(decision == cap)
+        #expect(openSession.session?.disarm?.since == start + 7202)
+        arming.update(with: working, at: start + 9002)
+
+        var expected = cappedRecord
+        expected.batteryAtEnd = 80
+        #expect(sessionLog.sessions == [expected])
+        #expect(openSession.session == nil)
+    }
+
+    @Test("a same-boot relaunch the launch pass arms ends the journaled stretch, which is journaled without it")
+    func resumedStretchEndsWhenArmed() {
+        let crashed = agentArming(bootedAt: booted)
+        crashed.update(with: working, at: start)
+        crashed.update(with: working, at: start + 2)
+        sensors.thermalLevel = nil
+        crashed.update(with: working, at: start + 1200)
+        crashed.systemWillSleep(at: start + 1201)
+        #expect(openSession.session?.disarm?.failClosed == true)
+        sensors.thermalLevel = .nominal
+
+        let (arming, decision) = relaunch(at: start + 1300, bootedAt: booted)
+        #expect(decision == claudeCode)
+        #expect(openSession.session?.start == start + 2)
+        #expect(openSession.session?.disarm == nil)
+        sensors.lid = false
+        arming.update(with: working, at: start + 1400)
+
+        #expect(sessionLog.sessions.map(\.end) == [start + 1400])
+        #expect(sessionLog.sessions.map(\.disarm) == [nil])
+    }
+
+    @Test("a stretch journaled fail closed, resumed into a disarm that isn't, ends the session at the relaunch")
+    func failClosedStretchResumed() {
+        let crashed = agentArming(bootedAt: booted)
+        crashed.update(with: working, at: start)
+        crashed.update(with: working, at: start + 2)
+        sensors.thermalLevel = nil
+        crashed.update(with: working, at: start + 1200)
+        crashed.systemWillSleep(at: start + 1201)
+        sensors.thermalLevel = .nominal
+
+        let (arming, decision) = relaunch(at: start + 1300, bootedAt: booted, with: idle)
+        #expect(decision == .disarmed(.noBusyAgent))
+        arming.update(with: idle, at: start + 1302)
+
+        #expect(sessionLog.sessions.map(\.end) == [start + 1300])
+        #expect(
+            sessionLog.sessions.map(\.disarm) == [SessionDisarm(.noBusyAgent, at: start + 1200, sleptAt: start + 1201)])
+    }
+
+    @Test("a failed journal write of the stretch doesn't disarm, and is retried at the next reading")
+    func stretchWriteRetried() {
+        let crashed = agentArming(bootedAt: booted)
+        crashed.update(with: working, at: start)
+        crashed.update(with: working, at: start + 2)
+        sensors.thermalLevel = nil
+        openSession.failsWrite = true
+        #expect(crashed.update(with: working, at: start + 1200) == .disarmed(.thermalUnreadable))
+        #expect(openSession.session?.disarm == nil)
+        sensors.thermalLevel = .nominal
+        openSession.failsWrite = false
+        crashed.recheckPolicy(at: start + 1201)
+        #expect(openSession.session?.disarm?.stretch == SessionDisarm(.thermalUnreadable, at: start + 1200))
+
+        openSession.failsWrite = true
+        #expect(crashed.update(with: working, at: start + 1202) == claudeCode)
+        #expect(openSession.session?.disarm != nil)
+        openSession.failsWrite = false
+        #expect(crashed.update(with: working, at: start + 1204) == claudeCode)
+        #expect(openSession.session?.disarm == nil)
+    }
+
+    @Test("a stale journal with a stretch, resumed into a disarm, still never replaces the complete record")
+    func staleStretchKeepsCompleteRecord() {
+        let complete = completeRecordLeftJournaled()
+        #expect(openSession.session?.disarm?.stretch == SessionDisarm(.noBusyAgent, at: start + 600))
+
+        let (arming, decision) = relaunch(at: start + 700, bootedAt: booted, with: idle)
+        #expect(decision == .disarmed(.noBusyAgent))
+        arming.update(with: idle, at: start + 702)
+        sensors.lid = false
+        arming.update(with: idle, at: start + 800)
+
+        #expect(sessionLog.sessions == complete)
+        #expect(arming.takeLidOpenSummary() == nil)
+        #expect(openSession.session == nil)
+    }
+
+    @Test("a stale journal with a stretch, dropped at launch, never replaces the complete record", arguments: [false, true])
+    func droppedStaleStretchKeepsCompleteRecord(laterBoot: Bool) {
+        let complete = completeRecordLeftJournaled()
+        #expect(complete.first?.disarm?.sleptAt == start + 605)
+        #expect(openSession.session?.disarm != nil)
+        if !laterBoot { sensors.lid = false }
+
+        _ = relaunch(at: start + 9000, bootedAt: laterBoot ? start + 8000 : booted)
+
+        #expect(sessionLog.sessions == complete)
+        #expect(openSession.session == nil)
+    }
+
     @Test("a dropped desk-mode session is logged as one")
     func droppedDeskMode() {
         openSession.preload(journaled(start: booted - 600, savedAt: booted - 60, leftDeskMode: false))

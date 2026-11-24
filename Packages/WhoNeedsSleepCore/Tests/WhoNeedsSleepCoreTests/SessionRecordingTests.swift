@@ -432,6 +432,81 @@ struct SessionRecordingTests {
                 == SessionDisarm(.latched(.batteryCap(.seconds(7200))), at: start + 7000, sleptAt: start + 7001))
     }
 
+    // MARK: The journaled disarm (#45)
+
+    @Test("a disarm that starts a stretch journals the open session with it, and a will-sleep with when the Mac slept")
+    func journalsStretchAndSleep() {
+        let arming = cappedSession()
+        let cap = SessionDisarm(.latched(.batteryCap(.seconds(7200))), at: start + 7202)
+        #expect(openSession.session?.disarm == OpenSessionDisarm(stretch: cap, since: start + 7202, failClosed: false))
+        #expect(openSession.session?.savedAt == start + 7202)
+
+        arming.systemWillSleep(at: start + 7203)
+        let writes = openSession.writes
+        arming.systemWillSleep(at: start + 8000)
+
+        var slept = cap
+        slept.sleptAt = start + 7203
+        #expect(openSession.session?.disarm == OpenSessionDisarm(stretch: slept, since: start + 7202, failClosed: false))
+        #expect(openSession.session?.savedAt == start + 7203)
+        #expect(openSession.writes == writes)
+    }
+
+    @Test("a change of reason journals the stretch with it, keeping when it began and when the Mac slept")
+    func journalsReasonChange() {
+        intoTheBag()
+        let arming = agentArming()
+        arming.update(with: working, at: start)
+        arming.update(with: working, at: start + 2)
+        sensors.thermalLevel = nil
+        arming.update(with: working, at: start + 7000)
+        #expect(
+            openSession.session?.disarm
+                == OpenSessionDisarm(
+                    stretch: SessionDisarm(.thermalUnreadable, at: start + 7000), since: start + 7000, failClosed: true))
+        arming.systemWillSleep(at: start + 7001)
+
+        #expect(arming.update(with: working, at: start + 7202) == .disarmed(.latched(.batteryCap(.seconds(7200)))))
+
+        #expect(
+            openSession.session?.disarm
+                == OpenSessionDisarm(
+                    stretch: SessionDisarm(.latched(.batteryCap(.seconds(7200))), at: start + 7000, sleptAt: start + 7001),
+                    since: start + 7202, failClosed: false))
+    }
+
+    @Test("arming again journals the open session without the stretch")
+    func armingClearsStretch() {
+        intoTheBag()
+        let arming = agentArming()
+        arming.update(with: working, at: start)
+        arming.update(with: working, at: start + 2)
+        sensors.thermalLevel = nil
+        arming.update(with: working, at: start + 1200)
+        #expect(openSession.session?.disarm != nil)
+
+        sensors.thermalLevel = .nominal
+        #expect(arming.update(with: working, at: start + 1202) == .armed(claudeCode))
+
+        #expect(openSession.session?.start == start + 2)
+        #expect(openSession.session?.disarm == nil)
+        #expect(openSession.session?.savedAt == start + 1202)
+    }
+
+    @Test("a change of arming reason while armed doesn't journal the open session again")
+    func armedReasonChangeNoWrite() {
+        intoTheBag()
+        let arming = agentArming()
+        arming.update(with: working, at: start)
+        arming.update(with: working, at: start + 2)
+        arming.startOverride(for: nil, at: start + 10)
+        let writes = openSession.writes
+
+        #expect(arming.update(with: idle, at: start + 20) == .armed(.manualOverride(until: nil)))
+
+        #expect(openSession.writes == writes)
+    }
+
     @Test("a session that started with the battery unreadable takes its first readable charge as its start")
     func batteryAtStartFilled() throws {
         intoTheBag()

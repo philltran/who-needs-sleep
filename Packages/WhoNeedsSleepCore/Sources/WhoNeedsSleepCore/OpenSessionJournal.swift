@@ -17,7 +17,8 @@ public struct OpenSession: Sendable, Equatable, Codable {
     /// When this was last journaled. The journal is written only when a
     /// field changes, not at every reading, so the app may have run well
     /// past it; a session the app stopped during is taken to have stopped
-    /// then.
+    /// then, unless it journaled a disarm that isn't fail closed, which
+    /// gives its true end.
     public var savedAt: Date
     /// What the app first armed for in the session; nil when unknown.
     public var armingReason: ArmingReason?
@@ -27,10 +28,15 @@ public struct OpenSession: Sendable, Equatable, Codable {
     /// started, after a journal couldn't be read. Its clocks resume from it,
     /// but it's never recorded, as nothing else true is known of it.
     public var startUnknown: Bool
+    /// The disarmed stretch in effect, so a session the app stops during
+    /// still gets its true record; nil while armed, and in a journal an
+    /// earlier version wrote.
+    public var disarm: OpenSessionDisarm?
 
     public init(
         start: Date, leftDeskMode: Bool, switchedToBattery: Date? = nil, warmSince: Date? = nil, savedAt: Date,
-        armingReason: ArmingReason?, batteryAtStart: Int?, peakThermal: ThermalLevel?, startUnknown: Bool = false
+        armingReason: ArmingReason?, batteryAtStart: Int?, peakThermal: ThermalLevel?, startUnknown: Bool = false,
+        disarm: OpenSessionDisarm? = nil
     ) {
         self.start = start
         self.leftDeskMode = leftDeskMode
@@ -41,6 +47,7 @@ public struct OpenSession: Sendable, Equatable, Codable {
         self.batteryAtStart = batteryAtStart
         self.peakThermal = peakThermal
         self.startUnknown = startUnknown
+        self.disarm = disarm
     }
 
     /// A start-unknown session, journaled so its bound survives later
@@ -49,6 +56,33 @@ public struct OpenSession: Sendable, Equatable, Codable {
         OpenSession(
             start: earliestStart, leftDeskMode: true, savedAt: earliestStart, armingReason: nil, batteryAtStart: nil,
             peakThermal: nil, startUnknown: true)
+    }
+}
+
+/// The disarmed stretch of an open lid-closed session, journaled when it
+/// starts, when its reason changes and when the Mac is seen sleeping in it.
+public struct OpenSessionDisarm: Sendable, Equatable, Codable {
+    /// The stretch as the session log records it: its reason, its rule when
+    /// that's a safety rule, when it began and when the Mac was seen
+    /// sleeping.
+    public var stretch: SessionDisarm
+    /// When the app took on its current reason: the session's end, unless
+    /// that reason is fail closed.
+    public var since: Date
+    /// The current reason is fail closed, which doesn't end the session, so
+    /// its true end isn't known if the app stops during it.
+    public var failClosed: Bool
+
+    public init(stretch: SessionDisarm, since: Date, failClosed: Bool) {
+        self.stretch = stretch
+        self.since = since
+        self.failClosed = failClosed
+    }
+
+    /// How the session ended if the app stopped during this stretch: at
+    /// `since`, with the stretch; nil when that's unknown.
+    var ending: (end: Date, disarm: SessionDisarm)? {
+        failClosed ? nil : (since, stretch)
     }
 }
 
@@ -77,8 +111,9 @@ public struct SessionAtLaunch: Sendable, Equatable {
     /// The session that carries on; nil when none does.
     public var resumed: ResumedSession?
     /// A journaled session that doesn't carry on, from an earlier boot or
-    /// found with the lid open, to clear, and to record as ended when the
-    /// app stopped unless its start is unknown.
+    /// found with the lid open, to clear, and to record unless its start is
+    /// unknown: as ended when the app stopped, unless it journaled a disarm
+    /// that isn't fail closed, which gives its true end.
     public var dropped: OpenSession?
 
     public init(resumed: ResumedSession? = nil, dropped: OpenSession? = nil) {

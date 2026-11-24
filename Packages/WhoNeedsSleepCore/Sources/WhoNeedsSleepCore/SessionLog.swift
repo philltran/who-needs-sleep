@@ -136,9 +136,10 @@ extension [LidClosedSession] {
     /// earlier version wrote. Nil when it's declined: a complete record, one
     /// that isn't of the app having stopped, is replaced only by the same
     /// run's re-record of it, with when the Mac slept. So neither a record
-    /// of the app having stopped nor one of a session `resumed` at launch
-    /// replaces it: that session had ended, so the journal that resumed it
-    /// was stale. Either still replaces a record of the app having stopped.
+    /// of the app having stopped nor one of a session `resumed` at launch,
+    /// or dropped there, from its open-session journal replaces it: that
+    /// session had ended, so the journal was stale. Either still replaces a
+    /// record of the app having stopped.
     /// Only the session's first 100 network events are kept.
     public func recording(_ session: LidClosedSession, resumed: Bool = false) -> [LidClosedSession]? {
         var session = session

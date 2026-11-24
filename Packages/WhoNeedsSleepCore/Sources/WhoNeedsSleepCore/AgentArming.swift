@@ -67,7 +67,8 @@ public final class AgentArming {
 
     /// Reads the journaled safety latch, so it holds from the first decision,
     /// and the open session, so its clocks carry on. A journaled session that
-    /// doesn't carry on is recorded as ended when the app stopped.
+    /// doesn't carry on is recorded as ended when the app stopped, unless it
+    /// journaled a disarm that isn't fail closed, which gives its true end.
     public init(
         watched: [WatchedAgent], controller: ArmingController, watchdog: WatchdogHealth, bootTime: any BootTime,
         sensors: any SafetySensors, latchJournal: any SafetyLatchJournal, sessionLog: any SessionLog,
@@ -102,14 +103,21 @@ public final class AgentArming {
         // A session from an earlier boot, or one the lid opened on, is
         // recorded and cleared first, so a later relaunch can't record it
         // again even if what follows can't be journaled.
+        // With a journaled disarm that isn't fail closed, it ended as the
+        // running app would have recorded it; otherwise when the app stopped.
+        // Like a resumed session, it never replaces a complete record of the
+        // same start: that journal was stale.
         if let dropped = atLaunch.dropped {
             if !dropped.startUnknown {
+                // Not shared with the recorder's: a session that ends before
+                // the launch pass ends at that reading, not at `savedAt`.
+                let (end, disarm) = dropped.disarm?.ending ?? (dropped.savedAt, .appStopped(at: dropped.savedAt))
                 record(
                     LidClosedSession(
-                        start: dropped.start, end: dropped.savedAt, armingReason: dropped.armingReason,
-                        disarm: .appStopped(at: dropped.savedAt), batteryAtStart: dropped.batteryAtStart,
-                        batteryAtEnd: nil, peakThermal: dropped.peakThermal, deskMode: !dropped.leftDeskMode),
-                    resumed: false)
+                        start: dropped.start, end: end, armingReason: dropped.armingReason, disarm: disarm,
+                        batteryAtStart: dropped.batteryAtStart, batteryAtEnd: nil, peakThermal: dropped.peakThermal,
+                        deskMode: !dropped.leftDeskMode),
+                    resumed: true)
             }
             clearOpenSession()
         }
@@ -256,7 +264,7 @@ public final class AgentArming {
     /// no longer the latest disarm reason.
     private func settle(at now: Date) {
         // The session log says when the app disarmed, and why.
-        recorder.observe(controller.state, at: now)
+        _ = perform(recorder.observe(controller.state, at: now))
         guard case .armed = controller.state else { return }
         if userDisarm != .suppressingAgents { userDisarm = nil }
         if activeOverride(at: now) == nil { override = nil }
