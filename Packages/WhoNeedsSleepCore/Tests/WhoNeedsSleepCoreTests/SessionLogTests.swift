@@ -249,6 +249,30 @@ struct SessionLogTests {
         #expect(try log.read() == [tStoppedLater, u])
     }
 
+    @Test("a resumed session's record never replaces a complete one with the same start, only one of the app having stopped")
+    func resumedDoesntReplaceComplete() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let complete = session(startingAt: start)
+        let other = session(startingAt: start + 10_000)
+        var resumed = complete
+        resumed.end = start + 9000
+        resumed.disarm = nil
+
+        #expect([complete, other].recording(resumed, resumed: true) == nil)
+        #expect([complete, other].recording(resumed) == [resumed, other])
+
+        var stopped = complete
+        stopped.end = start + 2
+        stopped.disarm = .appStopped(at: start + 2)
+        #expect([stopped, other].recording(resumed, resumed: true) == [resumed, other])
+        #expect([other].recording(resumed, resumed: true) == [other, resumed])
+
+        try log.record(complete)
+        try log.record(other)
+        #expect(try !log.record(resumed, resumed: true))
+        #expect(try log.read() == [complete, other])
+    }
+
     @Test("a boot time stored and read back compares exactly equal, so a start-unknown session is recognised")
     func bootTimeRoundTrip() throws {
         defer { try? FileManager.default.removeItem(at: directory) }

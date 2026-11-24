@@ -9,8 +9,9 @@ struct SessionRecorder {
         /// The session ended: clear the open-session journal.
         case clearJournal
         /// Record the ended session in the session log, or record it again
-        /// with when the Mac slept.
-        case record(LidClosedSession)
+        /// with when the Mac slept. `resumed` when it's the first record of
+        /// a session resumed at launch, which never replaces a complete one.
+        case record(LidClosedSession, resumed: Bool)
         /// The lid opened after a session that gets a summary.
         case summary(LidOpenSummary)
     }
@@ -18,6 +19,9 @@ struct SessionRecorder {
     /// The open session, journaled while it lasts; nil outside one. A
     /// start-unknown one is never recorded.
     private(set) var open: OpenSession?
+    /// The start of the session resumed at launch from an earlier run's
+    /// journal, if one was.
+    private var resumedStart: Date?
     /// The session's start as the clocks had it at the last reading.
     private var sessionStart: Date?
     private var batteryAtEnd: Int?
@@ -39,6 +43,7 @@ struct SessionRecorder {
         switch resumed {
         case .known(let session):
             open = session
+            resumedStart = session.start
             sessionStart = session.start
             stoppedDisarm = .appStopped(at: session.savedAt)
         case .unknown(let earliestStart):
@@ -73,7 +78,13 @@ struct SessionRecorder {
         else { return [] }
         session.disarm?.sleptAt = now
         latest = session
-        return [.record(session)]
+        return [.record(session, resumed: false)]
+    }
+
+    /// The session log declined `session`'s record, so it isn't recorded
+    /// again with when the Mac slept and gets no summary when the lid opens.
+    mutating func declined(_ session: LidClosedSession) {
+        if latest?.start == session.start { latest = nil }
     }
 
     /// After `clocks` has folded in `reading`, with the app in `state`.
@@ -117,7 +128,7 @@ struct SessionRecorder {
                     batteryAtStart: session.batteryAtStart, batteryAtEnd: batteryAtEnd,
                     peakThermal: session.peakThermal, deskMode: !session.leftDeskMode)
                 latest = ended
-                effects.append(.record(ended))
+                effects.append(.record(ended, resumed: ended.start == resumedStart))
             }
             open = nil
             batteryAtEnd = nil

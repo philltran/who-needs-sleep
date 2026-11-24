@@ -108,7 +108,8 @@ public final class AgentArming {
                     LidClosedSession(
                         start: dropped.start, end: dropped.savedAt, armingReason: dropped.armingReason,
                         disarm: .appStopped(at: dropped.savedAt), batteryAtStart: dropped.batteryAtStart,
-                        batteryAtEnd: nil, peakThermal: dropped.peakThermal, deskMode: !dropped.leftDeskMode))
+                        batteryAtEnd: nil, peakThermal: dropped.peakThermal, deskMode: !dropped.leftDeskMode),
+                    resumed: false)
             }
             clearOpenSession()
         }
@@ -344,9 +345,12 @@ public final class AgentArming {
     /// Returns whether the open session was journaled.
     private func perform(_ effects: [SessionRecorder.Effect]) -> Bool {
         var journaled = false
-        // A record the log declines (the app having stopped, after a
-        // complete record of the same session) gets no summary either, so
-        // the menu line stays the complete one.
+        // A record the log declines (the app having stopped, or a session
+        // resumed from a journal that couldn't be cleared, after a complete
+        // record of the same start) gets no summary either, so the menu line
+        // stays the complete one, nor is it recorded again with when the Mac
+        // slept. This set covers a summary from the same fold; the recorder
+        // forgets the session for a sleep or a lid opening at a later one.
         var declined: Set<Date> = []
         for effect in effects {
             switch effect {
@@ -356,8 +360,11 @@ public final class AgentArming {
             case .clearJournal:
                 openSessionWritePending = false
                 clearOpenSession()
-            case .record(let session):
-                if !record(session) { declined.insert(session.start) }
+            case .record(let session, let resumed):
+                if !record(session, resumed: resumed) {
+                    declined.insert(session.start)
+                    recorder.declined(session)
+                }
             case .summary(let summary):
                 if !declined.contains(summary.session.start) { lidOpenSummary = summary }
             }
@@ -368,9 +375,9 @@ public final class AgentArming {
     /// False when the log declines it. One that couldn't be written still
     /// counts as kept, for its summary.
     @discardableResult
-    private func record(_ session: LidClosedSession) -> Bool {
+    private func record(_ session: LidClosedSession, resumed: Bool) -> Bool {
         do {
-            let recorded = try sessionLog.record(session)
+            let recorded = try sessionLog.record(session, resumed: resumed)
             if recorded { sessionsRecorded += 1 }
             return recorded
         } catch {

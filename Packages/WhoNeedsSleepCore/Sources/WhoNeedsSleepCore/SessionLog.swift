@@ -118,30 +118,34 @@ public struct NetworkEvent: Sendable, Equatable, Codable {
 public protocol SessionLog: Sendable {
     /// The kept sessions, oldest first.
     func read() throws(JournalError) -> [LidClosedSession]
-    /// Adds a finished session as `recording(_:)` says, to the kept
+    /// Adds a finished session as `recording(_:resumed:)` says, to the kept
     /// sessions read through `recordedAgain` first, so a log an earlier
     /// version wrote heals. False when it's declined.
     @discardableResult
-    func record(_ session: LidClosedSession) throws(JournalError) -> Bool
+    func record(_ session: LidClosedSession, resumed: Bool) throws(JournalError) -> Bool
 }
 
 extension [LidClosedSession] {
     /// The log with `session` recorded: added, dropping the oldest beyond
     /// the last 50. One with the same start as any kept session replaces it
-    /// where it is: the same session recorded again, with when the Mac
-    /// slept, or after a relaunch found its open-session journal still
-    /// there, even once a later session was recorded. So a log whose starts
+    /// where it is, even once a later session was recorded: the same session
+    /// recorded again, with when the Mac slept, or a record of the app
+    /// having stopped replaced by a session a relaunch resumed from its
+    /// open-session journal, still there. So a log whose starts
     /// are unique keeps them unique; `recordedAgain` makes them so in one an
-    /// earlier version wrote. Nil when it's declined: a record of the app
-    /// having stopped never replaces one that isn't, which is the complete
-    /// record of a session whose journal couldn't be cleared. Only the
-    /// session's first 100 network events are kept.
-    public func recording(_ session: LidClosedSession) -> [LidClosedSession]? {
+    /// earlier version wrote. Nil when it's declined: a complete record, one
+    /// that isn't of the app having stopped, is replaced only by the same
+    /// run's re-record of it, with when the Mac slept. So neither a record
+    /// of the app having stopped nor one of a session `resumed` at launch
+    /// replaces it: that session had ended, so the journal that resumed it
+    /// was stale. Either still replaces a record of the app having stopped.
+    /// Only the session's first 100 network events are kept.
+    public func recording(_ session: LidClosedSession, resumed: Bool = false) -> [LidClosedSession]? {
         var session = session
         session.networkEvents = [NetworkEvent](session.networkEvents.prefix(FileSessionLog.retainedNetworkEvents))
         var sessions = self
         if let index = sessions.firstIndex(where: { $0.start == session.start }) {
-            if session.disarm?.appStopped == true, sessions[index].disarm?.appStopped != true { return nil }
+            if session.disarm?.appStopped == true || resumed, sessions[index].disarm?.appStopped != true { return nil }
             sessions[index] = session
             return sessions
         }
@@ -155,7 +159,7 @@ extension [LidClosedSession] {
     /// History read and the launch menu line all read the log through it.
     public var recordedAgain: [LidClosedSession] {
         reduce(into: []) { sessions, session in
-            if let recorded = sessions.recording(session) { sessions = recorded }
+            if let recorded = sessions.recording(session, resumed: false) { sessions = recorded }
         }
     }
 }
@@ -193,7 +197,7 @@ public final class FileSessionLog: SessionLog {
     /// A log that can't be read is replaced by a new one: it's a record for
     /// the user, and no safety decision reads it.
     @discardableResult
-    public func record(_ session: LidClosedSession) throws(JournalError) -> Bool {
+    public func record(_ session: LidClosedSession, resumed: Bool) throws(JournalError) -> Bool {
         let sessions: [LidClosedSession]
         do {
             sessions = try read()
@@ -202,7 +206,7 @@ public final class FileSessionLog: SessionLog {
             sessions = []
         }
         let kept = sessions.recordedAgain
-        guard let recorded = kept.recording(session) else {
+        guard let recorded = kept.recording(session, resumed: resumed) else {
             // Still heals a log an earlier version wrote; a declined record
             // stays declined whether or not that's written.
             if kept != sessions {

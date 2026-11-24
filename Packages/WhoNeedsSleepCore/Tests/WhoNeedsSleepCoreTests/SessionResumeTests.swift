@@ -533,6 +533,7 @@ struct SessionResumeTests {
         sensors.lid = false
         crashed.update(with: working, at: start + 300)
         #expect(sessionLog.sessions.count == 1)
+        let complete = sessionLog.sessions
 
         sensors.lid = true
         openSession.failsClear = false
@@ -541,6 +542,90 @@ struct SessionResumeTests {
         arming.update(with: working, at: start + 400)
 
         #expect(sessionLog.sessions.map(\.start) == [start + 2])
+        // The complete record survives, with its true end and disarm, and
+        // the declined re-record gets no summary (#44).
+        #expect(sessionLog.sessions == complete)
+        #expect(sessionLog.sessions.map(\.end) == [start + 300])
+        #expect(sessionLog.sessions.first?.disarm == nil)
+        #expect(arming.takeLidOpenSummary() == nil)
+        #expect(openSession.session == nil)
+    }
+
+    /// Session S ends with the agent finished, the lid still closed, and the
+    /// Mac sleeps; S is recorded complete, with when it slept, but its
+    /// journal can't be cleared, and the app stops. Returns S's record.
+    func completeRecordLeftJournaled() -> [LidClosedSession] {
+        let crashed = agentArming(bootedAt: booted)
+        crashed.update(with: working, at: start)
+        crashed.update(with: working, at: start + 2)
+        openSession.failsClear = true
+        crashed.update(with: idle, at: start + 600)
+        crashed.update(with: idle, at: start + 602)
+        crashed.systemWillSleep(at: start + 605)
+        openSession.failsClear = false
+        return sessionLog.sessions
+    }
+
+    @Test("a stale journal's session that ends before the lid opens keeps the complete record and gives no summary")
+    func declinedBeforeLidOpens() {
+        let complete = completeRecordLeftJournaled()
+        #expect(complete.map(\.end) == [start + 600])
+        #expect(complete.first?.disarm == SessionDisarm(.noBusyAgent, at: start + 600, sleptAt: start + 605))
+
+        let (arming, decision) = relaunch(at: start + 700, bootedAt: booted)
+        #expect(decision == claudeCode)
+        arming.update(with: working, at: start + 702)
+        arming.update(with: idle, at: start + 900)
+        arming.update(with: idle, at: start + 902)
+        arming.systemWillSleep(at: start + 905)
+        sensors.lid = false
+        arming.update(with: idle, at: start + 1000)
+
+        #expect(sessionLog.sessions == complete)
+        #expect(arming.takeLidOpenSummary() == nil)
+        #expect(openSession.session == nil)
+    }
+
+    @Test("a stale journal's session keeps the battery cap from the journaled start, and the complete record when the lid opens")
+    func staleJournalKeepsCap() {
+        let complete = completeRecordLeftJournaled()
+
+        let (arming, _) = relaunch(at: start + 700, bootedAt: booted)
+        #expect(arming.update(with: working, at: start + 7200) == claudeCode)
+        #expect(arming.update(with: working, at: start + 7202) == cap)
+        arming.systemWillSleep(at: start + 7203)
+        sensors.lid = false
+        arming.update(with: working, at: start + 7300)
+
+        #expect(sessionLog.sessions == complete)
+        #expect(arming.takeLidOpenSummary() == nil)
+        #expect(openSession.session == nil)
+    }
+
+    @Test("a resumed session still replaces a record of the app having stopped, and is recorded again with when the Mac slept")
+    func resumedUpgradesAppStopped() throws {
+        openSession.preload(journaled(start: start, savedAt: start + 500))
+        openSession.failsClear = true
+        sensors.lid = false
+        _ = agentArming(bootedAt: booted)
+        #expect(sessionLog.sessions.first?.disarm == .appStopped(at: start + 500))
+        openSession.failsClear = false
+        sensors.lid = true
+
+        let (arming, _) = relaunch(at: start + 600, bootedAt: booted)
+        arming.update(with: working, at: start + 602)
+        arming.update(with: idle, at: start + 900)
+        arming.update(with: idle, at: start + 902)
+        #expect(sessionLog.sessions.map(\.end) == [start + 900])
+        arming.systemWillSleep(at: start + 905)
+        sensors.lid = false
+        arming.update(with: idle, at: start + 1000)
+
+        let expected = SessionDisarm(.noBusyAgent, at: start + 900, sleptAt: start + 905)
+        #expect(sessionLog.sessions.map(\.disarm) == [expected])
+        #expect(sessionLog.sessions.map(\.end) == [start + 900])
+        let summary = try #require(arming.takeLidOpenSummary())
+        #expect(summary.session.disarm == expected)
     }
 
     @Test("a dropped desk-mode session is logged as one")

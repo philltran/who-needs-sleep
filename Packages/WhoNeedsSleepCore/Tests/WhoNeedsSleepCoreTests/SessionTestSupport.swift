@@ -2,6 +2,15 @@ import Foundation
 import Synchronization
 import WhoNeedsSleepCore
 
+extension SessionLog {
+    /// Adds a finished session the run followed from its start, as the tests
+    /// that aren't about resuming record one.
+    @discardableResult
+    func record(_ session: LidClosedSession) throws(JournalError) -> Bool {
+        try record(session, resumed: false)
+    }
+}
+
 /// A session log in memory.
 final class FakeSessionLog: SessionLog {
     private let stored = Mutex<[LidClosedSession]>([])
@@ -12,9 +21,9 @@ final class FakeSessionLog: SessionLog {
         sessions
     }
 
-    func record(_ session: LidClosedSession) throws(JournalError) -> Bool {
+    func record(_ session: LidClosedSession, resumed: Bool) throws(JournalError) -> Bool {
         stored.withLock { sessions in
-            guard let recorded = sessions.recording(session) else { return false }
+            guard let recorded = sessions.recording(session, resumed: resumed) else { return false }
             sessions = recorded
             return true
         }
