@@ -258,6 +258,25 @@ struct SessionResumeTests {
         #expect(arming.update(with: working, at: start + 7202) == cap)
     }
 
+    @Test("a launch that arms over an arming from an earlier boot journals the launch, so a crash later resumes from it")
+    func rearmOverEarlierBootResumesLater() {
+        let agent = ArmingReason.agent(name: "Claude Code", pid: 48962)
+        journal.preload(JournalEntry(armedAt: booted - 60, reason: agent))
+        openSession.failsWrite = true
+
+        let (first, decision) = relaunch(at: start, bootedAt: booted)
+
+        #expect(decision == claudeCode)
+        #expect(first.controller.armedSince == start)
+        #expect(journal.entry?.armedAt == start)
+        #expect(openSession.session == nil)
+
+        let (arming, _) = relaunch(at: start + 3610, bootedAt: booted)
+
+        #expect(arming.update(with: working, at: start + 7198) == claudeCode)
+        #expect(arming.update(with: working, at: start + 7200) == cap)
+    }
+
     @Test("an arming found with the lid open at launch resumes no session")
     func armingWithLidOpen() {
         journal.preload(JournalEntry(armedAt: start, reason: .agent(name: "Claude Code", pid: 48962)))

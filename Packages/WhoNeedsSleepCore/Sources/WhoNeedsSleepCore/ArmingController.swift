@@ -115,17 +115,18 @@ public final class ArmingController {
     /// an earlier run left in the journal (`stale`, from
     /// `readJournalAtLaunch()`). Disarming here clears the flag
     /// unconditionally, in case an earlier run crashed while armed; clearing
-    /// a flag that isn't set changes nothing.
+    /// a flag that isn't set changes nothing. `bootedAt` (nil when it can't
+    /// be read) decides whether a re-arm keeps the journaled `armedAt`.
     public func launch(
-        _ decision: Decision, override: ManualOverride? = nil, sessionStart: Date? = nil, journal stale: LaunchJournal,
-        at now: Date
+        _ decision: Decision, override: ManualOverride? = nil, sessionStart: Date? = nil, bootedAt: Date? = nil,
+        journal stale: LaunchJournal, at now: Date
     ) {
         // An earlier run may have left the flag set either way.
         flagMayBeSet = true
         journalMayExist = true
         // So a clear that fails can still take an override out of it.
         if case .found(let entry) = stale { journaled = entry }
-        switch LaunchReconciliation.decide(journal: stale, decision: decision, at: now) {
+        switch LaunchReconciliation.decide(journal: stale, decision: decision, bootedAt: bootedAt, at: now) {
         case .arm(let reason, let since):
             armedSince = since
             arm(reason, override: override, sessionStart: sessionStart, at: now)

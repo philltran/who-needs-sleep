@@ -76,10 +76,22 @@ public enum LaunchAction: Sendable, Equatable {
 /// disarm unconditionally; with one, re-arm through the normal path. The
 /// flag's state isn't consulted.
 public enum LaunchReconciliation {
-    public static func decide(journal: LaunchJournal, decision: Decision, at now: Date) -> LaunchAction {
+    /// A re-arm keeps when the journaled arming began if it began in this
+    /// boot (since `bootedAt`), so a relaunch shows one continuous arming.
+    /// One from an earlier boot ended with the restart, so the re-arm starts
+    /// now. When the boot time can't be read, the journaled time is kept: an
+    /// earlier start can only make a resumed session's battery cap fire
+    /// sooner (fail closed).
+    public static func decide(
+        journal: LaunchJournal, decision: Decision, bootedAt: Date? = nil, at now: Date
+    ) -> LaunchAction {
         switch (decision, journal) {
         case (.armed(let reason), .found(let stale)):
-            .arm(reason, since: stale.armedAt)
+            if let bootedAt, stale.armedAt < bootedAt {
+                .arm(reason, since: now)
+            } else {
+                .arm(reason, since: stale.armedAt)
+            }
         case (.armed(let reason), _):
             .arm(reason, since: now)
         case (.disarmed(.noBusyAgent), .found), (.disarmed(.noBusyAgent), .unreadable):

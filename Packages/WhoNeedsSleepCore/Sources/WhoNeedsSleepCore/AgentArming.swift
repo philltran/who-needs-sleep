@@ -154,15 +154,17 @@ public final class AgentArming {
     public func launch(with snapshot: SystemSnapshot?, watchdog: WatchdogHealth, at now: Date) -> Decision {
         self.watchdog = watchdog
         let stale = controller.readJournalAtLaunch()
+        let bootedAt = bootTime.bootedAt()
         // An override chosen in this boot that hasn't ended is a valid arming
         // reason, even one that was hidden behind a busy agent. A choice the
         // user made while launch waited for the watchdog is newer.
         if userDisarm == nil {
-            override = activeOverride(at: now) ?? stale.unexpiredOverride(at: now, bootedAt: bootTime.bootedAt())
+            override = activeOverride(at: now) ?? stale.unexpiredOverride(at: now, bootedAt: bootedAt)
         }
         let decision = decide(snapshot, at: now)
         controller.launch(
-            decision, override: activeOverride(at: now), sessionStart: clocks.sessionStart, journal: stale, at: now)
+            decision, override: activeOverride(at: now), sessionStart: clocks.sessionStart, bootedAt: bootedAt,
+            journal: stale, at: now)
         resumingSession = false
         awaitingLaunch = false
         settle(at: now)

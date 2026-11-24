@@ -207,6 +207,31 @@ struct ArmingControllerTests {
         #expect(arming.state == .disarmed(.noBusyAgent))
     }
 
+    @Test("a launch that arms over a journal from an earlier boot journals and shows the launch as when it armed")
+    func launchOverEarlierBootArmsFromNow() {
+        let agent = ArmingReason.agent(name: "Claude Code", pid: 48962)
+        journal.preload(JournalEntry(armedAt: now - 7200, reason: agent))
+        let arming = controller()
+
+        arming.launch(claudeCode, bootedAt: now - 3600, journal: arming.readJournalAtLaunch(), at: now)
+
+        #expect(arming.state == claudeCode)
+        #expect(arming.armedSince == now)
+        #expect(journal.entry == JournalEntry(armedAt: now, reason: agent))
+    }
+
+    @Test("a launch that arms over a journal from this boot keeps when it armed")
+    func launchOverThisBootKeepsArmedAt() {
+        let agent = ArmingReason.agent(name: "Claude Code", pid: 48962)
+        journal.preload(JournalEntry(armedAt: now - 600, reason: agent))
+        let arming = controller()
+
+        arming.launch(claudeCode, bootedAt: now - 3600, journal: arming.readJournalAtLaunch(), at: now)
+
+        #expect(arming.armedSince == now - 600)
+        #expect(journal.entry == JournalEntry(armedAt: now - 600, reason: agent))
+    }
+
     @Test("quitting disarms")
     func quitDisarms() {
         let arming = controller()
