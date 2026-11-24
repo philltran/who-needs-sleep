@@ -213,13 +213,14 @@ struct SafetyClocksTests {
         readings.read(from: 0, to: 100, power: onAC)
         #expect(readings.clocks.capClockStart == nil)
 
+        // Each switch counts from the AC reading before it (#50).
         readings.read(from: 102, to: 200)
-        #expect(readings.clocks.capClockStart == start + 102)
+        #expect(readings.clocks.capClockStart == start + 100)
 
         readings.read(at: 202, power: onAC)
         #expect(readings.clocks.capClockStart == nil)
         readings.read(at: 204)
-        #expect(readings.clocks.capClockStart == start + 204)
+        #expect(readings.clocks.capClockStart == start + 202)
     }
 
     @Test("a switch to battery before the session starts counts from the session's start")
@@ -230,6 +231,33 @@ struct SafetyClocksTests {
         readings.read(at: 52)
 
         #expect(readings.clocks.capClockStart == start + 52)
+    }
+
+    @Test("an unplug that sleeps the Mac counts from the last reading on AC, not the wake's first battery reading")
+    func capClockCountsFromLastACReading() {
+        var readings = readings
+        readings.read(from: 0, to: 100, power: onAC)
+
+        // The Mac slept at the unplug; the first battery reading is a
+        // DarkWake hours later, well past the reading gap.
+        let wake: TimeInterval = 100 + 3 * 3600
+        #expect(wake - 100 > SafetyClocks.readingGap)
+        readings.read(at: wake)
+
+        #expect(readings.clocks.switchedToBattery == start + 100)
+        #expect(readings.clocks.capClockStart == start + 100)
+    }
+
+    @Test("a power source that can't be read between the AC and battery readings doesn't move the stamp")
+    func unreadablePowerKeepsSwitchStamp() {
+        var readings = readings
+        readings.read(from: 0, to: 100, power: onAC)
+        readings.read(at: 102, power: nil)
+        readings.read(at: 3600, power: nil)
+        readings.read(at: 7200)
+
+        #expect(readings.clocks.switchedToBattery == start + 100)
+        #expect(readings.clocks.capClockStart == start + 100)
     }
 
     @Test("opening the lid resets the cap clock")

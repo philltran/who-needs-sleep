@@ -290,8 +290,10 @@ struct SessionResumeTests {
         let crashed = agentArming(bootedAt: booted)
         crashed.update(with: working, at: start)
         crashed.update(with: working, at: start + 2)
-        sensors.powerReading = PowerReading(onAC: false, batteryPercent: 85)
+        // The switch counts from the last reading on AC (#50).
         crashed.update(with: working, at: start + 600)
+        sensors.powerReading = PowerReading(onAC: false, batteryPercent: 85)
+        crashed.update(with: working, at: start + 602)
         sensors.thermalLevel = .fair
         crashed.update(with: working, at: start + 900)
         crashed.update(with: working, at: start + 902)

@@ -54,10 +54,15 @@ public struct SafetyClocks: Sendable, Equatable {
     public private(set) var thermalSeriousSince: Date?
     /// Since when the Mac has been warm in a lid-closed session on battery.
     public private(set) var warmSince: Date?
-    /// The last switch from power to battery that a reading showed.
+    /// The last switch from power to battery that a reading showed, stamped
+    /// at the last reading that showed AC: the earliest the switch could have
+    /// happened. An unplug with the lid closed can sleep the Mac before the
+    /// next reading, so the first battery reading may come hours later (#50).
     public private(set) var switchedToBattery: Date?
-    /// The last readable power source.
-    private var lastOnAC: Bool?
+    /// When a reading last showed AC, while the last readable power source
+    /// is still AC; nil once a reading shows battery, or before any readable
+    /// power source. Not journaled: a resumed session starts with none.
+    private var lastACReadingAt: Date?
     private var lastReading: Date?
     /// The warm clock was resumed, and the first reading since decides
     /// whether it carries on.
@@ -116,8 +121,16 @@ public struct SafetyClocks: Sendable, Equatable {
         }
 
         let onBattery = reading.power.map { !$0.onAC }
-        if onBattery == true, lastOnAC == true { switchedToBattery = reading.now }
-        if let power = reading.power { lastOnAC = power.onAC }
+        // A power source that can't be read moves neither the last AC reading
+        // nor the stamp.
+        if let power = reading.power {
+            if power.onAC {
+                lastACReadingAt = reading.now
+            } else if let lastACReadingAt {
+                switchedToBattery = lastACReadingAt
+                self.lastACReadingAt = nil
+            }
+        }
 
         // Wall-clock time, sleep included. Unchanged while the power source
         // can't be read, which disarms anyway.

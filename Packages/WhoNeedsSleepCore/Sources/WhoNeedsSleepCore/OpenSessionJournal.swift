@@ -8,8 +8,9 @@ public struct OpenSession: Sendable, Equatable, Codable {
     public var start: Date
     /// Out of desk mode at any reading so far.
     public var leftDeskMode: Bool
-    /// The last switch from power to battery a reading showed, which the
-    /// battery cap counts from when it's later than the start.
+    /// The last switch from power to battery a reading showed, stamped at
+    /// the last reading that showed AC (#50), which the battery cap counts
+    /// from when it's later than the start.
     public var switchedToBattery: Date?
     /// Since when the Mac has been warm, for the hot bag. A relaunch keeps
     /// it only if its first reading is warm too.

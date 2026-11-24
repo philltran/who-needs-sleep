@@ -77,6 +77,21 @@ struct SafetyArmingTests {
         #expect(arming.update(with: working, at: start + 3602 + 7200) == .disarmed(.latched(.batteryCap(.seconds(7200)))))
     }
 
+    @Test("an unplug that sleeps the Mac counts the battery cap from before the sleep, so the wake disarms")
+    func unplugThatSleepsCountsFromBeforeTheSleep() {
+        sensors.lid = true
+        sensors.powerReading = PowerReading(onAC: true, batteryPercent: 80)
+        let arming = agentArming()
+        arming.update(with: working, at: start)
+        #expect(arming.update(with: working, at: start + 2) == claudeCode)
+
+        // The unplug sleeps the Mac before the next reading; the first
+        // battery reading is a DarkWake just short of the cap's length.
+        sensors.powerReading = PowerReading(onAC: false, batteryPercent: 80)
+        #expect(arming.update(with: working, at: start + 2 + 7199) == claudeCode)
+        #expect(arming.update(with: working, at: start + 2 + 7200) == .disarmed(.latched(.batteryCap(.seconds(7200)))))
+    }
+
     @Test("the latch keeps a busy agent and a manual override from arming while the lid stays closed, even on AC")
     func latchHolds() {
         intoTheBag()
@@ -639,7 +654,8 @@ struct SafetyArmingTests {
         sensors.powerReading = PowerReading(onAC: false, batteryPercent: 80)
         #expect(arming.update(with: working, at: start + 3602) == claudeCode)
         #expect(!arming.deskMode)
-        #expect(arming.update(with: working, at: start + 3602 + 7199) == claudeCode)
-        #expect(arming.update(with: working, at: start + 3602 + 7200) == .disarmed(.latched(.batteryCap(.seconds(7200)))))
+        // The switch counts from the AC reading before it (#50).
+        #expect(arming.update(with: working, at: start + 3600 + 7199) == claudeCode)
+        #expect(arming.update(with: working, at: start + 3600 + 7200) == .disarmed(.latched(.batteryCap(.seconds(7200)))))
     }
 }
