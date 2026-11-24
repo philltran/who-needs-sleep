@@ -29,8 +29,10 @@ NOTARY_PROFILE = who-needs-sleep
 build:
 	swift build --package-path $(PACKAGE)
 
+# The guard kills a run that hangs or runs away with memory, along with the
+# swiftpm-testing-helper that killing swift test alone would leave running.
 test:
-	swift test --package-path $(PACKAGE)
+	scripts/guarded-swift-test.sh --package-path $(PACKAGE)
 
 # xcodebuild makes the scheme itself, since the project has no shared one.
 # The build is one notarization accepts: no debugger entitlement

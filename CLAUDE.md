@@ -31,6 +31,10 @@ A personal, open-source (MIT) macOS menu-bar app that keeps a lid-closed MacBook
     - **Visual changes get a contact sheet in `docs/design/icon-sheets/`** for the maintainer to judge by eye.
 - **All logic lives in the local package `WhoNeedsSleepCore`** (`Packages/WhoNeedsSleepCore`), tested with `swift test` using Swift Testing, not XCTest.
   - **`swift build` works with only the Command Line Tools; `swift test` needs Xcode.** The Command Line Tools 26.3 ship an incomplete Swift Testing (`_Testing_Foundation.framework` has no `Modules`), and SwiftPM doesn't find their `Testing.framework`. Don't work around this in code or flags.
+  - **Run tests through the guard, never bare `swift test`:** `make test`, or `scripts/guarded-swift-test.sh <swift test args>` for a filter or a `--scratch-path`. It kills a run after `WNS_TEST_TIME_LIMIT` seconds (default 300) or past `WNS_TEST_MEMORY_LIMIT` MB (default 8192), and takes the `swiftpm-testing-helper` down with it. Killing `swift test` alone leaves that helper running: an unbounded RED test once grew two of them to ~95 GB and crashed WindowServer.
+    - Give the Bash tool a timeout above the guard's limit, so the guard is what stops the run.
+    - Never run a RED test that might not finish (a loop over input that could cycle) without the guard. Lower `WNS_TEST_TIME_LIMIT` for it.
+    - After any run that was killed or timed out, check `pgrep -fl swiftpm-testing-helper` before running again, and end any leftover.
   - **Swift 6.2.4 compiler crash:** `catch let error as NSError` inside a typed-throws function (`throws(SomeError)`) crashes SILGen ("Found ownership error?!"). Use a plain `catch` and bridge inside it: `catch { let error = error as NSError; throw … }`.
 - **Pure cores, the test seams:**
   - Policy decision function

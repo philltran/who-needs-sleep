@@ -168,11 +168,15 @@ struct ProcessTree {
         children[pid] ?? []
     }
 
+    /// Every process below `pid`, each listed once, without `pid` itself.
+    /// A snapshot can hold a parent cycle when a pid is reused mid-read, so
+    /// the walk visits each pid at most once and always ends.
     func descendants(of pid: Int32) -> [Int32] {
         var found: [Int32] = []
+        var visited: Set<Int32> = [pid]
         var pending = [pid]
         while let next = pending.popLast() {
-            for child in children(of: next) {
+            for child in children(of: next) where visited.insert(child.pid).inserted {
                 found.append(child.pid)
                 pending.append(child.pid)
             }
