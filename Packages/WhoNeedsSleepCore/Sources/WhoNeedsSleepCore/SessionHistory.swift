@@ -11,11 +11,10 @@ public struct SessionHistory: Sendable, Equatable, Codable {
         self.sessions = sessions
     }
 
-    /// `log` is the session log's own order, oldest first, read as if
-    /// recorded again, so a log an earlier version wrote with a start
-    /// repeated still shows each session once.
+    /// `log` is the session log's own order, oldest first, as
+    /// `SessionLog.read()` returns it; its sessions are taken as they are.
     public init(_ log: [LidClosedSession]) {
-        self.init(sessions: log.recordedAgain.reversed().map(Entry.init))
+        self.init(sessions: log.reversed().map(Entry.init))
     }
 
     /// What the History window and `wns log` say when the log can't be read.

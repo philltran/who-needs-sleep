@@ -1,6 +1,7 @@
 import Foundation
+import Synchronization
 import Testing
-import WhoNeedsSleepCore
+@testable import WhoNeedsSleepCore
 
 /// The session log on disk, in a scratch directory per test: every field of
 /// a lid-closed session, and the last 50 kept.
@@ -10,6 +11,7 @@ struct SessionLogTests {
         .appendingPathComponent("SessionLogTests-\(UUID().uuidString)", isDirectory: true)
     var url: URL { directory.appendingPathComponent("session-log.json") }
     var log: FileSessionLog { FileSessionLog(url: url) }
+    var earlier: EarlierVersionSessionLog { EarlierVersionSessionLog(url: url) }
     let start = Date(timeIntervalSince1970: 1_800_000_000)
 
     func session(startingAt start: Date) -> LidClosedSession {
@@ -56,12 +58,22 @@ struct SessionLogTests {
         stopped.end = start + 2
         stopped.disarm = .appStopped(at: start + 2)
         let t = session(startingAt: start + 10_000)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try JSONEncoder().encode([stopped, t, complete]).write(to: url)
+        try earlier.write([stopped, t, complete])
         return (stopped, t, complete)
     }
 
-    @Test("a log an earlier version wrote with a start repeated is read by the same rule when recording, and healed")
+    @Test("a log an earlier version wrote with a start repeated is read as recorded again, leaving the file as it is")
+    func legacyReadNormalised() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (stopped, t, complete) = try writeLegacyLog()
+        let written = try earlier.bytes()
+
+        #expect(try log.read() == [complete, t])
+        #expect(try earlier.bytes() == written)
+        #expect(try earlier.stored() == [stopped, t, complete])
+    }
+
+    @Test("a log an earlier version wrote with a start repeated is read by the same rule when recording, and healed by the next accepted record")
     func legacyRepeatedStart() throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (stopped, t, complete) = try writeLegacyLog()
@@ -71,10 +83,12 @@ struct SessionLogTests {
         stoppedAgain.disarm = .appStopped(at: start + 3)
         #expect(try !log.record(stoppedAgain))
         #expect(try log.read() == [complete, t])
+        #expect(try earlier.stored() == [stopped, t, complete])
 
         let u = session(startingAt: start + 20_000)
         try log.record(u)
         #expect(try log.read() == [complete, t, u])
+        #expect(try earlier.stored() == [complete, t, u])
     }
 
     @Test("a session recorded into a log an earlier version wrote with a start repeated heals it")
@@ -86,24 +100,48 @@ struct SessionLogTests {
         #expect(try log.record(u))
 
         #expect(try log.read() == [complete, t, u])
+        #expect(try earlier.stored() == [complete, t, u])
     }
 
-    @Test("a declined record stays declined, without throwing, when healing the log can't be written")
-    func declinedWhenHealUnwritable() throws {
-        defer {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
-            try? FileManager.default.removeItem(at: directory)
-        }
-        let (stopped, t, complete) = try writeLegacyLog()
-        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path)
+    @Test("a declined record leaves the file untouched, even one an earlier version wrote")
+    func declinedLeavesFileUntouched() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (stopped, _, _) = try writeLegacyLog()
+        let written = try earlier.bytes()
         var stoppedAgain = stopped
         stoppedAgain.disarm = .appStopped(at: start + 3)
 
-        // A throw would count as kept, and get the declined record a summary.
-        let recorded = try log.record(stoppedAgain)
+        #expect(try !log.record(stoppedAgain))
 
-        #expect(!recorded)
-        #expect(try log.read().map(\.start) == [stopped.start, t.start, complete.start])
+        #expect(try earlier.bytes() == written)
+    }
+
+    @Test("a declined record writes nothing to the store, and doesn't throw when the store can't be written")
+    func declinedWritesNothing() throws {
+        let complete = session(startingAt: start)
+        var stopped = complete
+        stopped.disarm = .appStopped(at: start + 2)
+        let store = FakeSessionLogStore([stopped, session(startingAt: start + 10_000), complete])
+        store.failsWrite = true
+        let log = FileSessionLog(store: store)
+
+        // A throw would count as kept, and get the declined record a summary.
+        #expect(try !log.record(stopped))
+
+        #expect(store.writes == 0)
+    }
+
+    @Test("an accepted record whose write fails throws, and the store keeps what it had")
+    func acceptedWriteFails() throws {
+        let kept = [session(startingAt: start)]
+        let store = FakeSessionLogStore(kept)
+        store.failsWrite = true
+        let log = FileSessionLog(store: store)
+
+        #expect(throws: JournalError.unwritable) { try log.record(session(startingAt: start + 10_000)) }
+
+        #expect(store.writes == 1)
+        #expect(try log.read() == kept)
     }
 
     /// `count` network events, alternating kinds, a second apart.
@@ -213,22 +251,19 @@ struct SessionLogTests {
         let events = events(count)
         var busy = session(startingAt: start)
         busy.networkEvents = events
-        let stored = try JSONSerialization.jsonObject(with: JSONEncoder().encode([busy])) as? [[String: Any]]
-        let legacy = try #require(stored?.map { $0.filter { $0.key != "networkEventsDropped" } })
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try JSONSerialization.data(withJSONObject: legacy).write(to: url)
+        try earlier.write([busy], omitting: ["networkEventsDropped"])
 
-        let read = try #require(try log.read().first)
-        #expect(read.networkEventsDropped == 0)
-        #expect(read.networkEvents == events)
+        let stored = try #require(try earlier.stored().first)
+        #expect(stored.networkEventsDropped == 0)
+        #expect(stored.networkEvents == events)
 
-        let healed = try #require(try log.read().recordedAgain.first)
+        let healed = try #require(try log.read().first)
         #expect(healed.networkEventsDropped == dropped)
         #expect(healed.networkEvents == (count <= 100 ? events : Array(events.prefix(10) + events.suffix(90))))
 
         // Recording another session writes the healed log.
         try log.record(session(startingAt: start + 10_000))
-        #expect(try log.read().first == healed)
+        #expect(try earlier.stored().first == healed)
     }
 
     @Test("recording the latest session again, by its start, replaces it, and another session is added")
@@ -404,5 +439,43 @@ struct SessionLogTests {
 
         #expect(try log.read().first?.disarm?.appStopped == true)
         #expect(try LidOpenSummary(#require(log.read().first))?.menuLine.contains("the app stopped after") == true)
+    }
+}
+
+/// A session log's store in memory, whose writes can be made to fail.
+final class FakeSessionLogStore: SessionLogStore {
+    private struct Stored {
+        var sessions: [LidClosedSession]?
+        var failsWrite = false
+        var writes = 0
+    }
+
+    private let stored: Mutex<Stored>
+
+    init(_ sessions: [LidClosedSession]? = nil) {
+        stored = Mutex(Stored(sessions: sessions))
+    }
+
+    let url = URL(fileURLWithPath: "/nonexistent/session-log.json")
+
+    var failsWrite: Bool {
+        get { stored.withLock { $0.failsWrite } }
+        set { stored.withLock { $0.failsWrite = newValue } }
+    }
+
+    var writes: Int { stored.withLock { $0.writes } }
+
+    func read() throws(JournalError) -> [LidClosedSession]? {
+        stored.withLock { $0.sessions }
+    }
+
+    func write(_ sessions: [LidClosedSession]) throws(JournalError) {
+        let written = stored.withLock { stored in
+            stored.writes += 1
+            guard !stored.failsWrite else { return false }
+            stored.sessions = sessions
+            return true
+        }
+        if !written { throw .unwritable }
     }
 }

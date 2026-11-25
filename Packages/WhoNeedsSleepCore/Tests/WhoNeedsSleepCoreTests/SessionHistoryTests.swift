@@ -10,6 +10,7 @@ struct SessionHistoryTests {
         .appendingPathComponent("SessionHistoryTests-\(UUID().uuidString)", isDirectory: true)
     var url: URL { directory.appendingPathComponent("session-log.json") }
     var log: FileSessionLog { FileSessionLog(url: url) }
+    var earlier: EarlierVersionSessionLog { EarlierVersionSessionLog(url: url) }
     let start = Date(timeIntervalSince1970: 1_800_000_000)
 
     var capped: LidClosedSession {
@@ -70,9 +71,8 @@ struct SessionHistoryTests {
         stopped.end = start + 900
         stopped.disarm = .appStopped(at: start + 900)
         // S, T, S: the second S recorded only because it wasn't the latest.
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try JSONEncoder().encode([capped, lidOpened, stopped]).write(to: url)
-        #expect(try log.read().map(\.start) == [start, start + 10_000, start])
+        try earlier.write([capped, lidOpened, stopped])
+        #expect(try earlier.stored().map(\.start) == [start, start + 10_000, start])
 
         let history = try SessionHistory.read(from: log)
 
@@ -86,9 +86,8 @@ struct SessionHistoryTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         var busy = capped
         busy.networkEvents = (0..<150).map { NetworkEvent(kind: .wentOffline, at: start + TimeInterval($0)) }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try JSONEncoder().encode([busy]).write(to: url)
-        #expect(try log.read().first?.networkEvents.count == 150)
+        try earlier.write([busy])
+        #expect(try earlier.stored().first?.networkEvents.count == 150)
 
         let history = try SessionHistory.read(from: log)
 

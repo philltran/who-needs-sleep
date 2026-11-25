@@ -91,8 +91,7 @@ struct LidOpenSummaryShowingTests {
         stopped.disarm = .appStopped(at: start + 900)
         // S, T (no summary), S: the stopped S recorded only because it
         // wasn't the latest.
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try JSONEncoder().encode([summary.session, deskMode, stopped]).write(to: url)
+        try EarlierVersionSessionLog(url: url).write([summary.session, deskMode, stopped])
         let log = FileSessionLog(url: url)
         let summaries = LidOpenSummaries(notifications: FakeSummaryNotifications(granting: true))
 
