@@ -1,0 +1,101 @@
+name: Bug report
+description: Something who-needs-sleep did, or didn't do, that it shouldn't have.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this. It's a personal project shared as it is, so fixes are best-effort.
+
+        For a question, use [Discussions](https://github.com/philltran/who-needs-sleep/discussions) instead.
+
+        A few problems are security problems: [report them privately](https://github.com/philltran/who-needs-sleep/security/advisories/new), not here. They are the Mac staying awake after the app quit, crashed or disarmed; the lid-sleep flag set when it shouldn't be, or reported cleared when it isn't; a safety rule or the watchdog failing; and the `wns` socket open to another user. [SECURITY.md](https://github.com/philltran/who-needs-sleep/blob/main/SECURITY.md) has the details. Anything else, such as the app staying armed too long or arming when it shouldn't have while it's running normally, is a bug: report it here.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What the app did, and what you were doing at the time.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: What you expected the app to do instead.
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: App version, or the commit you built from
+      description: For a release, select WhoNeedsSleep.app in Finder and choose File › Get Info; the version is under General. For a build from source, run `git rev-parse --short HEAD` in your clone.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: macos-version
+    attributes:
+      label: macOS version
+      description: Choose Apple menu › About This Mac.
+      placeholder: "macOS 15.6"
+    validations:
+      required: true
+  - type: input
+    id: mac-model
+    attributes:
+      label: Mac model
+      description: Choose Apple menu › About This Mac. The app runs on Apple Silicon Macs only.
+      placeholder: "MacBook Pro 14-inch, M1 Max, 2021"
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Which agent was involved
+      description: What the app was, or should have been, arming for. Choose all that apply.
+      multiple: true
+      options:
+        - Claude Code
+        - Codex
+        - A manual override (the menu or wns arm)
+        - No agent and no override
+    validations:
+      required: true
+  - type: dropdown
+    id: lid
+    attributes:
+      label: Was the lid open or closed?
+      options:
+        - Open
+        - Closed
+        - Both (it happened as the lid opened or closed)
+        - Not sure
+    validations:
+      required: true
+  - type: checkboxes
+    id: connected
+    attributes:
+      label: What was connected
+      description: Tick any that were connected when it happened. Leave both unticked if neither was connected.
+      options:
+        - label: Power
+        - label: An external display
+  - type: textarea
+    id: wns-status
+    attributes:
+      label: Output of `wns status --json`
+      description: |
+        Run it as soon as you can after the problem, while the app is still running. It includes the busy agent's process ID and the times of any override. Check it for anything you'd rather not share before pasting.
+      render: json
+  - type: textarea
+    id: wns-log
+    attributes:
+      label: Output of `wns log --json`
+      description: |
+        Only when the problem involves a lid-closed session. It lists when your recent lid-closed sessions started and ended, which shows when your Mac was closed and on the move, and why the app armed and disarmed. Check it for anything you'd rather not share before pasting, and cut it down to the sessions that matter.
+      render: json
+  - type: textarea
+    id: anything-else
+    attributes:
+      label: Anything else
+      description: Anything else that might help, such as screenshots of the menu or a warning.

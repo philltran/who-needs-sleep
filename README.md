@@ -28,6 +28,8 @@ The app is **armed** only while a **watched agent** is **busy**, or while you've
 - [Known limitations](docs/user/limitations.md).
 - [Uninstall](docs/user/uninstall.md).
 
+For questions, use [Discussions](https://github.com/philltran/who-needs-sleep/discussions).
+
 ## Planned
 
 Not built yet:
@@ -85,3 +87,5 @@ Set `CODE_SIGN_IDENTITY` to a certificate in your keychain and `DEVELOPMENT_TEAM
 ## Licence
 
 [MIT](LICENSE).
+
+To report a security problem, see [`SECURITY.md`](SECURITY.md).
