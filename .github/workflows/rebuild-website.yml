@@ -1,0 +1,37 @@
+# Rebuilds the website after a release is published, or by hand for a docs-only
+# fix. The website builds its docs from docs/user/ at the latest release tag, so
+# each release needs a rebuild. The rebuild is a POST to a Netlify build hook.
+#
+# No checkout and no third-party actions: the job only needs the hook URL, so
+# the token gets no permissions at all.
+name: Rebuild website
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions: {}
+
+# Queue rebuilds rather than cancel them. Each run is one POST, so letting a
+# run finish costs nothing and a cancelled one would leave a release unbuilt.
+concurrency:
+  group: rebuild-website
+  cancel-in-progress: false
+
+jobs:
+  rebuild:
+    name: Trigger the Netlify build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: POST the Netlify build hook
+        env:
+          HOOK: ${{ secrets.NETLIFY_BUILD_HOOK }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HOOK:-}" ]; then
+            echo "::error::The NETLIFY_BUILD_HOOK repo secret is not set, so the website was not rebuilt. Create the build hook in the Netlify site settings and save it as the NETLIFY_BUILD_HOOK secret, then re-run this workflow."
+            exit 1
+          fi
+          curl -fsS -X POST "${HOOK}"
