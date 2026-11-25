@@ -2,7 +2,7 @@ import Foundation
 
 /// The session log as the History window and `wns log` show it: every kept
 /// lid-closed session, newest first. It's the `log` answer on the socket and
-/// what `wns log --json` prints, in the shape `docs/cli.md` documents.
+/// what `wns log --json` prints, in the shape `docs/user/cli.md` documents.
 public struct SessionHistory: Sendable, Equatable, Codable {
     /// Newest first.
     public var sessions: [Entry]

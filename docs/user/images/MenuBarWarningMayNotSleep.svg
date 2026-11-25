@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <style>@media (prefers-color-scheme: dark) { [fill="#000"] { fill: #fff } [stroke="#000"] { stroke: #fff } }</style>
+  <path d="M6.558 2.601A1.6 1.6 0 0 1 9.442 2.601L14.298 12.707A1.6 1.6 0 0 1 12.856 15L3.144 15A1.6 1.6 0 0 1 1.702 12.707ZM4.97 9.33L6.439 10.8L4.97 12.27A0.75 0.75 0 0 0 6.03 13.33L8.03 11.33A0.75 0.75 0 0 0 8.03 10.27L6.03 8.27A0.75 0.75 0 0 0 4.97 9.33ZM8.8 12.05H10.8A0.75 0.75 0 0 1 10.8 13.55H8.8A0.75 0.75 0 0 1 8.8 12.05Z" fill="#000" fill-rule="evenodd"/>
+</svg>

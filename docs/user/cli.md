@@ -2,6 +2,18 @@
 
 `wns` tells you, or an agent, whether closing the lid will sleep the Mac, starts or ends a manual override, and prints the history of lid-closed sessions. It is a small executable inside the app bundle, at `WhoNeedsSleep.app/Contents/Helpers/wns`, and it talks to the running app over a local socket. It does nothing on its own: with the app not running, every command fails.
 
+`wns` lets you, a script or an agent ask whether closing the lid will sleep the Mac, and start or end a manual override:
+
+```sh
+wns status            # the state, for people
+wns status --json     # the state, for scripts and agents
+wns arm --for 2h      # a manual override for 2 hours (or `wns arm` until you turn it off)
+wns disarm            # the menu's Disarm
+wns log               # the last 50 lid-closed sessions, as the History window shows them (--json for scripts)
+```
+
+It talks to the running app, so it fails while the app isn't running. To install it, choose **Install Command-Line Tool…** in the menu; see [Commands](#commands) for everything it does.
+
 ## Installing
 
 Choose **Install Command-Line Tool…** from the menu-bar menu. It links `~/.local/bin/wns` to the copy inside the app, with no sudo:

@@ -254,7 +254,7 @@ public final class FileSessionLog: SessionLog {
     public static let retained = 50
     /// A session's network events kept: of more, the first
     /// `retainedNetworkEventsFirst` and the last of them. It bounds the
-    /// `log` answer (`docs/cli.md`).
+    /// `log` answer (`docs/user/cli.md`).
     public static let retainedNetworkEvents = 100
     /// Of a session's network events kept, how many are its first; the
     /// rest are its last.

@@ -1,0 +1,4 @@
+# Recommended macOS settings
+
+- **Require a password as soon as the display turns off.** System Settings > Lock Screen > "Require password after screen saver begins or display is turned off": **Immediately**. The app turns the display off when the lid closes while armed, and this setting is what locks the Mac then. The app doesn't lock it for you.
+- **Join hotspots automatically.** In System Settings > Wi‑Fi, set "Ask to join hotspots" to **Automatic**. It's the setting for nearby Personal Hotspots when no known network is available, so look for that if the label differs on your macOS. macOS then joins a nearby Personal Hotspot by itself, which helps an agent stay online while you move the Mac with the lid closed. With the lid shut there's no one to answer "Ask". This advice may change once hotspot failover and switch-back ship ([#17](https://github.com/philltran/who-needs-sleep/issues/17), [#18](https://github.com/philltran/who-needs-sleep/issues/18)).

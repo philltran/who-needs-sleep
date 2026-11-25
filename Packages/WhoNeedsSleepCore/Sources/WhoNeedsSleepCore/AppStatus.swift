@@ -1,6 +1,6 @@
 import Foundation
 
-/// What `wns status` reports, in the shape `docs/cli.md` documents. Every key
+/// What `wns status` reports, in the shape `docs/user/cli.md` documents. Every key
 /// is always present: one that isn't built yet, or can't be read, is null.
 public struct AppStatus: Sendable, Equatable, Codable {
     /// Whether closing the lid won't sleep the Mac.

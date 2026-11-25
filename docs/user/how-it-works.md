@@ -1,0 +1,41 @@
+# How it works without root
+
+Most apps that keep a closed Mac awake run `sudo pmset disablesleep 1`. That needs root, survives a crash or a restart, and turns off the kernel's own emergency sleep, so a Mac can be left unable to sleep or overheating in a bag.
+
+who-needs-sleep doesn't use root, `sudo`, a sudoers rule or a privileged helper. It sets the kernel's clamshell flag: the lid-sleep switch macOS itself uses, which any app can set through the `IOPMrootDomain` power-management interface. That flag:
+
+- **lives only in the running kernel.** Nothing is written to disk, so restarting the Mac clears it.
+- **only decides whether closing the lid sleeps the Mac.** From Apple's open-source kernel, the emergency sleep for a critically low battery or overheating doesn't depend on it. This hasn't been tested on hardware, on purpose.
+- **is undocumented.** A macOS update could change it.
+
+macOS's power management resets the flag on its own at some power, wake and display changes, so while armed the app sets it again after each one, and every 5 seconds as well.
+
+## Check the state yourself
+
+**`wns status`** (or the menu) is the quickest check. To see it from macOS:
+
+- **The app's keep-awake request.** The app holds one for exactly as long as it's armed, whatever the reason:
+
+  ```sh
+  pmset -g assertions | grep "who-needs-sleep"
+  ```
+
+  While armed this prints a line like `pid 1234(WhoNeedsSleep): … PreventUserIdleSystemSleep named: "who-needs-sleep: armed"`. Nothing means the app is disarmed. This shows what the app has decided, not the kernel flag itself.
+
+- **The lid, from the I/O Registry:**
+
+  ```sh
+  ioreg -r -k AppleClamshellState -d 1 | grep AppleClamshell
+  ```
+
+  `AppleClamshellState` says whether the lid is closed (`Yes`) or open (`No`). `AppleClamshellCausesSleep` is macOS's own note of whether closing the lid would sleep the Mac, **but it is not proof either way.** macOS only updates it at certain events, such as lid, power and desk-mode changes, so between them it can be out of date in either direction: it can read `No` long after the flag was cleared, or `Yes` while the Mac is armed.
+
+- **Whether the Mac slept with the lid closed,** after the fact:
+
+  ```sh
+  pmset -g log | grep "Clamshell Sleep"
+  ```
+
+  No new entry during a lid-closed stretch means the lid didn't sleep the Mac.
+
+Nothing short of closing the lid proves the flag is set. That's why the app sets it again at every change that could clear it, and reports a guard failure when the Mac slept anyway.

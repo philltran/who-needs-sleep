@@ -12,7 +12,7 @@ Amended in #16 (2026-11-21): a fourth request, `log`, answers the session histor
 
 ## Decision
 
-- **One request and one answer per connection,** each a single line of JSON, documented in `docs/cli.md`. `status`, `arm` (with seconds, or null for "until I turn it off"), `disarm` and `log`. The answer to `status`, `arm` and `disarm` is the app's status after the request, the answer to `log` is the session history, and any of them can be an error instead.
+- **One request and one answer per connection,** each a single line of JSON, documented in `docs/user/cli.md`. `status`, `arm` (with seconds, or null for "until I turn it off"), `disarm` and `log`. The answer to `status`, `arm` and `disarm` is the app's status after the request, the answer to `log` is the session history, and any of them can be an error instead.
 - **`wns arm` and `wns disarm` take the menu's paths.** The request handler calls the app model's own "Keep Awake Manually" and "Disarm" methods, so they go through `AgentArming.startOverride(for:at:)` and `disarmManually(at:)` with the menu's precedence and suppression (ADR-0010). There is no CLI-only arming path.
 - **The app checks the duration again.** `wns` accepts whole hours and minutes, longer than zero and at most 24 h. The app refuses any other length, since anything running as the user can write to the socket.
 - **The status shape is stable.** Every documented key is always present. A field that isn't built yet (battery, thermal, network) or can't be read (an unreadable lid) is `null`, and `unknown` in the human output. Beyond the issue's fields, it deliberately keeps `agent`, `override` and `warnings`, so a script needn't parse the reason text.
