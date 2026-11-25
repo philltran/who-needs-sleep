@@ -84,6 +84,8 @@ Set `CODE_SIGN_IDENTITY` to a certificate in your keychain and `DEVELOPMENT_TEAM
 
 `make app` always builds the way notarization needs: without the debugger entitlement, and with a secure timestamp, so a Developer ID build needs the network.
 
+**To publish a release,** follow the checklist in [`docs/release.md`](docs/release.md). `make release` zips the notarized, stapled app to `build/release/WhoNeedsSleep.zip` for GitHub Releases. It refuses an app that isn't signed with Developer ID or has no stapled ticket.
+
 ## Licence
 
 [MIT](LICENSE).
