@@ -5,3 +5,6 @@ xcuserdata/
 Config/Signing.local.xcconfig
 /build/
 /reports/
+
+# Competitor and mechanism research, kept locally and not published
+/docs/research/

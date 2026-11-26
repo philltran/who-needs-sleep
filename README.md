@@ -51,7 +51,6 @@ Run them with macOS's own `make`. The app is a thin Xcode project (the app, the 
 - [`CONTEXT.md`](CONTEXT.md) defines the project's terms (armed, watched agent, busy, lid-closed session…).
 - Design decisions live in [`docs/adr/`](docs/adr/).
 - [`docs/user/cli.md`](docs/user/cli.md) documents `wns` and its socket protocol.
-- [`docs/research/`](docs/research/) has the research on other apps and on the mechanism.
 
 ### Signing and notarization
 

@@ -39,7 +39,7 @@ Built in #27 (2026-11-21): a warning is posted as a notification, once per warni
   - "who-needs-sleep: warning, the lid-sleep flag may still be set. Closing the lid may not sleep the Mac."
 
   When more than one warning applies, it names the first and adds "(+N more)".
-- **Shape only: static and monochrome.** The glyphs are template images, so they follow light, dark and tinted menu bars. There's no colour, no animation and no pulse. With the lid closed nobody sees the menu bar, and animating the status item's layer is linked to items disappearing on macOS 26 (`docs/research/sleepless.md`). Dimming is the only effect.
+- **Shape only: static and monochrome.** The glyphs are template images, so they follow light, dark and tinted menu bars. There's no colour, no animation and no pulse. With the lid closed nobody sees the menu bar, and animating the status item's layer is linked to items disappearing on macOS 26 (Sleepless [issue #2](https://github.com/Aboudjem/Sleepless/issues/2) and [PR #5](https://github.com/Aboudjem/Sleepless/pull/5)). Dimming is the only effect.
 - **A fixed canvas.** Every glyph is drawn on the same 16×16 canvas, so a change of state never changes the status item's width or shifts its neighbours behind the notch.
 - **No notch detection.** The app doesn't try to tell whether its item is hidden. Instead, a warning is posted as a notification, using #15's notification permission (built in #27, above).
 

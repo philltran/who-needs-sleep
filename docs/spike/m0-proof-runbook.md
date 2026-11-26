@@ -216,7 +216,7 @@ Remove WNSSpike from Location Services in System Settings if you won't rerun the
 
 ## Results
 
-Record results for tests 1–7 in issue #3. Record results for tests 8–9 in `docs/research/proof-spike.md`, as issue #5 asks.
+Record results for tests 1–7 in issue #3. Record results for tests 8–9 in `docs/spike/proof-spike.md`.
 
 | Test | M1 Max · macOS 15 | M4 Max · macOS 26 | Notes |
 |---|---|---|---|
