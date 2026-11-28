@@ -44,6 +44,6 @@ You need a Developer ID signing setup and saved notarization credentials first: 
 
    If the tag doesn't exist yet, `gh` makes it from the latest commit on GitHub's default branch, which is why step 1 pushes the bump.
 
-5. **If the menu's wording changed,** retake the website's screenshots. philltran/who-needs-sleep-site#10 lists them.
+5. **If the menu's wording changed,** retake the website's screenshots. The website's repo lists them.
 
 6. **The website rebuilds itself** from the published release: the Rebuild website workflow calls the site's build hook (the `NETLIFY_BUILD_HOOK` secret). If a rebuild doesn't start, run that workflow by hand from the repo's Actions tab.
