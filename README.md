@@ -17,9 +17,15 @@ The app is **armed** only while a **watched agent** is **busy**, or while you've
 - **History…** in the menu opens a window listing the last 50 lid-closed sessions, newest first: start, end, arming reason, disarm reason, battery used, peak thermal state and network gaps and switches, with desk-mode sessions and ones the app stopped during marked. It shows a session as soon as it's recorded.
 - When the lid closes while armed, the app turns the display off, so macOS locks as it does whenever the display turns off (see [Recommended macOS settings](docs/user/settings.md)). It leaves the displays alone while an external display is connected.
 
+## Install
+
+Download [`WhoNeedsSleep.zip`](https://github.com/philltran/who-needs-sleep/releases/latest/download/WhoNeedsSleep.zip) from the [latest release](https://github.com/philltran/who-needs-sleep/releases/latest), unzip it, move `WhoNeedsSleep.app` to Applications and open it. It needs a Mac with Apple Silicon, on macOS 15 or later. Then choose **Turn On Watchdog** in its menu: the app won't arm until you do.
+
+[Install and update](docs/user/install.md) has the details, and how to build the app from source instead.
+
 ## User guide
 
-- [Install and update](docs/user/install.md): requirements, installing and updating.
+- [Install and update](docs/user/install.md): requirements, downloading or building the app, and updating.
 - [The menu-bar icon](docs/user/menu-bar-icon.md).
 - [The `wns` command](docs/user/cli.md).
 - [Safety](docs/user/safety.md).

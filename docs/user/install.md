@@ -3,9 +3,27 @@
 ## Requirements
 
 - A Mac with Apple Silicon, on macOS 15 or later.
-- Xcode 26 or later, to build the app. The Command Line Tools alone can build the core package (`make build`) but not the app or the tests.
+- To build from source rather than download: Xcode 26 or later. The Command Line Tools alone can build the core package (`make build`) but not the app or the tests.
 
 ## Install
+
+### Download the app
+
+1. Download `WhoNeedsSleep.zip` from the [latest release](https://github.com/philltran/who-needs-sleep/releases/latest). It's signed with Developer ID and notarized by Apple, so macOS opens it without a warning.
+
+2. Optionally, check the download. Download `WhoNeedsSleep.zip.sha256` from the same release into the same folder, then run this there:
+
+   ```sh
+   shasum -c WhoNeedsSleep.zip.sha256
+   ```
+
+   It prints `WhoNeedsSleep.zip: OK`.
+
+3. Open the zip to unzip it, move `WhoNeedsSleep.app` to `/Applications` (or `~/Applications`) and open it from there. It's a menu-bar app, so it has no Dock icon or window.
+
+Then [set it up](#set-it-up).
+
+### Or build it from source
 
 1. Build the app:
 
@@ -24,19 +42,25 @@
      open /Applications/WhoNeedsSleep.app
    ```
 
-   It's a menu-bar app, so it has no Dock icon or window.
-
-3. **Turn on the watchdog.** Until you do, the icon shows a warning and the app won't arm. Choose **Turn On Watchdog** in the menu. If macOS asks you to approve it, choose **Open Login Items Settings** and turn on **WhoNeedsSleep** under **Allow in the Background**.
-
-4. Optionally, choose **Install Command-Line Tool…** to link `wns` into `~/.local/bin`. It tells you if that folder isn't on your PATH.
-
-5. Optionally, have the app open at login: System Settings > General > Login Items & Extensions > **Open at Login**, then add WhoNeedsSleep. The app doesn't offer this itself yet.
-
 Build on each Mac you run it on. An ad-hoc build copied from another Mac is quarantined, and macOS won't open it until you allow it in System Settings > Privacy & Security.
 
-### Updating
+### Set it up
 
-Quit the app (**Quit who-needs-sleep** in the menu), build again, and replace the whole app rather than copying over it. The commands are chained, so a failed build leaves the installed app alone:
+1. **Turn on the watchdog.** Until you do, the icon shows a warning and the app won't arm. Choose **Turn On Watchdog** in the menu. If macOS asks you to approve it, choose **Open Login Items Settings** and turn on **WhoNeedsSleep** under **Allow in the Background**.
+
+2. Optionally, choose **Install Command-Line Tool…** to link `wns` into `~/.local/bin`. It tells you if that folder isn't on your PATH.
+
+3. Optionally, have the app open at login: System Settings > General > Login Items & Extensions > **Open at Login**, then add WhoNeedsSleep. The app doesn't offer this itself yet.
+
+## Updating
+
+### A downloaded app
+
+Quit the app (**Quit who-needs-sleep** in the menu) and download the new `WhoNeedsSleep.zip`. Unzip it, then replace the whole app in `/Applications` rather than copying over it: move the old `WhoNeedsSleep.app` to the Bin, move the new one in, and open it. Releases are all signed with the same Developer ID.
+
+### A build from source
+
+Quit the app, build again, and replace the whole app rather than copying over it. The commands are chained, so a failed build leaves the installed app alone:
 
 ```sh
 make app &&
