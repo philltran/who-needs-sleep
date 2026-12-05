@@ -130,7 +130,7 @@ The sessions are newest first, at most 50, each with at most 100 network events,
 | `disarmedAt` | time or null | When the app disarmed; for a session the app stopped during, the last time it was known to be running. `null` when there was no disarm. |
 | `sleptAt` | time or null | The first time macOS was seen going to sleep after the disarm. `null` when no sleep was seen. |
 | `appStopped` | boolean | `true` when the app stopped (a crash, a quit or a restart) during the session. |
-| `batteryAtStart`, `batteryAtEnd` | number or null | The battery's charge at the session's first and last readable reading. `null` when none could be read. |
+| `batteryAtStart`, `batteryAtEnd` | number or null | The battery's charge at the session's first and last readable reading up to its recorded end. `null` when none could be read. |
 | `batteryUsed` | number or null | `batteryAtStart` minus `batteryAtEnd`: negative when it charged. `null` when either is. |
 | `peakThermal` | string or null | The hottest thermal state read during the session: `"nominal"`, `"fair"`, `"serious"` or `"critical"`. `null` when none could be read. |
 | `networkEvents` | array | The network gaps and switches, oldest first, each `{"kind": string, "at": time}` with `kind` one of `wentOffline`, `cameBackOnline`, `joinedHotspot` or `switchedBack`. A session keeps all of them up to 100; of more, it keeps its first 10 followed by its last 90. Empty until hotspot failover is built (#17, #18). |

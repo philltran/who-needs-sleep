@@ -126,19 +126,21 @@ public final class AgentArming {
         // recorded and cleared first, so a later relaunch can't record it
         // again even if what follows can't be journaled.
         // With a journaled disarm that isn't fail closed, it ended as the
-        // running app would have recorded it; otherwise when the app stopped.
+        // running app would have recorded it, with the battery reading then;
+        // otherwise when the app stopped, with the latest reading journaled.
         // Like a resumed session, it never replaces a complete record of the
         // same start: that journal was stale.
         if let dropped = atLaunch.dropped {
             if !dropped.startUnknown {
                 // Not shared with the recorder's: a session that ends before
                 // the launch pass ends at that reading, not at `savedAt`.
-                let (end, disarm) = dropped.disarm?.ending ?? (dropped.savedAt, .appStopped(at: dropped.savedAt))
+                let (end, disarm, batteryAtEnd) =
+                    dropped.disarm?.ending ?? (dropped.savedAt, .appStopped(at: dropped.savedAt), dropped.batteryAtEnd)
                 record(
                     LidClosedSession(
                         start: dropped.start, end: end, armingReason: dropped.armingReason, disarm: disarm,
-                        batteryAtStart: dropped.batteryAtStart, batteryAtEnd: nil, peakThermal: dropped.peakThermal,
-                        deskMode: !dropped.leftDeskMode),
+                        batteryAtStart: dropped.batteryAtStart, batteryAtEnd: batteryAtEnd,
+                        peakThermal: dropped.peakThermal, deskMode: !dropped.leftDeskMode),
                     resumed: true)
             }
             clearOpenSession()

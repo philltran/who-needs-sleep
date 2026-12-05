@@ -119,6 +119,44 @@ struct JournalFormatTests {
         #expect(try FileOpenSessionJournal(url: url).read() == session)
     }
 
+    /// The latest battery reading a later version journals (#65); the
+    /// fixtures above, with none, are an earlier version's, and read back
+    /// with none.
+    @Test("the open session with its latest battery reading reads back from its stored form")
+    func openSessionWithLatestBattery() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = try place(
+            #"{"start":821692800,"leftDeskMode":true,"savedAt":821696400,"armingReason":{"agent":{"name":"Claude Code","pid":48962}},"batteryAtStart":80,"batteryAtEnd":64,"startUnknown":false}"#,
+            named: "open-session.json")
+
+        #expect(
+            try FileOpenSessionJournal(url: url).read()
+                == OpenSession(
+                    start: Self.armedAt, leftDeskMode: true, savedAt: Self.end,
+                    armingReason: .agent(name: "Claude Code", pid: 48962), batteryAtStart: 80, batteryAtEnd: 64,
+                    peakThermal: nil))
+    }
+
+    /// The battery reading when the app took on the stretch's reason, a later
+    /// version journals with the disarm (#65); the disarm fixtures above,
+    /// with none, read back with none.
+    @Test("the open session with a disarm and its battery reading reads back from its stored form")
+    func openSessionWithDisarmBattery() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = try place(
+            #"{"start":821692800,"leftDeskMode":true,"savedAt":821696400,"batteryAtStart":80,"batteryAtEnd":64,"startUnknown":false,"disarm":{"stretch":{"reason":"no watched agent is busy","at":821696400,"appStopped":false},"since":821696400,"failClosed":false,"batteryAtSince":64}}"#,
+            named: "open-session.json")
+
+        #expect(
+            try FileOpenSessionJournal(url: url).read()
+                == OpenSession(
+                    start: Self.armedAt, leftDeskMode: true, savedAt: Self.end, armingReason: nil, batteryAtStart: 80,
+                    batteryAtEnd: 64, peakThermal: nil,
+                    disarm: OpenSessionDisarm(
+                        stretch: SessionDisarm(.noBusyAgent, at: Self.end), since: Self.end, failClosed: false,
+                        batteryAtSince: 64)))
+    }
+
     @Test("an open session with a disarm, and one without, round-trips through its file")
     func openSessionRoundTrip() throws {
         defer { try? FileManager.default.removeItem(at: directory) }

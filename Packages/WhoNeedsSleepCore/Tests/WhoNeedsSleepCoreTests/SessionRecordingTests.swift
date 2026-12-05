@@ -337,6 +337,25 @@ struct SessionRecordingTests {
         #expect(try #require(sessionLog.sessions.last).batteryAtEnd == 80)
     }
 
+    @Test("a reading at the instant a disarm took effect ends the session without moving its battery, but its thermal counts")
+    func sameInstantReadingAfterDisarm() throws {
+        intoTheBag()
+        let arming = agentArming()
+        arming.update(with: working, at: start)
+        arming.update(with: working, at: start + 2)
+        sensors.powerReading = PowerReading(onAC: false, batteryPercent: 70)
+        #expect(arming.update(with: idle, at: start + 100) == .disarmed(.noBusyAgent))
+        // A re-apply's second check reads again at the same instant (D65-2).
+        sensors.powerReading = PowerReading(onAC: false, batteryPercent: 69)
+        sensors.thermalLevel = .serious
+        arming.recheckPolicy(at: start + 100)
+
+        let session = try #require(sessionLog.sessions.last)
+        #expect(session.end == start + 100)
+        #expect(session.batteryAtEnd == 70)
+        #expect(session.peakThermal == .serious)
+    }
+
     // MARK: When the Mac slept (D15-8)
 
     /// A session the battery cap ends at +7202, the disarm applied.
@@ -438,7 +457,9 @@ struct SessionRecordingTests {
     func journalsStretchAndSleep() {
         let arming = cappedSession()
         let cap = SessionDisarm(.latched(.batteryCap(.seconds(7200))), at: start + 7202)
-        #expect(openSession.session?.disarm == OpenSessionDisarm(stretch: cap, since: start + 7202, failClosed: false))
+        #expect(
+            openSession.session?.disarm
+                == OpenSessionDisarm(stretch: cap, since: start + 7202, failClosed: false, batteryAtSince: 80))
         #expect(openSession.session?.savedAt == start + 7202)
 
         arming.systemWillSleep(at: start + 7203)
@@ -447,7 +468,9 @@ struct SessionRecordingTests {
 
         var slept = cap
         slept.sleptAt = start + 7203
-        #expect(openSession.session?.disarm == OpenSessionDisarm(stretch: slept, since: start + 7202, failClosed: false))
+        #expect(
+            openSession.session?.disarm
+                == OpenSessionDisarm(stretch: slept, since: start + 7202, failClosed: false, batteryAtSince: 80))
         #expect(openSession.session?.savedAt == start + 7203)
         #expect(openSession.writes == writes)
     }
@@ -463,16 +486,19 @@ struct SessionRecordingTests {
         #expect(
             openSession.session?.disarm
                 == OpenSessionDisarm(
-                    stretch: SessionDisarm(.thermalUnreadable, at: start + 7000), since: start + 7000, failClosed: true))
+                    stretch: SessionDisarm(.thermalUnreadable, at: start + 7000), since: start + 7000, failClosed: true,
+                    batteryAtSince: 80))
         arming.systemWillSleep(at: start + 7001)
 
+        // The reading moves with when the app took on its reason (#65).
+        sensors.powerReading = PowerReading(onAC: false, batteryPercent: 75)
         #expect(arming.update(with: working, at: start + 7202) == .disarmed(.latched(.batteryCap(.seconds(7200)))))
 
         #expect(
             openSession.session?.disarm
                 == OpenSessionDisarm(
                     stretch: SessionDisarm(.latched(.batteryCap(.seconds(7200))), at: start + 7000, sleptAt: start + 7001),
-                    since: start + 7202, failClosed: false))
+                    since: start + 7202, failClosed: false, batteryAtSince: 75))
     }
 
     @Test("arming again journals the open session without the stretch")

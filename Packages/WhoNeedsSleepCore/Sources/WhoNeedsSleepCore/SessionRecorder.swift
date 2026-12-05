@@ -24,13 +24,12 @@ struct SessionRecorder {
     private var resumedStart: Date?
     /// The session's start as the clocks had it at the last reading.
     private var sessionStart: Date?
-    private var batteryAtEnd: Int?
     /// The app's state at the last decision; nil until the launch pass has
     /// decided.
     private var state: Decision?
     /// The current disarmed stretch: since when, why, when the Mac was seen
-    /// sleeping, and since when the app has had its current reason; nil
-    /// while armed. A resumed session's journaled one carries through to the
+    /// sleeping, since when the app has had its current reason, and the
+    /// session's battery reading then; nil while armed. A resumed session's journaled one carries through to the
     /// launch pass. Journaled with the open session.
     private var disarm: OpenSessionDisarm?
     /// How a resumed session ended if it ends before the launch pass has
@@ -60,8 +59,10 @@ struct SessionRecorder {
     /// The app's state after a decision. A disarmed stretch keeps its
     /// first disarm's time, and its sleep, when the reason changes. So does
     /// the stretch a resumed session journaled, through the launch pass's
-    /// decision, which then also keeps when it took on its reason, unless
-    /// that was fail closed: the relaunch doesn't move the session's end.
+    /// decision, which then also keeps when it took on its reason, and the
+    /// battery reading then, unless that was fail closed: the relaunch
+    /// doesn't move the session's end. Otherwise a new reason stamps the
+    /// session's latest battery reading with its time.
     /// The open session is journaled with the stretch, or without it once
     /// the app arms.
     mutating func observe(_ state: Decision, at now: Date) -> [Effect] {
@@ -69,10 +70,12 @@ struct SessionRecorder {
         let launchPass = self.state == nil
         self.state = state
         if case .disarmed(let reason) = state {
-            let since = if launchPass, let disarm, !disarm.failClosed { disarm.since } else { now }
+            // The launch pass keeps a journaled end, and its battery reading.
+            let kept: OpenSessionDisarm? = if launchPass, let disarm, !disarm.failClosed { disarm } else { nil }
+            let batteryAtSince = if let kept { kept.batteryAtSince } else { open?.batteryAtEnd }
             disarm = OpenSessionDisarm(
-                stretch: disarm?.stretch.withReason(reason) ?? SessionDisarm(reason, at: now), since: since,
-                failClosed: reason.isFailure)
+                stretch: disarm?.stretch.withReason(reason) ?? SessionDisarm(reason, at: now), since: kept?.since ?? now,
+                failClosed: reason.isFailure, batteryAtSince: batteryAtSince)
         } else {
             disarm = nil
         }
@@ -119,9 +122,8 @@ struct SessionRecorder {
             let session = OpenSession(
                 start: start, leftDeskMode: clocks.sessionLeftDeskMode, switchedToBattery: clocks.switchedToBattery,
                 warmSince: clocks.warmSince, savedAt: reading.now, armingReason: state.armingReason,
-                batteryAtStart: battery, peakThermal: reading.thermal)
+                batteryAtStart: battery, batteryAtEnd: battery, peakThermal: reading.thermal)
             open = session
-            batteryAtEnd = battery
             effects.append(.journal(session))
         case (_?, _?):
             guard var session = open else { break }
@@ -131,7 +133,7 @@ struct SessionRecorder {
             session.warmSince = clocks.warmSince
             if session.batteryAtStart == nil { session.batteryAtStart = battery }
             if let thermal = reading.thermal { session.peakThermal = max(session.peakThermal ?? thermal, thermal) }
-            if let battery { batteryAtEnd = battery }
+            if let battery { session.batteryAtEnd = battery }
             if session != journaled {
                 session.savedAt = reading.now
                 effects.append(.journal(session))
@@ -139,12 +141,13 @@ struct SessionRecorder {
             open = session
         case (_?, nil):
             if var session = open, !session.startUnknown {
-                let (end, disarm) = ending(at: reading.now, state: state)
-                // The reading that ends it counts, unless a disarm ended it
-                // before.
-                if end == reading.now {
-                    if let thermal = reading.thermal { session.peakThermal = max(session.peakThermal ?? thermal, thermal) }
-                    if let battery { batteryAtEnd = battery }
+                let (end, disarm, batteryAtEnd) = ending(at: reading.now, state: state, battery: battery)
+                // The ending reading's thermal state counts unless a disarm
+                // ended the session before it. After a disarm that isn't fail
+                // closed, the battery is the reading when the disarm took
+                // effect, even from a reading at that same instant.
+                if end == reading.now, let thermal = reading.thermal {
+                    session.peakThermal = max(session.peakThermal ?? thermal, thermal)
                 }
                 let ended = LidClosedSession(
                     start: session.start, end: end, armingReason: session.armingReason, disarm: disarm,
@@ -154,7 +157,6 @@ struct SessionRecorder {
                 effects.append(.record(ended, resumed: ended.start == resumedStart))
             }
             open = nil
-            batteryAtEnd = nil
             // A resumed stretch is the ended session's, so it doesn't carry
             // into the launch pass. Once that has decided, the stretch is the
             // app's own, kept for when the Mac sleeps.
@@ -172,19 +174,24 @@ struct SessionRecorder {
         return effects
     }
 
-    /// When the session ended, at a reading at `now` in `state`, and the
-    /// disarm in effect. A disarm that isn't fail closed ended it when the
-    /// state last changed; otherwise this reading, with the lid open, did. A
-    /// resumed session that ends before the launch pass has decided ended as
-    /// its journaled disarm says, or, with none that isn't fail closed, with
-    /// the app stopped.
-    private func ending(at now: Date, state: Decision) -> (end: Date, disarm: SessionDisarm?) {
+    /// When the session ended, at a reading at `now` in `state` with
+    /// `battery`, the disarm in effect and its battery reading at the end. A
+    /// disarm that isn't fail closed ended it when the state last changed,
+    /// with the battery reading then, even when this reading is at that same
+    /// instant; otherwise this reading, with the lid open, did, and its
+    /// battery counts unless it couldn't be read. A resumed session that
+    /// ends before the launch pass has decided ended as its journaled disarm
+    /// says, or, with none that isn't fail closed, with the app stopped.
+    private func ending(at now: Date, state: Decision, battery: Int?) -> (
+        end: Date, disarm: SessionDisarm?, batteryAtEnd: Int?
+    ) {
+        let latest = battery ?? open?.batteryAtEnd
         guard self.state != nil else {
-            if let ending = disarm?.ending { return (ending.end, ending.disarm) }
-            return (now, stoppedDisarm)
+            if let ending = disarm?.ending { return (ending.end, ending.disarm, ending.batteryAtEnd) }
+            return (now, stoppedDisarm, latest)
         }
-        guard case .disarmed = state, let disarm else { return (now, nil) }
-        return (disarm.failClosed ? now : disarm.since, disarm.stretch)
+        guard case .disarmed = state, let disarm else { return (now, nil, latest) }
+        return disarm.ending.map { ($0.end, $0.disarm, $0.batteryAtEnd) } ?? (now, disarm.stretch, latest)
     }
 }
 

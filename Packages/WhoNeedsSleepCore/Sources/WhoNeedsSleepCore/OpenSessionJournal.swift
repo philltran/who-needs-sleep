@@ -24,6 +24,10 @@ public struct OpenSession: Sendable, Equatable, Codable {
     /// What the app first armed for in the session; nil when unknown.
     public var armingReason: ArmingReason?
     public var batteryAtStart: Int?
+    /// The latest battery reading in the session, so a session the app
+    /// stopped during ends with the last reading at or before `savedAt`; nil
+    /// while none has been read, and in a journal an earlier version wrote.
+    public var batteryAtEnd: Int?
     public var peakThermal: ThermalLevel?
     /// Only a bound is known: `start` is the earliest the session can have
     /// started, after a journal couldn't be read. Its clocks resume from it,
@@ -36,8 +40,8 @@ public struct OpenSession: Sendable, Equatable, Codable {
 
     public init(
         start: Date, leftDeskMode: Bool, switchedToBattery: Date? = nil, warmSince: Date? = nil, savedAt: Date,
-        armingReason: ArmingReason?, batteryAtStart: Int?, peakThermal: ThermalLevel?, startUnknown: Bool = false,
-        disarm: OpenSessionDisarm? = nil
+        armingReason: ArmingReason?, batteryAtStart: Int?, batteryAtEnd: Int? = nil, peakThermal: ThermalLevel?,
+        startUnknown: Bool = false, disarm: OpenSessionDisarm? = nil
     ) {
         self.start = start
         self.leftDeskMode = leftDeskMode
@@ -46,6 +50,7 @@ public struct OpenSession: Sendable, Equatable, Codable {
         self.savedAt = savedAt
         self.armingReason = armingReason
         self.batteryAtStart = batteryAtStart
+        self.batteryAtEnd = batteryAtEnd
         self.peakThermal = peakThermal
         self.startUnknown = startUnknown
         self.disarm = disarm
@@ -73,17 +78,24 @@ public struct OpenSessionDisarm: Sendable, Equatable, Codable {
     /// The current reason is fail closed, which doesn't end the session, so
     /// its true end isn't known if the app stops during it.
     public var failClosed: Bool
+    /// The session's latest battery reading at `since`, its battery at the
+    /// end unless the reason is fail closed. Later readings don't move it;
+    /// nil when none had been read, and in a journal an earlier version
+    /// wrote.
+    public var batteryAtSince: Int?
 
-    public init(stretch: SessionDisarm, since: Date, failClosed: Bool) {
+    public init(stretch: SessionDisarm, since: Date, failClosed: Bool, batteryAtSince: Int? = nil) {
         self.stretch = stretch
         self.since = since
         self.failClosed = failClosed
+        self.batteryAtSince = batteryAtSince
     }
 
     /// How the session ended if the app stopped during this stretch: at
-    /// `since`, with the stretch; nil when that's unknown.
-    var ending: (end: Date, disarm: SessionDisarm)? {
-        failClosed ? nil : (since, stretch)
+    /// `since`, with the stretch and the battery reading then; nil when
+    /// that's unknown.
+    var ending: (end: Date, disarm: SessionDisarm, batteryAtEnd: Int?)? {
+        failClosed ? nil : (since, stretch, batteryAtSince)
     }
 }
 

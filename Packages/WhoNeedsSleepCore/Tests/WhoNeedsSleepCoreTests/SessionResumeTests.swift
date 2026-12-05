@@ -326,7 +326,7 @@ struct SessionResumeTests {
                 == OpenSession(
                     start: start + 2, leftDeskMode: true, switchedToBattery: start + 600, warmSince: start + 900,
                     savedAt: start + 900, armingReason: .agent(name: "Claude Code", pid: 48962), batteryAtStart: 90,
-                    peakThermal: .fair))
+                    batteryAtEnd: 85, peakThermal: .fair))
     }
 
     @Test("a relaunch from that journal fires the hot bag at its time")
@@ -668,7 +668,7 @@ struct SessionResumeTests {
         LidClosedSession(
             start: start + 2, end: start + 7202, armingReason: .agent(name: "Claude Code", pid: 48962),
             disarm: SessionDisarm(.latched(.batteryCap(.seconds(7200))), at: start + 7202, sleptAt: start + 7203),
-            batteryAtStart: 80, batteryAtEnd: nil, peakThermal: .nominal, deskMode: false)
+            batteryAtStart: 80, batteryAtEnd: 80, peakThermal: .nominal, deskMode: false)
     }
 
     @Test("a battery-cap disarm journaled before the Mac slept gives the session's true record after a restart")
@@ -782,9 +782,7 @@ struct SessionResumeTests {
         #expect(openSession.session?.disarm?.since == start + 7202)
         arming.update(with: working, at: start + 9002)
 
-        var expected = cappedRecord
-        expected.batteryAtEnd = 80
-        #expect(sessionLog.sessions == [expected])
+        #expect(sessionLog.sessions == [cappedRecord])
         #expect(openSession.session == nil)
     }
 
@@ -1181,5 +1179,144 @@ struct SessionResumeTests {
 
         #expect(openSession.session?.startUnknown == true)
         #expect(openSession.session?.start == .distantPast)
+    }
+
+    // MARK: The battery reading at the end (#65)
+
+    /// A session read at 80% at +2 and 70% at +600, then a crash.
+    func drainedThenStopped() -> AgentArming {
+        let crashed = agentArming(bootedAt: booted)
+        crashed.update(with: working, at: start)
+        crashed.update(with: working, at: start + 2)
+        sensors.powerReading = PowerReading(onAC: false, batteryPercent: 70)
+        crashed.update(with: working, at: start + 600)
+        crashed.update(with: working, at: start + 602)
+        return crashed
+    }
+
+    @Test("a session the app stopped during is recorded at a later boot with the last reading journaled before it stopped")
+    func appStoppedKeepsLastReading() {
+        _ = drainedThenStopped()
+
+        _ = relaunch(at: start + 9000, bootedAt: start + 8000)
+
+        #expect(sessionLog.sessions.map(\.end) == [start + 600])
+        #expect(sessionLog.sessions.map(\.disarm) == [.appStopped(at: start + 600)])
+        #expect(sessionLog.sessions.map(\.batteryAtEnd) == [70])
+        #expect(sessionLog.sessions.first?.batteryUsed == 10)
+    }
+
+    @Test("a session the app stopped during right after its first reading is recorded with that reading")
+    func appStoppedAfterFirstReading() {
+        let crashed = agentArming(bootedAt: booted)
+        crashed.update(with: working, at: start)
+        crashed.update(with: working, at: start + 2)
+
+        _ = relaunch(at: start + 9000, bootedAt: start + 8000)
+
+        #expect(sessionLog.sessions.map(\.end) == [start + 2])
+        #expect(sessionLog.sessions.map(\.batteryAtEnd) == [80])
+    }
+
+    @Test("an unreadable battery doesn't replace the journaled reading, so a fail-closed stop still has it")
+    func unreadableBatteryKeepsReading() {
+        let crashed = drainedThenStopped()
+        sensors.powerReading = nil
+        #expect(crashed.update(with: working, at: start + 1200) == .disarmed(.powerUnreadable))
+        #expect(openSession.session?.disarm?.failClosed == true)
+
+        sensors.powerReading = PowerReading(onAC: false, batteryPercent: 60)
+        _ = relaunch(at: start + 9000, bootedAt: start + 8000)
+
+        #expect(sessionLog.sessions.map(\.disarm) == [.appStopped(at: start + 1200)])
+        #expect(sessionLog.sessions.map(\.batteryAtEnd) == [70])
+    }
+
+    @Test("a resumed session the lid opens on before the launch pass, unreadable, keeps the journaled reading")
+    func resumedKeepsJournaledReading() {
+        _ = drainedThenStopped()
+        let arming = agentArming(bootedAt: booted)
+
+        sensors.lid = false
+        sensors.powerReading = nil
+        arming.recheckPolicy(at: start + 3000)
+
+        #expect(sessionLog.sessions.map(\.end) == [start + 3000])
+        #expect(sessionLog.sessions.map(\.disarm) == [.appStopped(at: start + 600)])
+        #expect(sessionLog.sessions.map(\.batteryAtEnd) == [70])
+    }
+
+    /// A session read at 80% at +2 and 70% at +600, that ends at +1200 when
+    /// no agent is busy, read at 65%; the Mac sleeps at +1201.
+    func endedAtDisarm() {
+        let crashed = agentArming(bootedAt: booted)
+        crashed.update(with: working, at: start)
+        crashed.update(with: working, at: start + 2)
+        sensors.powerReading = PowerReading(onAC: false, batteryPercent: 70)
+        crashed.update(with: working, at: start + 600)
+        sensors.powerReading = PowerReading(onAC: false, batteryPercent: 65)
+        #expect(crashed.update(with: idle, at: start + 1200) == .disarmed(.noBusyAgent))
+        crashed.systemWillSleep(at: start + 1201)
+    }
+
+    @Test(
+        "a session that ended at a journaled disarm is recorded with the reading at the disarm, though a relaunch read on",
+        arguments: StopPath.allCases)
+    func disarmReadingKept(path: StopPath) {
+        endedAtDisarm()
+        // A same-boot relaunch reads 50% before its launch pass.
+        sensors.powerReading = PowerReading(onAC: false, batteryPercent: 50)
+        let relaunched = agentArming(bootedAt: booted)
+        relaunched.recheckPolicy(at: start + 3000)
+        #expect(openSession.session?.batteryAtEnd == 50)
+        #expect(openSession.session?.disarm?.batteryAtSince == 65)
+
+        switch path {
+        case .laterBoot:
+            _ = relaunch(at: start + 9000, bootedAt: start + 8000)
+        case .lidOpenAtLaunch:
+            sensors.lid = false
+            _ = agentArming(bootedAt: booted)
+        case .beforeLaunchPass:
+            sensors.lid = false
+            relaunched.recheckPolicy(at: start + 3002)
+        case .launchPassDisarms:
+            #expect(relaunched.launch(with: idle, watchdog: .healthy, at: start + 3002) == .disarmed(.noBusyAgent))
+            relaunched.update(with: idle, at: start + 3004)
+        }
+
+        #expect(sessionLog.sessions.map(\.end) == [start + 1200])
+        #expect(sessionLog.sessions.map(\.batteryAtEnd) == [65])
+    }
+
+    @Test(
+        "a session dropped at launch from its journaled disarm gets the record the running app made, an unreadable reading and all",
+        arguments: [70, nil] as [Int?])
+    func droppedMatchesRunning(midway: Int?) throws {
+        let running = agentArming(bootedAt: booted)
+        running.update(with: working, at: start)
+        running.update(with: working, at: start + 2)
+        // Unreadable, a fail-closed disarm the session carries on through.
+        sensors.powerReading = midway.map { PowerReading(onAC: false, batteryPercent: $0) }
+        running.update(with: working, at: start + 600)
+        sensors.powerReading = PowerReading(onAC: false, batteryPercent: 65)
+        #expect(running.update(with: idle, at: start + 1200) == .disarmed(.noBusyAgent))
+        running.systemWillSleep(at: start + 1201)
+        let journaled = try #require(openSession.session)
+        sensors.lid = false
+        running.update(with: idle, at: start + 3000)
+        let ranOn = try #require(sessionLog.sessions.last)
+
+        let droppedLog = FakeSessionLog()
+        _ = AgentArming(
+            watched: WatchedAgent.defaults,
+            controller: ArmingController(lidGuard: FakeLidGuard(calls), keepAwake: FakeKeepAwake(calls), journal: journal),
+            watchdog: .healthy, bootTime: FakeBootTime(booted: booted), sensors: sensors,
+            latchJournal: FakeSafetyLatchJournal(), sessionLog: droppedLog,
+            openSessionJournal: FakeOpenSessionJournal(journaled))
+
+        #expect(droppedLog.sessions == [ranOn])
+        #expect(ranOn.end == start + 1200)
+        #expect(ranOn.batteryAtEnd == 65)
     }
 }
