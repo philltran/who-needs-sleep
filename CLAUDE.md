@@ -49,4 +49,4 @@ A personal, open-source (MIT) macOS menu-bar app that keeps a lid-closed MacBook
 
 - **Test-first** with `/tdd` at the seams each issue names. Refactoring belongs to review (`/two-axis-code-review`).
 - **Commit only when asked or as part of `/ship-issues`.** Never push; the maintainer pushes. No `Co-Authored-By` trailers. Commit messages must not contain local paths, hostnames or secrets.
-- **The repo is private for now** and will be made public later, so write everything as if it's public.
+- **The repo is public.** Everything committed, and every issue and comment, can be read by anyone.
