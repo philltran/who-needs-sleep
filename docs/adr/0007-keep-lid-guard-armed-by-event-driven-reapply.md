@@ -46,7 +46,7 @@ Amended in #36 (2026-11-23), for a lost `IOPMrootDomain` connection:
 ## Consequences
 
 - **"Confirmed" is weaker than ADR-0001 assumed.** The app can no longer prove the flag is set before the lid closes, only that it asked correctly and is listening for every known way the flag is cleared. A guard failure is detected afterwards, not prevented.
-- **New known limitation: AC plug-in with the lid closed sleeps the Mac.** In both #3 runs on the M4 (macOS 26) the kernel began a lid sleep within about 1 s of the plug-in, before or as the first re-apply ran. This joins ADR-0001's undock case. The maintainer moves lid-closed on battery and docks lid-open, so neither is a normal path. The README documents both, and the lid-open summary names the guard failure when it happens.
+- **New known limitation: AC plug-in with the lid closed sleeps the Mac.** In both #3 runs on the M4 (macOS 26) the kernel began a lid sleep within about 1 s of the plug-in, before or as the first re-apply ran. This joins ADR-0001's undock case. The maintainer moves lid-closed on battery and docks lid-open, so neither is a normal path. The user docs' known limitations ([`docs/user/limitations.md`](../user/limitations.md)) document both, and the lid-open summary names the guard failure when it happens.
 - **`status` and the menu** report what the app knows: armed (reason, since) with a healthy guard, or disarmed (reason). The last lid-close snapshot and any guard failure appear as history, not as current state.
 - **The re-apply schedule rests on one Mac.** It was proven on the M4 only. The M1 (macOS 15) runs of tests 2 and 3, and test 3b (undock), are still open on #3.
 
