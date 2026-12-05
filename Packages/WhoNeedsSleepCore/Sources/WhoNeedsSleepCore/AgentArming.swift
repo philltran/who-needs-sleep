@@ -68,6 +68,17 @@ public final class AgentArming {
     /// the session recorder (readings still fold in). The safety latch is
     /// still set or ended meanwhile: latching early errs safe.
     private var awaitingLaunch: Bool
+    /// The lid guard has just opened for the first time since launch, after
+    /// heartbeats were held (#70), so the watchdog's health is stale until
+    /// the round the app runs at once has it. Until `watchdogHeard(_:at:)`,
+    /// as before the launch pass, the user's choices, a change in the
+    /// watchdog's health and a failed event source are only recorded, and a
+    /// reading applies nothing, so a "watchdog isn't responding" nobody asked
+    /// about never shows. Readings still fold in.
+    private var awaitingWatchdog = false
+    /// Nothing is applied: the launch pass, or the watchdog's first round
+    /// after the lid guard opened, is still to come.
+    private var deferring: Bool { awaitingLaunch || awaitingWatchdog }
     private var lidOpenSummary: LidOpenSummary?
     /// Left out of "Also keeping the Mac awake".
     private let ownPID: Int32
@@ -176,11 +187,14 @@ public final class AgentArming {
     /// which reads its own snapshot, it only sets or ends the safety latch.
     @discardableResult
     public func update(with snapshot: SystemSnapshot?, at now: Date) -> Decision {
-        guard !awaitingLaunch else {
+        if awaitingLaunch {
             _ = policyDecision(at: now)
             return controller.state
         }
-        return apply(decide(snapshot, at: now), at: now)
+        // Agent activity is read, for the decision once the watchdog is heard.
+        let decision = decide(snapshot, at: now)
+        guard !awaitingWatchdog else { return controller.state }
+        return apply(decision, at: now)
     }
 
     /// The user's "Keep awake manually" for `duration`, or until they turn it
@@ -190,7 +204,7 @@ public final class AgentArming {
     @discardableResult
     public func startOverride(for duration: TimeInterval?, at now: Date) -> Decision {
         override = .starting(at: now, for: duration)
-        guard !awaitingLaunch else { return controller.state }
+        guard !deferring else { return controller.state }
         return apply(policyDecision(at: now), at: now)
     }
 
@@ -201,7 +215,7 @@ public final class AgentArming {
     public func disarmManually(at now: Date) -> Decision {
         override = nil
         userDisarm = .suppressingAgents
-        guard !awaitingLaunch else { return controller.state }
+        guard !deferring else { return controller.state }
         return apply(policyDecision(at: now), at: now)
     }
 
@@ -242,6 +256,23 @@ public final class AgentArming {
     @discardableResult
     public func watchdogHealthChanged(_ health: WatchdogHealth, at now: Date) -> Decision {
         watchdog = health
+        guard !deferring else { return controller.state }
+        return apply(policyDecision(at: now), at: now)
+    }
+
+    /// The lid guard has just opened for the first time since launch, after
+    /// heartbeats were held: nothing applies until `watchdogHeard(_:at:)`.
+    public func awaitWatchdog() {
+        awaitingWatchdog = true
+    }
+
+    /// The round the app ran when the lid guard first opened has the
+    /// watchdog's health: Policy runs again on the last agent activity and
+    /// applies, along with whatever was recorded meanwhile.
+    @discardableResult
+    public func watchdogHeard(_ health: WatchdogHealth, at now: Date) -> Decision {
+        watchdog = health
+        awaitingWatchdog = false
         guard !awaitingLaunch else { return controller.state }
         return apply(policyDecision(at: now), at: now)
     }
@@ -266,7 +297,7 @@ public final class AgentArming {
     @discardableResult
     private func recheckHealth(at now: Date) -> Decision {
         // The launch pass applies what changed meanwhile.
-        guard !awaitingLaunch else { return controller.state }
+        guard !deferring else { return controller.state }
         // The watchdog clause is defence in depth: losing the watchdog already
         // disarms through `watchdogHealthChanged`, and a disarmed controller
         // ignores re-applies.

@@ -64,8 +64,8 @@ public final class ReconnectingLidGuard: LidGuard {
                 // connection, so there's nothing to reopen.
                 guard lidGuard.health != .ok else { throw error }
             }
+            // The old connection was healthy, so one has opened already.
             guard let fresh = open() else { throw .reconnectFailed }
-            opened.withLock { $0 = true }
             current = fresh
             do throws(LidGuardError) {
                 try body(fresh)

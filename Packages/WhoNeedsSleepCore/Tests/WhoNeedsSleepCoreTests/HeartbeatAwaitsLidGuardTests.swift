@@ -30,7 +30,7 @@ struct HeartbeatAwaitsLidGuardTests {
         #expect(monitor.health(at: now) == .unhealthy(.notResponding))
     }
 
-    @Test("once the lid guard has opened, heartbeats say what they always did, and a later lost connection doesn't stop them")
+    @Test("once the lid guard has opened, heartbeats say what they always did")
     func heartbeatsAfterOpening() {
         var monitor = WatchdogMonitor(journalFound: true, awaitingLidGuard: true)
         monitor.lidGuardOpened()

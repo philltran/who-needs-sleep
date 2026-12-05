@@ -44,6 +44,17 @@ public struct WatchdogMonitor: Sendable {
         awaitingLidGuard = false
     }
 
+    /// Ends the hold once `lidGuard` has opened. True only for the call that
+    /// ends it: the watchdog was never asked while heartbeats were held, so
+    /// its health is stale, and the app runs a round at once and waits for
+    /// it before applying a decision (`AgentArming.awaitWatchdog()`).
+    @discardableResult
+    public mutating func checkLidGuard(_ lidGuard: ReconnectingLidGuard) -> Bool {
+        guard awaitingLidGuard, lidGuard.hasOpened else { return false }
+        lidGuardOpened()
+        return true
+    }
+
     /// The launch pass ran; from now on heartbeats report the arming state.
     public mutating func launched() {
         launchPassed = true

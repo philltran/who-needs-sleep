@@ -120,7 +120,7 @@ final class AppModel {
 
         let journal = FileArmingJournal.standard()
         self.lidGuard = lidGuard
-        watchdog = WatchdogMonitor(journalFound: journal.recordsArming(), awaitingLidGuard: true)
+        watchdog = WatchdogMonitor(journalFound: journal.recordsArming(), awaitingLidGuard: !lidGuard.hasOpened)
         let controller = ArmingController(
             lidGuard: lidGuard, keepAwake: IOPMKeepAwakeRequest(name: "who-needs-sleep: armed"), journal: journal)
         // Not healthy until the watchdog has been heard from (fail closed).
@@ -315,9 +315,24 @@ final class AppModel {
 
     /// Heartbeats start once the lid guard has opened (#70): until then a
     /// relaunched app stays silent, so the watchdog's grace disarm clears
-    /// a flag this app can't reach.
+    /// a flag this app can't reach. The watchdog wasn't asked meanwhile, so
+    /// at the first open a round runs at once, and arming applies nothing
+    /// until it has the watchdog's health.
     private func noteLidGuardOpened() {
-        if lidGuard?.hasOpened == true { watchdog.lidGuardOpened() }
+        // The hold ends even while quitting, so the quit report goes out.
+        guard let lidGuard, watchdog.checkLidGuard(lidGuard), !stopped, let arming else { return }
+        Self.logger.notice("the lid guard opened; asking the watchdog before deciding")
+        arming.awaitWatchdog()
+        Task { [weak self] in await self?.roundAfterLidGuardOpened() }
+    }
+
+    private func roundAfterLidGuardOpened() async {
+        let health = await watchdogRound()
+        guard let arming, !Task.isCancelled, !stopped else { return }
+        Self.logger.notice("watchdog after the lid guard opened: \(String(describing: health), privacy: .public)")
+        watchdogHealth = health
+        arming.watchdogHeard(health, at: Date())
+        publish()
     }
 
     private func sendHeartbeat(armed: Bool) {
@@ -423,6 +438,7 @@ final class AppModel {
 
     private func publish() {
         guard let arming else { return }
+        noteLidGuardOpened()
         let controller = arming.controller
         if controller.state != state {
             Self.logger.notice("\(controller.state.description, privacy: .public)")
