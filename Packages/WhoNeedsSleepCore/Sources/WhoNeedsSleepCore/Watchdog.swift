@@ -40,6 +40,16 @@ public struct Watchdog: Sendable {
         case journalChecked(journalFound: Bool)
     }
 
+    /// What the watchdog made of a heartbeat.
+    public enum Hearing: Sendable, Equatable {
+        /// It tracks the app that sent it.
+        case heard
+        /// It isn't tracking the app that sent it: a late heartbeat from an
+        /// exited app or one being killed, or another app while an armed one
+        /// is watched. A new app with a reused pid lands here too (#71).
+        case dropped
+    }
+
     public enum Action: Sendable, Equatable {
         /// SIGKILL the hung app.
         case kill(pid: Int32)
@@ -108,21 +118,8 @@ public struct Watchdog: Sendable {
 
     public mutating func handle(_ event: Event, at now: Uptime) -> [Action] {
         switch (event, state) {
-        case (.heartbeat(_, let pid), _) where isLate(pid, at: now):
-            // Sent before an exit that's already been handled.
-            return []
-        case (.heartbeat(_, let pid), .killing(let killed, _)) where pid == killed:
-            // Too late: it's being killed.
-            return []
-        case (.heartbeat(_, let pid), .watching) where pid != appPID:
-            // The armed app keeps the watch until it exits or is killed for
-            // missing its own heartbeat (fail closed). A kill that finds it
-            // gone counts as its exit.
-            return []
         case (.heartbeat(let armed, let pid), _):
-            exited = nil
-            appPID = pid
-            state = armed ? .watching(lastHeartbeat: now) : .heardDisarmed(lastHeartbeat: now)
+            _ = hear(armed: armed, pid: pid, at: now)
             return []
         case (.appExited(let pid, let journalFound), _):
             guard pid == appPID else { return [] }
@@ -150,6 +147,36 @@ public struct Watchdog: Sendable {
             // Only a check the silence asked for counts.
             return []
         }
+    }
+
+    /// The app's heartbeat, as `handle(.heartbeat)`, saying whether it was
+    /// heard or dropped. A heartbeat never leads to an action.
+    public mutating func hear(armed: Bool, pid: Int32, at now: Uptime) -> Hearing {
+        // Sent before an exit that's already been handled.
+        if isLate(pid, at: now) { return .dropped }
+        switch state {
+        case .killing(let killed, _) where pid == killed:
+            // Too late: it's being killed.
+            return .dropped
+        case .watching where pid != appPID:
+            // The armed app keeps the watch until it exits or is killed for
+            // missing its own heartbeat (fail closed). A kill that finds it
+            // gone counts as its exit.
+            return .dropped
+        default:
+            break
+        }
+        exited = nil
+        appPID = pid
+        state = armed ? .watching(lastHeartbeat: now) : .heardDisarmed(lastHeartbeat: now)
+        return .heard
+    }
+
+    /// The reply to a heartbeat: whether the watchdog could disarm, said only
+    /// to an app it heard. A dropped heartbeat is answered "can't disarm" so
+    /// an app the watchdog isn't tracking doesn't arm (fail closed, #71).
+    public static func reply(to hearing: Hearing, canDisarm: Bool) -> Bool {
+        hearing == .heard && canDisarm
     }
 
     private mutating func tick(at now: Uptime) -> [Action] {

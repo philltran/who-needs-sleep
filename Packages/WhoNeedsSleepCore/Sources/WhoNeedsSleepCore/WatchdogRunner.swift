@@ -117,11 +117,17 @@ public final class WatchdogRunner {
         fatalError("the main run loop ended")
     }
 
-    /// A heartbeat from the app's process `pid`. Returns whether the watchdog
-    /// could disarm, for the reply, reopening its connection first if needed.
+    /// A heartbeat from the app's process `pid`. Returns the reply: whether
+    /// the watchdog could disarm, reopening its connection first if needed,
+    /// and only if the state machine heard the heartbeat (#71).
     fileprivate func heard(armed: Bool, pid: Int32) -> Bool {
-        feed(.heartbeat(armed: armed, pid: pid))
-        return lidGuard.canDisarm
+        let hearing = watchdog.hear(armed: armed, pid: pid, at: UptimeClock.now())
+        if hearing == .dropped {
+            Self.logger.notice("dropped a heartbeat from \(pid), an app the watchdog isn't tracking; replying that it can't disarm")
+        }
+        followAppProcess()
+        // Read on every heartbeat, dropped ones too, for its reconnect (ADR-0007): don't put it behind `&&`.
+        return Watchdog.reply(to: hearing, canDisarm: lidGuard.canDisarm)
     }
 
     /// Hands an event to the state machine and carries out its actions,
@@ -134,6 +140,12 @@ public final class WatchdogRunner {
                 pending += perform(action)
             }
         }
+        followAppProcess()
+    }
+
+    /// Watches the exit of the process the state machine now tracks, and
+    /// times its next deadline.
+    private func followAppProcess() {
         if watchdog.appPID != watchedPID { watchExit(of: watchdog.appPID) }
         rescheduleTimer()
     }

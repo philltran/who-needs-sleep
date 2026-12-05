@@ -588,12 +588,12 @@ struct WatchdogTests {
         #expect(watchdog.handle(.appExited(pid: 5153, journalFound: true), at: start + 90) == [.disarm])
     }
 
-    /// Sends a late heartbeat, armed and not, from `pid` and expects it to
-    /// change nothing: no action, the same app pid and the same deadline.
+    /// Sends a late heartbeat, armed and not, from `pid` and expects it to be
+    /// dropped and change nothing: the same app pid and the same deadline.
     func expectDropped(_ watchdog: inout Watchdog, pid: Int32, at time: Uptime) {
         for armed in [true, false] {
             let appPID = watchdog.appPID, deadline = watchdog.nextDeadline
-            #expect(watchdog.handle(.heartbeat(armed: armed, pid: pid), at: time) == [])
+            #expect(watchdog.hear(armed: armed, pid: pid, at: time) == .dropped)
             #expect(watchdog.appPID == appPID)
             #expect(watchdog.nextDeadline == deadline)
         }

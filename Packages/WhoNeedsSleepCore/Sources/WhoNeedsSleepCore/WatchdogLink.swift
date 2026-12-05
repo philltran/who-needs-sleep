@@ -13,7 +13,8 @@ public enum WatchdogService {
 /// The heartbeat, from the app to the watchdog over XPC.
 @objc public protocol WatchdogHeartbeat {
     /// The app is alive, and armed or not. The watchdog replies once its own
-    /// state machine has heard it, saying whether it could disarm.
+    /// state machine has handled it, saying whether it could disarm. A
+    /// heartbeat it dropped is answered too, with false (#71).
     func heartbeat(armed: Bool, reply: @escaping @Sendable (Bool) -> Void)
 }
 
