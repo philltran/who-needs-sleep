@@ -153,3 +153,38 @@ final class GuardOpener: Sendable {
         }
     }
 }
+
+/// Whether the guard has ever opened a connection, which holds the app's
+/// heartbeat until it has (#70).
+@Suite("Reconnecting lid guard: opened once")
+struct ReconnectingLidGuardOpenedTests {
+    let calls = CallLog()
+
+    @Test("a guard whose opens all fail has never opened")
+    func neverOpened() {
+        let lidGuard = ReconnectingLidGuard(open: GuardOpener([]).open)
+        lidGuard.reconnectIfNeeded()
+
+        #expect(!lidGuard.hasOpened)
+    }
+
+    @Test("a guard that opens at once has opened")
+    func openedAtOnce() {
+        #expect(ReconnectingLidGuard(open: GuardOpener([FakeLidGuard(calls)]).open).hasOpened)
+    }
+
+    @Test("a later open counts, and a connection lost after it doesn't undo it")
+    func openedLater() {
+        let fresh = FakeLidGuard(calls)
+        let lidGuard = ReconnectingLidGuard(open: GuardOpener([nil, fresh]).open)
+        #expect(!lidGuard.hasOpened)
+
+        lidGuard.reconnectIfNeeded()
+        #expect(lidGuard.hasOpened)
+
+        fresh.health = .cannotConfirm(.connectionLost)
+        lidGuard.reconnectIfNeeded()
+        #expect(lidGuard.health == .cannotConfirm(.connectionLost))
+        #expect(lidGuard.hasOpened)
+    }
+}

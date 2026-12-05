@@ -25,9 +25,10 @@ public struct AppStatus: Sendable, Equatable, Codable {
     /// The safety rules' last thermal reading; nil when it can't be read.
     public var thermal: ThermalLevel?
     /// True only once the app has confirmed the lid-sleep flag is clear.
-    /// False while armed, after a clear that failed and is being retried,
-    /// before the launch pass has run, and while the lid guard is
-    /// unavailable, when a crashed run may have left the flag set.
+    /// False while armed, after a clear that failed and is being retried
+    /// (with no connection to macOS power management, every clear fails),
+    /// and before the launch pass has run, when a crashed run may have left
+    /// the flag set.
     public var flagCleared: Bool
     /// What the menu warns about, such as a guard failure, plus a launch
     /// that hasn't finished.
@@ -215,7 +216,6 @@ extension AppStatus {
             switch flagProblem {
             case nil: break
             case .starting: lines.append("Lid-sleep flag: not confirmed cleared yet (starting up)")
-            case .unconfirmable: lines.append("Lid-sleep flag: can't be confirmed cleared")
             case .retrying: lines.append("Lid-sleep flag: may still be set (retrying)")
             }
         }
@@ -239,7 +239,7 @@ extension AppStatus {
     /// menu-bar indicator's warning kind. Fail closed: cleared only once
     /// launch or a successful clear says so.
     static func flagCleared(state: Decision, disarmFailed: Bool, starting: Bool) -> Bool {
-        !state.isArmed && !disarmFailed && !starting && state != .disarmed(.lidGuardUnavailable)
+        !state.isArmed && !disarmFailed && !starting
     }
 
     static let startingWarning = "still starting up; state not confirmed yet"
@@ -248,8 +248,6 @@ extension AppStatus {
     enum FlagProblem {
         /// The launch pass hasn't run.
         case starting
-        /// No lid guard, so nothing can clear it.
-        case unconfirmable
         /// A clear failed and is being retried.
         case retrying
     }
@@ -258,7 +256,6 @@ extension AppStatus {
     var flagProblem: FlagProblem? {
         guard !armed, !flagCleared else { return nil }
         if warnings.contains(Self.startingWarning) { return .starting }
-        if reason == DisarmReason.lidGuardUnavailable.description { return .unconfirmable }
         return .retrying
     }
 }

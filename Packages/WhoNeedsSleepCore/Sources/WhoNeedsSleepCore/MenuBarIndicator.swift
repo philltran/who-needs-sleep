@@ -84,18 +84,14 @@ public struct MenuBarIndicator: Sendable, Equatable {
         state: Decision, disarmFailed: Bool = false, guardFailure: GuardFailure? = nil, displayStayedOn: Bool = false,
         watchedAgentsUnreadable: Bool = false, starting: Bool = false, calendar: Calendar = .current
     ) {
-        // A warning that keeps the flag from being confirmed cleared comes
-        // first, as it's why the lid may not sleep (the maintainer's call in
-        // #24). Then the disarm reason: it's the one warning with no menu
-        // line of its own.
+        // A failed clear, which keeps the flag from being confirmed cleared,
+        // comes first, as it's why the lid may not sleep (the maintainer's
+        // call in #24). Then the disarm reason: it's the one warning with no
+        // menu line of its own.
         self.starting = starting
-        var causes: [Warning] = []
         var warnings: [Warning] = []
-        if case .disarmed(let reason) = state, reason.isFailure {
-            if reason == .lidGuardUnavailable { causes.append(.disarmReason(reason)) } else { warnings.append(.disarmReason(reason)) }
-        }
-        if disarmFailed { causes.append(.flagMayBeSet) }
-        warnings = causes + warnings
+        if disarmFailed { warnings.append(.flagMayBeSet) }
+        if case .disarmed(let reason) = state, reason.isFailure { warnings.append(.disarmReason(reason)) }
         warnings += Self.listed(
             guardFailure: guardFailure, displayStayedOn: displayStayedOn,
             watchedAgentsUnreadable: watchedAgentsUnreadable)
@@ -173,7 +169,7 @@ extension DisarmReason {
     /// there was nothing to arm for.
     public var isFailure: Bool {
         switch self {
-        case .guardCannotConfirm, .journalUnwritable, .keepAwakeRequestFailed, .lidGuardFailed, .lidGuardUnavailable,
+        case .guardCannotConfirm, .journalUnwritable, .keepAwakeRequestFailed, .lidGuardFailed,
             .watchdogUnhealthy, .agentsUnreadable, .powerUnreadable, .thermalUnreadable, .safetySettingsUnreadable,
             .safetyLatchUnreadable:
             true

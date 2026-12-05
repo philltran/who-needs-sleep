@@ -148,11 +148,6 @@ struct CLIRequestHandlerTests {
         #expect(status.indicator == .disarmed)
     }
 
-    @Test("with no lid guard, nothing can confirm the flag is cleared")
-    func lidGuardUnavailable() {
-        #expect(!AppStatus(state: .disarmed(.lidGuardUnavailable), override: nil, lidClosed: nil).flagCleared)
-    }
-
     @Test("the status's indicator is the menu-bar icon's look, from the same inputs")
     func indicator() {
         let slept = Date(timeIntervalSince1970: 1_763_200_000)
@@ -169,7 +164,9 @@ struct CLIRequestHandlerTests {
              .warningMayNotSleep),
             (AppStatus(state: .disarmed(.noBusyAgent), override: nil, lidClosed: nil, watchedAgentsUnreadable: true),
              .warningWillSleep),
-            (AppStatus(state: .disarmed(.lidGuardUnavailable), override: nil, lidClosed: nil), .warningMayNotSleep),
+            (AppStatus(
+                state: .disarmed(.guardCannotConfirm(.connectionLost)), override: nil, lidClosed: nil,
+                disarmFailed: true), .warningMayNotSleep),
         ]
         for (status, look) in cases {
             #expect(status.indicator == look, "\(status.reason)")

@@ -61,11 +61,8 @@ struct PolicyTests {
         #expect(decision.description == "disarmed: can't keep the lid guard armed: couldn't watch for display changes")
     }
 
-    @Test("a lid guard that can't open has its own disarm reason, distinct from a failed set")
-    func lidGuardUnavailableWording() {
-        #expect(
-            Decision.disarmed(.lidGuardUnavailable).description
-                == "disarmed: can't reach macOS power management, so the app can't arm")
+    @Test("a failed set has its own disarm reason")
+    func lidGuardFailedWording() {
         #expect(Decision.disarmed(.lidGuardFailed).description == "disarmed: couldn't set the lid-sleep flag")
     }
 

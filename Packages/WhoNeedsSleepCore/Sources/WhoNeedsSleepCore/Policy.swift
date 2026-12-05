@@ -126,9 +126,6 @@ public enum DisarmReason: Sendable, Equatable, CustomStringConvertible {
     case keepAwakeRequestFailed
     /// Setting the lid-sleep flag failed.
     case lidGuardFailed
-    /// The lid guard couldn't open its connection to power management, so the
-    /// app can't arm at all.
-    case lidGuardUnavailable
     /// The journal couldn't be written, so the app didn't arm (fail closed).
     case journalUnwritable
     /// Fail closed: the guard can't confirm it keeps the flag set.
@@ -163,7 +160,6 @@ public enum DisarmReason: Sendable, Equatable, CustomStringConvertible {
         case .agentsUnreadable: "can't read which agents are running"
         case .keepAwakeRequestFailed: "couldn't create the app's keep-awake request"
         case .lidGuardFailed: "couldn't set the lid-sleep flag"
-        case .lidGuardUnavailable: "can't reach macOS power management, so the app can't arm"
         case .journalUnwritable: "couldn't write the arming journal"
         case .guardCannotConfirm(let reason): "can't keep the lid guard armed: \(reason)"
         case .watchdogUnhealthy(let problem): "\(problem)"

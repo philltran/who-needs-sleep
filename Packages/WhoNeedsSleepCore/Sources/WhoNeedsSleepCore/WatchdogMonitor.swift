@@ -10,6 +10,11 @@ public struct WatchdogMonitor: Sendable {
 
     private let journalFound: Bool
     private var launchPassed = false
+    /// No heartbeat goes out until the app's lid guard has opened once since
+    /// launch (#70), so a relaunched app that can't reach macOS power
+    /// management stays silent and the watchdog's grace disarm clears the
+    /// flag with its own connection.
+    private var awaitingLidGuard: Bool
     private var registration = WatchdogRegistration.notRegistered
     private var recorded: WatchdogIdentity?
     private var bundled: WatchdogIdentity?
@@ -27,8 +32,16 @@ public struct WatchdogMonitor: Sendable {
 
     /// `journalFound` is whether the journal says an earlier run armed, which
     /// stands in for "armed" until the launch pass has run.
-    public init(journalFound: Bool) {
+    /// `awaitingLidGuard` holds every heartbeat until `lidGuardOpened()`.
+    public init(journalFound: Bool, awaitingLidGuard: Bool = false) {
         self.journalFound = journalFound
+        self.awaitingLidGuard = awaitingLidGuard
+    }
+
+    /// The app's lid guard has opened a connection: heartbeats go out from
+    /// now on, even after that connection is lost.
+    public mutating func lidGuardOpened() {
+        awaitingLidGuard = false
     }
 
     /// The launch pass ran; from now on heartbeats report the arming state.
@@ -37,7 +50,8 @@ public struct WatchdogMonitor: Sendable {
     }
 
     /// What a heartbeat says now: armed, or a failed clear that may have left
-    /// the flag set. Nil when there's no enabled watchdog to send it to.
+    /// the flag set. Nil when there's no enabled watchdog to send it to, or
+    /// the lid guard hasn't opened yet.
     public func report(armed: Bool, disarmFailed: Bool) -> Bool? {
         guard registration == .enabled else { return nil }
         return heartbeatSays(armed: armed, disarmFailed: disarmFailed)
@@ -45,9 +59,10 @@ public struct WatchdogMonitor: Sendable {
 
     /// What a heartbeat says, whatever registration the last round read. A
     /// turn-on flow sends it as is, since it has just registered the
-    /// watchdog.
-    public func heartbeatSays(armed: Bool, disarmFailed: Bool) -> Bool {
-        launchPassed ? armed || disarmFailed : journalFound
+    /// watchdog. Nil, to send none, until the lid guard has opened.
+    public func heartbeatSays(armed: Bool, disarmFailed: Bool) -> Bool? {
+        guard !awaitingLidGuard else { return nil }
+        return launchPassed ? armed || disarmFailed : journalFound
     }
 
     /// Starts a round with the registration just read, the identity recorded
@@ -67,8 +82,10 @@ public struct WatchdogMonitor: Sendable {
         }
         self.recorded = recorded
         self.bundled = bundled
-        roundStartedAt = registration == .enabled ? now : nil
-        return report(armed: armed, disarmFailed: disarmFailed)
+        let heartbeat = report(armed: armed, disarmFailed: disarmFailed)
+        // A round with no heartbeat has no reply to wait for.
+        roundStartedAt = heartbeat == nil ? nil : now
+        return heartbeat
     }
 
     /// A reply to the heartbeat sent at `sentAt`. Ignored when that heartbeat

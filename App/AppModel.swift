@@ -24,8 +24,7 @@ final class AppModel {
     /// A label only: desk mode changes no arming decision.
     private(set) var deskMode = false
     /// A launch pass is still to come, so the lid's behaviour isn't confirmed
-    /// yet. Without a lid guard, none ever runs, and the state says that
-    /// instead.
+    /// yet.
     private(set) var starting = true
     /// A "Turn On Watchdog" or "Turn On Watchdog Again" click is running.
     private(set) var turningWatchdogOn = false
@@ -57,7 +56,9 @@ final class AppModel {
     @ObservationIgnored private var thermalObserver: (any NSObjectProtocol)?
     @ObservationIgnored private let watchdogLink = WatchdogLink()
     @ObservationIgnored private var heartbeatTimer: Task<Void, Never>?
-    @ObservationIgnored private var watchdog = WatchdogMonitor(journalFound: true)
+    @ObservationIgnored private var watchdog = WatchdogMonitor(journalFound: true, awaitingLidGuard: true)
+    /// The arming path's lid guard, whose first open lets heartbeats start.
+    @ObservationIgnored private var lidGuard: ReconnectingLidGuard?
     @ObservationIgnored private var watchdogHealth = WatchdogHealth.unhealthy(.notResponding)
     @ObservationIgnored private let launchAgent = WatchdogLaunchAgent()
     @ObservationIgnored private let watchdogRegistrar = WatchdogRegistrar(
@@ -88,23 +89,24 @@ final class AppModel {
         startCLISocket()
         notifications.becomeDelegate()
 
-        // Reopens its connection whenever it's lost, so a dead one never
-        // blocks a clear for good. Every open after the first is a reopen.
+        // Reopens its connection whenever it's lost or never opened, so a
+        // dead one never blocks a clear for good and needs no relaunch (#70).
+        // While none is open, Policy disarms on the guard's lost connection,
+        // and every reading retries the open through the disarm. Each open
+        // runs under the guard's lock, but the closure must be Sendable.
+        let openLog = OSAllocatedUnfairLock(initialState: LidGuardOpenLog())
         let lidGuard = ReconnectingLidGuard {
-            do {
+            do throws(LidGuardError) {
                 let opened = try ClamshellFlagLidGuard()
-                Self.logger.notice("opened a lid-guard connection to macOS power management")
+                let entry = openLog.withLock { $0.opened() }
+                Self.logger.notice("\(entry.message, privacy: .public)")
                 return opened
             } catch {
-                Self.logger.error("can't open the lid guard: \(String(describing: error), privacy: .public)")
+                if let entry = openLog.withLock({ $0.failed(error) }) {
+                    Self.logger.error("\(entry.message, privacy: .public)")
+                }
                 return nil
             }
-        }
-        guard lidGuard.health == .ok else {
-            state = .disarmed(.lidGuardUnavailable)
-            starting = false
-            notifyIfWarningEpisodeChanged()
-            return
         }
 
         let watched: [WatchedAgent]
@@ -117,7 +119,8 @@ final class AppModel {
         }
 
         let journal = FileArmingJournal.standard()
-        watchdog = WatchdogMonitor(journalFound: journal.recordsArming())
+        self.lidGuard = lidGuard
+        watchdog = WatchdogMonitor(journalFound: journal.recordsArming(), awaitingLidGuard: true)
         let controller = ArmingController(
             lidGuard: lidGuard, keepAwake: IOPMKeepAwakeRequest(name: "who-needs-sleep: armed"), journal: journal)
         // Not healthy until the watchdog has been heard from (fail closed).
@@ -288,6 +291,7 @@ final class AppModel {
     /// bounded by the monitor) for the round's health.
     private func watchdogRound() async -> WatchdogHealth {
         let (registration, bundled) = await Self.readRegistration(from: launchAgent)
+        noteLidGuardOpened()
         if let armed = watchdog.beginRound(
             registration: registration, recorded: watchdogRegistrar.recordedIdentity, bundled: bundled,
             armed: isArmed, disarmFailed: armDisarmFailed, at: UptimeClock.now())
@@ -303,9 +307,17 @@ final class AppModel {
 
     /// Tells the watchdog the arming state now, outside a round.
     private func reportToWatchdog() {
+        noteLidGuardOpened()
         if let armed = watchdog.report(armed: isArmed, disarmFailed: armDisarmFailed) {
             sendHeartbeat(armed: armed)
         }
+    }
+
+    /// Heartbeats start once the lid guard has opened (#70): until then a
+    /// relaunched app stays silent, so the watchdog's grace disarm clears
+    /// a flag this app can't reach.
+    private func noteLidGuardOpened() {
+        if lidGuard?.hasOpened == true { watchdog.lidGuardOpened() }
     }
 
     private func sendHeartbeat(armed: Bool) {
@@ -515,7 +527,9 @@ extension AppModel: WatchdogTurnOnLink {
     }
 
     func sendHeartbeat() {
-        sendHeartbeat(armed: watchdog.heartbeatSays(armed: isArmed, disarmFailed: armDisarmFailed))
+        noteLidGuardOpened()
+        guard let armed = watchdog.heartbeatSays(armed: isArmed, disarmFailed: armDisarmFailed) else { return }
+        sendHeartbeat(armed: armed)
     }
 
     var heardSinceRegistered: Bool {

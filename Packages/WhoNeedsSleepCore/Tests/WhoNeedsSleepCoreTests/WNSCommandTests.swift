@@ -313,14 +313,15 @@ struct WNSCommandTests {
     func armWithoutOverride() {
         let app = FakeApp(
             replying: .status(
-                AppStatus(armed: false, reason: "can't reach macOS power management, so the app can't arm")))
+                AppStatus(armed: false, reason: "can't keep the lid guard armed: can't reach macOS power management")))
 
         let outcome = WNSCommandLine.run(["arm"], endpoint: app)
 
         #expect(
             outcome
                 == WNSOutcome(
-                    exitCode: 1, errors: "wns: not armed: can't reach macOS power management, so the app can't arm\n"))
+                    exitCode: 1,
+                    errors: "wns: not armed: can't keep the lid guard armed: can't reach macOS power management\n"))
     }
 
     @Test("status while disarmed shows an override that's set but waiting to arm")
@@ -359,7 +360,6 @@ struct WNSCommandTests {
     func disarmFlagUnconfirmed() {
         let starting = AppStatus(
             state: .disarmed(.userDisarmed), override: nil, lidClosed: nil, starting: true)
-        let noGuard = AppStatus(state: .disarmed(.lidGuardUnavailable), override: nil, lidClosed: nil)
 
         #expect(
             WNSCommandLine.run(["disarm"], endpoint: FakeApp(replying: .status(starting)))
@@ -367,27 +367,22 @@ struct WNSCommandTests {
                     exitCode: 1,
                     errors: "wns: can't confirm the lid-sleep flag is cleared yet: still starting up\n"
                         + "wns: warning: still starting up; state not confirmed yet\n"))
-        #expect(
-            WNSCommandLine.run(["disarm"], endpoint: FakeApp(replying: .status(noGuard)))
-                == WNSOutcome(
-                    exitCode: 1,
-                    errors:
-                        "wns: can't confirm the lid-sleep flag is cleared: can't reach macOS power management, so the app can't arm\n"
-                ))
     }
 
     @Test("status says why the flag isn't confirmed cleared")
     func statusFlagUnconfirmed() {
         let starting = AppStatus(state: .disarmed(.noBusyAgent), override: nil, lidClosed: nil, starting: true)
-        let noGuard = AppStatus(state: .disarmed(.lidGuardUnavailable), override: nil, lidClosed: nil)
+        let noConnection = AppStatus(
+            state: .disarmed(.guardCannotConfirm(.connectionLost)), override: nil, lidClosed: nil, disarmFailed: true)
 
         #expect(starting.humanReadable.contains("\nLid-sleep flag: not confirmed cleared yet (starting up)\n"))
-        #expect(noGuard.humanReadable.contains("\nLid-sleep flag: can't be confirmed cleared\n"))
+        #expect(noConnection.humanReadable.contains("\nLid-sleep flag: may still be set (retrying)\n"))
     }
 
     @Test("the headline says the lid may not sleep the Mac unless the flag is confirmed cleared, and follows the menu's sentence")
     func statusHumanHeadlineMatchesMenu() {
-        let noGuard = AppStatus(state: .disarmed(.lidGuardUnavailable), override: nil, lidClosed: nil)
+        let noConnection = AppStatus(
+            state: .disarmed(.guardCannotConfirm(.connectionLost)), override: nil, lidClosed: nil, disarmFailed: true)
         let cleared = AppStatus(state: .disarmed(.noBusyAgent), override: nil, lidClosed: nil)
         let armedAgent = AppStatus(
             state: .armed(.agent(name: "Claude Code", pid: 48962)), override: nil, lidClosed: nil)
@@ -397,8 +392,8 @@ struct WNSCommandTests {
         let armedWithWarning = AppStatus(
             state: .armed(.agent(name: "Claude Code", pid: 48962)), override: nil, lidClosed: nil, displayStayedOn: true)
 
-        #expect(noGuard.humanReadable.hasPrefix("Disarmed: closing the lid may not sleep the Mac.\n"))
-        #expect(noGuard.indicator == .warningMayNotSleep)
+        #expect(noConnection.humanReadable.hasPrefix("Disarmed: closing the lid may not sleep the Mac.\n"))
+        #expect(noConnection.indicator == .warningMayNotSleep)
         #expect(cleared.humanReadable.hasPrefix("Disarmed: closing the lid sleeps the Mac.\n"))
         #expect(starting.humanReadable.hasPrefix("Disarmed: whether closing the lid sleeps the Mac isn't confirmed yet.\n"))
         #expect(armedAgent.humanReadable.hasPrefix("Armed: closing the lid won't sleep the Mac.\n"))

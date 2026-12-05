@@ -75,11 +75,6 @@ struct MenuBarIndicatorTests {
         #expect(MenuBarIndicator(state: .disarmed(reason)).look == .disarmed)
     }
 
-    @Test("with no lid guard, nothing can confirm the flag is cleared, so the lid may not sleep")
-    func noLidGuardMayNotSleep() {
-        #expect(MenuBarIndicator(state: .disarmed(.lidGuardUnavailable)).look == .warningMayNotSleep)
-    }
-
     @Test("a flag that couldn't be cleared warns that the lid may not sleep")
     func failedClearMayNotSleep() {
         #expect(MenuBarIndicator(state: .disarmed(.noBusyAgent), disarmFailed: true).look == .warningMayNotSleep)
@@ -199,8 +194,11 @@ struct MenuBarIndicatorTests {
             MenuBarIndicator(state: .disarmed(.watchdogUnhealthy(.notResponding)), disarmFailed: true).sentence
                 == "who-needs-sleep: warning, the lid-sleep flag may still be set (+1 more). Closing the lid may not sleep the Mac.")
         #expect(
-            MenuBarIndicator(state: .disarmed(.lidGuardUnavailable), watchedAgentsUnreadable: true).sentence
-                == "who-needs-sleep: warning, can't reach macOS power management, so the app can't arm (+1 more). "
+            MenuBarIndicator(
+                state: .disarmed(.guardCannotConfirm(.connectionLost)), disarmFailed: true,
+                watchedAgentsUnreadable: true
+            ).sentence
+                == "who-needs-sleep: warning, the lid-sleep flag may still be set (+2 more). "
                 + "Closing the lid may not sleep the Mac.")
     }
 

@@ -25,6 +25,8 @@ public protocol WatchdogTurnOnLink: AnyObject {
     func discardReplies()
     /// A register succeeded: only replies to heartbeats sent from now count.
     func registered()
+    /// Sends a heartbeat, or none while the app's lid guard has never opened
+    /// (#70), so a flow then hears nothing.
     func sendHeartbeat()
     /// Whether the watchdog registered last has replied.
     var heardSinceRegistered: Bool { get }

@@ -53,7 +53,8 @@ public enum GuardHealth: Sendable, Equatable {
 
 /// Why the guard can't confirm it keeps the flag set.
 public enum CannotConfirmReason: Sendable, Equatable, CustomStringConvertible {
-    /// The connection to `IOPMrootDomain` is gone.
+    /// There is no connection to `IOPMrootDomain`: it was lost, or none has
+    /// opened yet.
     case connectionLost
     /// One of the events that trigger a re-apply couldn't be watched, named
     /// as in "couldn't watch for …".
@@ -63,7 +64,7 @@ public enum CannotConfirmReason: Sendable, Equatable, CustomStringConvertible {
 
     public var description: String {
         switch self {
-        case .connectionLost: "lost the connection to macOS power management"
+        case .connectionLost: "can't reach macOS power management"
         case .eventSourceUnregistered(let source): "couldn't watch for \(source)"
         case .reapplyFailed: "\(ArmingController.failedReapplyLimit) re-applies of the lid-sleep flag failed in a row"
         }

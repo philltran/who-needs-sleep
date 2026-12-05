@@ -14,12 +14,20 @@ import Synchronization
 public final class ReconnectingLidGuard: LidGuard {
     private let open: @Sendable () -> (any LidGuard)?
     private let current: Mutex<(any LidGuard)?>
+    private let opened: Mutex<Bool>
 
     /// Opens at once; opening changes nothing, only `arm()` and `disarm()`
     /// touch the flag. `open` returns nil when a connection can't be opened.
     public init(open: @escaping @Sendable () -> (any LidGuard)?) {
         self.open = open
-        current = Mutex(open())
+        let first = open()
+        current = Mutex(first)
+        opened = Mutex(first != nil)
+    }
+
+    /// Whether any open has succeeded, even if that connection was lost since.
+    public var hasOpened: Bool {
+        opened.withLock { $0 }
     }
 
     public func arm() throws(LidGuardError) {
@@ -57,6 +65,7 @@ public final class ReconnectingLidGuard: LidGuard {
                 guard lidGuard.health != .ok else { throw error }
             }
             guard let fresh = open() else { throw .reconnectFailed }
+            opened.withLock { $0 = true }
             current = fresh
             do throws(LidGuardError) {
                 try body(fresh)
@@ -70,7 +79,10 @@ public final class ReconnectingLidGuard: LidGuard {
     /// the old one if opening fails. True if it tried.
     private func reopenIfNeeded(_ current: inout (any LidGuard)?) -> Bool {
         guard current?.health != .ok else { return false }
-        if let fresh = open() { current = fresh }
+        if let fresh = open() {
+            opened.withLock { $0 = true }
+            current = fresh
+        }
         return true
     }
 }

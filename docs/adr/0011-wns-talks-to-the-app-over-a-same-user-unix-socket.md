@@ -10,6 +10,8 @@ Amended by ADR-0012 (#23, 2026-11-15): while starting up, the menu is no longer 
 
 Amended in #16 (2026-11-21): a fourth request, `log`, answers the session history, newest first, as `{"log":{"sessions":[…]}}`. `wns log` asks the app over the socket only, like the other commands, and never reads the session log file itself; with the app not running it fails the same way, exit 1. A log the app can't read is answered as an error, never as an empty history. The other requests, their answers and the status shape are unchanged.
 
+Amended in #70 (2026-12-05): a lid guard that can't open is no longer a case of its own. The app counts the flag as possibly set and retries the clear until a connection opens, so `wns disarm` then says `couldn't clear the lid-sleep flag; retrying`, not "can't confirm the lid-sleep flag is cleared", and the human status says "may still be set (retrying)".
+
 ## Decision
 
 - **One request and one answer per connection,** each a single line of JSON, documented in `docs/user/cli.md`. `status`, `arm` (with seconds, or null for "until I turn it off"), `disarm` and `log`. The answer to `status`, `arm` and `disarm` is the app's status after the request, the answer to `log` is the session history, and any of them can be an error instead.

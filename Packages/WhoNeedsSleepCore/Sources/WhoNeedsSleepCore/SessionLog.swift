@@ -98,7 +98,7 @@ public struct SessionDisarm: Sendable, Equatable, Codable {
         case .safetyRule(let rule), .latched(let rule):
             self.init(reason: rule.description, rule: rule, at: at, sleptAt: sleptAt)
         case .noBusyAgent, .overrideExpired, .userDisarmed, .agentsUnreadable, .keepAwakeRequestFailed,
-            .lidGuardFailed, .lidGuardUnavailable, .journalUnwritable, .guardCannotConfirm, .watchdogUnhealthy, .quit,
+            .lidGuardFailed, .journalUnwritable, .guardCannotConfirm, .watchdogUnhealthy, .quit,
             .recoveredAfterCrash, .powerUnreadable, .thermalUnreadable, .safetySettingsUnreadable,
             .safetyLatchUnreadable:
             self.init(reason: reason.description, rule: nil, at: at, sleptAt: sleptAt)

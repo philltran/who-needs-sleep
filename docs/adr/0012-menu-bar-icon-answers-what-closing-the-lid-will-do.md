@@ -10,6 +10,8 @@ Detail settled in #24 (2026-11-16, the maintainer's decision): the sentence name
 
 Built in #27 (2026-11-21): a warning is posted as a notification, once per warning episode (CONTEXT.md). Entering a warning notifies. After that, the episode notifies only when the kind differs from the previous look's and the warnings differ from those it last notified, so a standing warning whose kind flips only because the app armed or disarmed stays silent. Warnings are compared by what they are, not their words, which can follow the time zone. Starting up notifies nothing and records nothing. A notification waiting on the permission prompt is posted afterwards in the current warning's words, once, which then count as those last notified, and not at all if its episode ended. A warning flapping behind a standing one notifies each time it changes the kind (no debounce). The looks, the sentence and `indicator` are unchanged.
 
+Amended in #70 (2026-12-05): a lid guard that can't open is no longer a disarm reason of its own, so its place first among the warnings is gone. The app shows it as the guard's lost connection ("can't reach macOS power management") with a failed clear, so the failed clear comes first and sets the kind. `flagCleared` is false "with no lid guard" through that failed clear.
+
 ## Decision
 
 - **Six looks, one question.** Each look says what closing the lid will do, and whether to look at the menu first:

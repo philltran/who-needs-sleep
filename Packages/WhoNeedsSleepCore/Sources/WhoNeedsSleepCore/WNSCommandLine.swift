@@ -137,8 +137,6 @@ public enum WNSCommandLine {
                 break
             case .starting:
                 return failure("can't confirm the lid-sleep flag is cleared yet: still starting up", warnings: warnings)
-            case .unconfirmable:
-                return failure("can't confirm the lid-sleep flag is cleared: \(status.reason)", warnings: warnings)
             case .retrying:
                 return failure("couldn't clear the lid-sleep flag; retrying", warnings: warnings)
             }
