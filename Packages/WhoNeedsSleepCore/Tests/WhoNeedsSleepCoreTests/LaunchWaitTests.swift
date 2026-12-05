@@ -94,6 +94,46 @@ struct LaunchWaitTests {
             override: override)
     }
 
+    /// The override is recorded and arms once the launch pass runs, so the
+    /// reason mustn't read as a refusal for having no busy agent (#66).
+    @Test("wns arm, status and disarm in the launch wait give still starting up as the reason, and the launch pass's own reason after it")
+    func cliReasonInWait() {
+        let arming = agentArming()
+        let app = ArmingCLIApp(arming: arming, now: start, starting: true)
+
+        guard case .status(let armReply) = CLIRequestHandler.respond(to: .arm(seconds: nil), app: app) else {
+            Issue.record("no status")
+            return
+        }
+        #expect(!armReply.armed)
+        #expect(armReply.reason == "still starting up")
+        #expect(armReply.override == .init(until: nil))
+        #expect(
+            WNSCommandLine.run(["arm"], endpoint: FakeApp(replying: .status(armReply))).errors.hasPrefix(
+                "wns: not armed yet: still starting up; the override stays set and arms when that clears\n"))
+
+        guard case .status(let statusReply) = CLIRequestHandler.respond(to: .status, app: app) else {
+            Issue.record("no status")
+            return
+        }
+        #expect(statusReply.reason == "still starting up")
+
+        guard case .status(let disarmReply) = CLIRequestHandler.respond(to: .disarm, app: app) else {
+            Issue.record("no status")
+            return
+        }
+        #expect(disarmReply.reason == "still starting up")
+        #expect(calls.entries == [])
+
+        arming.launch(with: idle, watchdog: .healthy, at: start + 3)
+        app.starting = false
+        guard case .status(let launched) = CLIRequestHandler.respond(to: .status, app: app) else {
+            Issue.record("no status")
+            return
+        }
+        #expect(launched.reason == "you disarmed")
+    }
+
     @Test("an override chosen before the launch pass applies nothing then, and the launch pass arms for it over a journaled one")
     func overrideWaitsForLaunch() {
         journal.preload(journaledOverride)

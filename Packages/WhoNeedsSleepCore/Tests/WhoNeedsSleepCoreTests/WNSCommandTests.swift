@@ -88,7 +88,7 @@ struct WNSCommandTests {
         #expect(
             WNSCommandLine.run(["status"], endpoint: FakeApp(replying: .status(status))).output == """
                 Disarmed: closing the lid may not sleep the Mac.
-                Reason: the watchdog isn't responding
+                Reason: still starting up
                 Lid-sleep flag: not confirmed cleared yet (starting up)
                 Lid: open
                 Battery: unknown

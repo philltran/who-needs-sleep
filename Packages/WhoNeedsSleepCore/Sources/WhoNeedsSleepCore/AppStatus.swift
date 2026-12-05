@@ -6,7 +6,8 @@ public struct AppStatus: Sendable, Equatable, Codable {
     /// Whether closing the lid won't sleep the Mac.
     public var armed: Bool
     /// The arming reason when armed, otherwise the disarm reason, in the
-    /// menu's words.
+    /// menu's words. "still starting up" while disarmed before the launch
+    /// pass has run.
     public var reason: String
     /// The busy watched agent, when agent-armed.
     public var agent: Agent?
@@ -151,7 +152,9 @@ extension AppStatus {
     /// whether it's in desk mode, and the safety rules' power and thermal
     /// readings (nil when unreadable).
     /// `disarmFailed` is a clear that failed and is being retried. `starting`
-    /// is a launch pass that hasn't finished. The other flags are the menu's
+    /// is a launch pass that hasn't finished: while disarmed, the reason then
+    /// says so rather than giving the controller's initial disarm reason, as
+    /// nothing has been decided yet (#66). The other flags are the menu's
     /// warnings.
     public init(
         state: Decision, override: ManualOverride?, lidClosed: Bool?, deskMode: Bool = false,
@@ -185,8 +188,9 @@ extension AppStatus {
                 indicator: indicator)
         case .disarmed(let reason):
             self.init(
-                armed: false, reason: reason.description, override: pending, lid: lid, deskMode: deskMode,
-                battery: battery, thermal: thermal, flagCleared: flagCleared, warnings: warnings, indicator: indicator)
+                armed: false, reason: starting ? Self.startingReason : reason.description, override: pending,
+                lid: lid, deskMode: deskMode, battery: battery, thermal: thermal, flagCleared: flagCleared,
+                warnings: warnings, indicator: indicator)
         }
     }
 
@@ -243,6 +247,11 @@ extension AppStatus {
     }
 
     static let startingWarning = "still starting up; state not confirmed yet"
+
+    /// A disarmed status's reason before the launch pass has run. Display
+    /// only: it's no `DisarmReason`, so it never reaches the session log,
+    /// the journal or a notification.
+    static let startingReason = "still starting up"
 
     /// Why a disarmed app can't say the flag is cleared.
     enum FlagProblem {

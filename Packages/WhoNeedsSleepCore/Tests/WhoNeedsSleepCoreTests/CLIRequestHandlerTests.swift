@@ -133,6 +133,45 @@ struct CLIRequestHandlerTests {
         #expect(status.humanReadable.hasSuffix("Warning: still starting up; state not confirmed yet\n"))
     }
 
+    @Test("before the launch pass finishes, a disarmed status's reason says it's still starting up, whatever the disarm reason")
+    func startingReason() {
+        #expect(
+            AppStatus(state: .disarmed(.noBusyAgent), override: nil, lidClosed: nil, starting: true).reason
+                == "still starting up")
+        #expect(
+            AppStatus(state: .disarmed(.watchdogUnhealthy(.notResponding)), override: nil, lidClosed: nil, starting: true)
+                .reason == "still starting up")
+        #expect(
+            AppStatus(state: .disarmed(.noBusyAgent), override: nil, lidClosed: nil, starting: true).humanReadable
+                .contains("\nReason: still starting up\n"))
+    }
+
+    @Test("once started, a disarmed status keeps the disarm reason, and an armed one keeps the arming reason even while starting")
+    func reasonOutsideStartingDisarmed() {
+        let armed = Decision.armed(.agent(name: "Claude Code", pid: 48962))
+
+        #expect(
+            AppStatus(state: .disarmed(.noBusyAgent), override: nil, lidClosed: nil).reason
+                == "no watched agent is busy")
+        #expect(AppStatus(state: armed, override: nil, lidClosed: nil, starting: true).reason == armed.description)
+        #expect(
+            AppStatus(state: .armed(.manualOverride(until: nil)), override: nil, lidClosed: nil, starting: true).reason
+                == Decision.armed(.manualOverride(until: nil)).description)
+    }
+
+    @Test("the starting-up reason leaves the JSON reply's shape as it was")
+    func startingReasonKeepsShape() throws {
+        func keys(_ status: AppStatus) throws -> Set<String> {
+            let data = try JSONEncoder().encode(status)
+            let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            return Set(object.keys)
+        }
+        let starting = AppStatus(state: .disarmed(.noBusyAgent), override: nil, lidClosed: nil, starting: true)
+        let started = AppStatus(state: .disarmed(.noBusyAgent), override: nil, lidClosed: nil)
+
+        #expect(try keys(starting) == keys(started))
+    }
+
     @Test("the status says whether the Mac is in desk mode, off unless told")
     func deskMode() {
         #expect(AppStatus(state: .armed(.agent(name: "Claude Code", pid: 48962)), override: nil, lidClosed: true, deskMode: true).deskMode)
@@ -281,14 +320,19 @@ final class FakeCLIApp: CLIApp {
 final class ArmingCLIApp: CLIApp {
     let arming: AgentArming
     let now: Date
+    /// The launch pass hasn't finished, as the app model's `starting` says.
+    var starting: Bool
 
-    init(arming: AgentArming, now: Date) {
+    init(arming: AgentArming, now: Date, starting: Bool = false) {
         self.arming = arming
         self.now = now
+        self.starting = starting
     }
 
     func status() -> AppStatus {
-        AppStatus(state: arming.controller.state, override: arming.activeOverride(at: now), lidClosed: nil)
+        AppStatus(
+            state: arming.controller.state, override: arming.activeOverride(at: now), lidClosed: nil,
+            starting: starting)
     }
 
     func history() throws(JournalError) -> SessionHistory {
