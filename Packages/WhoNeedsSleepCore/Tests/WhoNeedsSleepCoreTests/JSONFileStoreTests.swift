@@ -1,7 +1,7 @@
 import Foundation
 import Synchronization
 import Testing
-import WhoNeedsSleepCore
+@testable import WhoNeedsSleepCore
 
 /// The JSON-file store the journals share, in a scratch directory per test.
 @Suite("JSON file store")
@@ -68,14 +68,19 @@ struct JSONFileStoreTests {
 
     @Test("a file that can't be removed isn't cleared")
     func clearFailsUnwritable() throws {
-        defer {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
-            try? FileManager.default.removeItem(at: directory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let record = Record(name: "Codex", count: 1)
+        try store.write(record)
+        let removed = Mutex<[URL]>([])
+        let failing = JSONFileStore<Record>(url: url) { url in
+            removed.withLock { $0.append(url) }
+            throw CocoaError(.fileWriteNoPermission)
         }
-        try store.write(Record(name: "Codex", count: 1))
-        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path)
 
-        #expect(throws: JournalError.unwritable) { try store.clear() }
+        #expect(throws: JournalError.unwritable) { try failing.clear() }
+
+        #expect(removed.withLock { $0 } == [url])
+        #expect(try store.read() == record)
     }
 
     @Test("the standard store is the named file in the app's Application Support folder")

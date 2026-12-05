@@ -5,9 +5,16 @@ import Foundation
 /// value or the new one, never half.
 public struct JSONFileStore<Value: Codable>: Sendable {
     public let url: URL
+    /// Removes the file at a URL: `FileManager`'s, or in tests one that fails.
+    private let removeItem: @Sendable (URL) throws -> Void
 
     public init(url: URL) {
+        self.init(url: url) { try FileManager.default.removeItem(at: $0) }
+    }
+
+    init(url: URL, removeItem: @escaping @Sendable (URL) throws -> Void) {
         self.url = url
+        self.removeItem = removeItem
     }
 
     /// `~/Library/Application Support/who-needs-sleep/<name>`.
@@ -47,7 +54,7 @@ public struct JSONFileStore<Value: Codable>: Sendable {
     /// Removes the file; one already gone counts as cleared.
     public func clear() throws(JournalError) {
         do {
-            try FileManager.default.removeItem(at: url)
+            try removeItem(url)
         } catch {
             let error = error as NSError
             if error.domain == NSCocoaErrorDomain, error.code == NSFileNoSuchFileError { return }
