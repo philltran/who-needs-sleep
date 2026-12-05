@@ -25,6 +25,7 @@ Download [`WhoNeedsSleep.zip`](https://github.com/philltran/who-needs-sleep/rele
 
 ## User guide
 
+- [Overview](docs/user/overview.md): what the app does, and the terms the guide uses (armed, busy, watched agent, manual override, watchdog…).
 - [Install and update](docs/user/install.md): requirements, downloading or building the app, and updating.
 - [The menu-bar icon](docs/user/menu-bar-icon.md).
 - [The `wns` command](docs/user/cli.md).

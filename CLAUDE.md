@@ -7,6 +7,10 @@ A personal, open-source (MIT) macOS menu-bar app that keeps a lid-closed MacBook
 - **`CONTEXT.md`:** the domain glossary. Use its terms (armed, watched agent, busy, lid-closed session, battery cap, hot bag, watchdog, switch-back…) in code, tests, UI text and commits.
 - **`docs/adr/`:** settled decisions. Don't re-litigate them; propose a new ADR if one must change.
 - **Spec: GitHub issue #1.** Slices are #2–#21; each names its `## Parent`, `## Blocked by` and `## Seams under test`.
+- **`docs/user/`:** the user guide. The project website (`philltran/who-needs-sleep-site`) renders these pages at the latest release tag, so keep to the page rules:
+  - A single `# Title` as the first line, and no frontmatter.
+  - Relative links between `docs/user/` pages; absolute `https://github.com/philltran/who-needs-sleep/...` links for anything outside it.
+  - Images under `docs/user/` (in `docs/user/images/`).
 - **`docs/research/`:** competitor and mechanism research (start with `README.md`). It's gitignored and kept on the maintainer's Macs only, so a fresh clone doesn't have it. Don't cite it from tracked files.
 
 ## Hard constraints
