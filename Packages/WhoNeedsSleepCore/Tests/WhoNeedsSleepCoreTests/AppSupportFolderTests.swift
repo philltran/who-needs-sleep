@@ -20,4 +20,9 @@ struct AppSupportFolderTests {
 
         #expect(socket.deletingLastPathComponent().path == journal.deletingLastPathComponent().path)
     }
+
+    @Test("the single-instance lock is app.lock in the same folder, one per user whichever copy of the app runs")
+    func lockPath() {
+        #expect(FileSingleInstanceLock.standard().path == folder.appendingPathComponent("app.lock").path)
+    }
 }

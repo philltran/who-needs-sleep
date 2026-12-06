@@ -40,7 +40,7 @@ Amended in #70 (2026-12-05): a lid guard that can't open is no longer a case of 
 - **Any process running as the user can arm the Mac.** Same-uid is the boundary, as it is for the menu, which any such process could also script. A code-signing check on the peer is worth adding with Developer ID, as for the watchdog.
 - **A back-off after a failed `accept` and `stop()` share one lock** with the suspended flag, so the source is never resumed unsuspended or released suspended.
 - **More than 8 same-user peers at once are turned away** unanswered, and each can hold its place for up to 2 s.
-- **Two copies of the app starting at the same instant can race** for the socket: both can find it stale, and the second to bind wins. This is accepted. The loser's `wns` requests then go to the winner, and running two copies is already unsupported.
+- **Two copies of the app starting at the same instant can race** for the socket: both can find it stale, and the second to bind wins. This is accepted. The loser's `wns` requests then go to the winner, and running two copies is already unsupported. Since #73, only one copy gets past startup's single-instance lock (ADR-0014), so this race is left only for copies that started when the lock couldn't be taken.
 - **Reading the PATH runs the user's shell startup files.** That happens only when the user clicks "Install Command-Line Tool…", and gives up after 5 s.
 - **Moving the app breaks the link** until the menu item is used again.
 

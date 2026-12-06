@@ -77,6 +77,10 @@ final class AppModel {
     @ObservationIgnored private var warningEpisode = WarningEpisode()
     /// Read by the History window and `wns log` even when the app can't arm.
     @ObservationIgnored private let sessionLog = FileSessionLog.standard()
+    /// Only one copy of the app runs (ADR-0014). Held until the process
+    /// exits: the model lives as long as the app delegate, and the lock
+    /// isn't released when its object goes.
+    @ObservationIgnored private let instanceLock = FileSingleInstanceLock.standard()
 
     init() {
         let notifications = UserNotificationSummaries()
@@ -86,6 +90,9 @@ final class AppModel {
 
     func start() {
         guard arming == nil else { return }
+        // First, before anything touches the socket, the flag, the journal
+        // or the watchdog: a second copy must touch none of them.
+        exitIfAnotherCopyRuns()
         startCLISocket()
         notifications.becomeDelegate()
 
@@ -244,6 +251,20 @@ final class AppModel {
 
     func openLoginItemsSettings() {
         launchAgent.openLoginItemsSettings()
+    }
+
+    /// Ends a second copy of the app at once (ADR-0014). It exits directly,
+    /// never through the quit path: that disarms for quit, which would clear
+    /// the flag and the journal the running copy shares.
+    private func exitIfAnotherCopyRuns() {
+        let gate = LaunchGate(lock: instanceLock)
+        if let message = gate.logMessage {
+            Self.logger.error("\(message, privacy: .public)")
+        }
+        guard gate == .refuse else { return }
+        // The throwing write, as the other raises on a closed stderr.
+        try? FileHandle.standardError.write(contentsOf: Data((LaunchGate.alreadyRunning + "\n").utf8))
+        exit(LaunchGate.refusedExitStatus)
     }
 
     /// Serves `wns` even when the app can't arm, so `wns status` can say why.
