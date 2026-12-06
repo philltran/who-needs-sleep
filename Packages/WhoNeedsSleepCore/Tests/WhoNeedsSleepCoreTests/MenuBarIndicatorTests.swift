@@ -41,8 +41,22 @@ struct MenuBarIndicatorTests {
             MenuBarIndicator(state: .disarmed(.noBusyAgent), watchedAgentsUnreadable: true, starting: true).look
                 == .warningMayNotSleep)
         #expect(
-            MenuBarIndicator(state: .disarmed(.watchdogUnhealthy(.notResponding)), starting: true).look
+            MenuBarIndicator(state: .disarmed(.noBusyAgent), disarmFailed: true, starting: true).look
                 == .warningMayNotSleep)
+    }
+
+    /// While starting, the disarm reason is undecided, or the lost connection
+    /// the lid guard's first open just fixed (#72), as `wns status` says.
+    @Test("while starting, a failure disarm reason is no warning, so the look stays starting and names no reason")
+    func startingHidesDisarmReason() {
+        let indicator = MenuBarIndicator(state: .disarmed(.guardCannotConfirm(.connectionLost)), starting: true)
+
+        #expect(indicator.look == .starting)
+        #expect(
+            indicator.sentence
+                == "who-needs-sleep: starting up. Whether closing the lid sleeps the Mac isn't confirmed yet.")
+        #expect(
+            MenuBarIndicator(state: .disarmed(.watchdogUnhealthy(.notResponding)), starting: true).look == .starting)
     }
 
     @Test("disarming because the app can't keep itself armed warns that the lid will sleep", arguments: [

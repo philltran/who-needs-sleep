@@ -26,6 +26,9 @@ final class AppModel {
     /// A launch pass is still to come, so the lid's behaviour isn't confirmed
     /// yet.
     private(set) var starting = true
+    /// After the lid guard's first open, arming waits for the watchdog's
+    /// round (#70); shown as starting up, like the launch pass (#72).
+    private(set) var awaitingWatchdog = false
     /// A "Turn On Watchdog" or "Turn On Watchdog Again" click is running.
     private(set) var turningWatchdogOn = false
     /// The other processes keeping the Mac awake, at the last snapshot.
@@ -40,10 +43,17 @@ final class AppModel {
         summaries.menuLine
     }
 
+    /// The launch pass is still to come, or arming waits for the watchdog
+    /// after the lid guard's first open: the menu and `wns status` both say
+    /// it's starting up (#72).
+    var showsStartingUp: Bool {
+        starting || awaitingWatchdog
+    }
+
     var indicator: MenuBarIndicator {
         MenuBarIndicator(
             state: state, disarmFailed: disarmFailed, guardFailure: guardFailure, displayStayedOn: displayStayedOn,
-            watchedAgentsUnreadable: watchedAgentsUnreadable, starting: starting)
+            watchedAgentsUnreadable: watchedAgentsUnreadable, starting: showsStartingUp)
     }
 
     @ObservationIgnored private var arming: AgentArming?
@@ -137,7 +147,8 @@ final class AppModel {
             watched: watched, controller: controller, watchdog: watchdogHealth, bootTime: SysctlBootTime(),
             sensors: LiveSafetySensors(display: PmsetDisplayPower(), defaults: UserDefaults.standard),
             latchJournal: FileSafetyLatchJournal.standard(), sessionLog: sessionLog,
-            openSessionJournal: FileOpenSessionJournal.standard(), awaitingLaunch: true)
+            openSessionJournal: FileOpenSessionJournal.standard(), awaitingLaunch: true,
+            awaitingLidGuard: !lidGuard.hasOpened)
         self.arming = arming
         // After AgentArming, which records a session the app stopped during.
         summaries.seed(from: sessionLog)
@@ -473,6 +484,7 @@ final class AppModel {
         disarmFailed = controller.disarmFailed
         guardFailure = controller.guardFailure
         deskMode = arming.deskMode
+        if arming.awaitingWatchdog != awaitingWatchdog { awaitingWatchdog = arming.awaitingWatchdog }
         if arming.alsoKeepingAwake != alsoKeepingAwake { alsoKeepingAwake = arming.alsoKeepingAwake }
         if arming.sessionsRecorded != sessionsRecorded { sessionsRecorded = arming.sessionsRecorded }
         if let summary = arming.takeLidOpenSummary() {
@@ -600,6 +612,6 @@ extension AppModel: CLIApp {
             state: state, override: override, lidClosed: ClamshellFlagLidGuard.readLidClosed(), deskMode: deskMode,
             power: arming?.lastReading?.power, thermal: arming?.lastReading?.thermal, disarmFailed: disarmFailed,
             guardFailure: guardFailure, displayStayedOn: displayStayedOn,
-            watchedAgentsUnreadable: watchedAgentsUnreadable, starting: starting)
+            watchedAgentsUnreadable: watchedAgentsUnreadable, starting: showsStartingUp)
     }
 }

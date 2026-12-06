@@ -44,7 +44,7 @@ struct WatchdogAfterLidGuardOpensTests {
             controller: ArmingController(lidGuard: lidGuard, keepAwake: FakeKeepAwake(calls), journal: journal),
             watchdog: held, bootTime: FakeBootTime(booted: start - 3600), sensors: FakeSafetySensors(),
             latchJournal: FakeSafetyLatchJournal(), sessionLog: FakeSessionLog(),
-            openSessionJournal: FakeOpenSessionJournal(), awaitingLaunch: true)
+            openSessionJournal: FakeOpenSessionJournal(), awaitingLaunch: true, awaitingLidGuard: true)
         arming.launch(with: working, watchdog: held, at: start)
         monitor.launched()
         return (lidGuard, arming, monitor)

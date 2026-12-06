@@ -82,7 +82,8 @@ struct WNSCommandTests {
     @Test("the human status's headline follows the indicator, so a flag not confirmed cleared never reads as sleeping")
     func statusHumanHeadlineFollowsIndicator() {
         let status = AppStatus(
-            state: .disarmed(.watchdogUnhealthy(.notResponding)), override: nil, lidClosed: false, starting: true)
+            state: .disarmed(.noBusyAgent), override: nil, lidClosed: false, watchedAgentsUnreadable: true,
+            starting: true)
 
         #expect(status.indicator == .warningMayNotSleep)
         #expect(
@@ -95,6 +96,7 @@ struct WNSCommandTests {
                 Thermal: unknown
                 Network: unknown
                 Warning: still starting up; state not confirmed yet
+                Warning: the watched-agent setting can't be read, so no agent is watched
 
                 """)
     }

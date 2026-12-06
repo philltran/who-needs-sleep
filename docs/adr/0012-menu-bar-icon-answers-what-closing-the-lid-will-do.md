@@ -12,6 +12,8 @@ Built in #27 (2026-11-21): a warning is posted as a notification, once per warni
 
 Amended in #70 (2026-12-05): a lid guard that can't open is no longer a disarm reason of its own, so its place first among the warnings is gone. The app shows it as the guard's lost connection ("can't reach macOS power management") with a failed clear, so the failed clear comes first and sets the kind. `flagCleared` is false "with no lid guard" through that failed clear.
 
+Amended in #72 (2026-12-05): while starting up, a failure disarm reason is no warning. Nothing has been decided yet, or, in the watchdog wait after the lid guard's first open (ADR-0003), the reason is the lost connection that open just fixed. So the look stays starting up and the sentence gives no reason, as `wns status` gives "still starting up" (#66). Every other warning, a failed clear included, still outranks starting up. A real warning that arises during the wait shows and notifies when the wait ends, at most 5 s later, because the warning episode ignores updates while starting up.
+
 ## Decision
 
 - **Six looks, one question.** Each look says what closing the lid will do, and whether to look at the menu first:

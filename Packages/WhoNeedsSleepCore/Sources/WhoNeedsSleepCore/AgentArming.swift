@@ -3,12 +3,14 @@ import os
 
 /// The arming path: a system snapshot goes through AgentDetector and Policy,
 /// with the user's manual override or disarm and the safety rules' readings,
-/// and the decision drives the
-/// ArmingController. Between snapshots, every re-apply while armed runs Policy
-/// again on the last agent activity first, so an override that has ended
-/// disarms instead of setting the flag again, and Policy runs again whenever
-/// the guard's health changes, so an unhealthy guard disarms at once; a change
-/// in the watchdog's health, or the user's choice, does the same. Each safety
+/// and the decision drives the ArmingController. Between snapshots, every
+/// re-apply while armed runs Policy again on the last agent activity first, so
+/// an override that has ended disarms instead of setting the flag again, and
+/// Policy runs again whenever the guard's health changes, so an unhealthy guard
+/// disarms at once; a change in the watchdog's health, or the user's choice,
+/// does the same. A reading whose disarm reopens the lid guard's lost
+/// connection runs Policy once more on that reading, or, at the guard's first
+/// open after a launch without one, waits for the watchdog (#72). Each safety
 /// reading also follows the lid-closed session, for the session log, the
 /// open-session journal and the lid-open summary.
 @MainActor
@@ -74,8 +76,15 @@ public final class AgentArming {
     /// as before the launch pass, the user's choices, a change in the
     /// watchdog's health and a failed event source are only recorded, and a
     /// reading applies nothing, so a "watchdog isn't responding" nobody asked
-    /// about never shows. Readings still fold in.
-    private var awaitingWatchdog = false
+    /// about never shows. Readings still fold in. The app shows it as
+    /// starting up, so the lost connection's reason, stale since the open,
+    /// doesn't show or warn either (#72).
+    public private(set) var awaitingWatchdog = false
+    /// Heartbeats are held until the lid guard first opens (#70), so the
+    /// watchdog's health is stale until then. The disarm that first restores
+    /// the guard's health starts the watchdog wait, rather than running
+    /// Policy again on that stale health (#72).
+    private var awaitingLidGuard: Bool
     /// Nothing is applied: the launch pass, or the watchdog's first round
     /// after the lid guard opened, is still to come.
     private var deferring: Bool { awaitingLaunch || awaitingWatchdog }
@@ -89,14 +98,17 @@ public final class AgentArming {
     /// journaled a disarm that isn't fail closed, which gives its true end.
     /// `awaitingLaunch` says `launch(with:watchdog:at:)` will run first, as
     /// the app's does; until then nothing applies a decision.
+    /// `awaitingLidGuard` says the lid guard hasn't opened yet, so heartbeats
+    /// are held and the watchdog's health is stale until it does.
     public init(
         watched: [WatchedAgent], controller: ArmingController, watchdog: WatchdogHealth, bootTime: any BootTime,
         sensors: any SafetySensors, latchJournal: any SafetyLatchJournal, sessionLog: any SessionLog,
         openSessionJournal: any OpenSessionJournal, ownPID: Int32 = ProcessInfo.processInfo.processIdentifier,
-        awaitingLaunch: Bool = false
+        awaitingLaunch: Bool = false, awaitingLidGuard: Bool = false
     ) {
         detector = AgentDetector(watched: watched)
         self.awaitingLaunch = awaitingLaunch
+        self.awaitingLidGuard = awaitingLidGuard
         self.controller = controller
         self.watchdog = watchdog
         self.bootTime = bootTime
@@ -175,9 +187,11 @@ public final class AgentArming {
             override = activeOverride(at: now) ?? stale.unexpiredOverride(at: now, bootedAt: bootedAt)
         }
         let decision = decide(snapshot, at: now)
+        let healthBefore = controller.health
         controller.launch(
             decision, override: activeOverride(at: now), sessionStart: clocks.sessionStart, bootedAt: bootedAt,
             journal: stale, at: now)
+        followRestoredHealth(from: healthBefore, at: now)
         resumingSession = false
         awaitingLaunch = false
         settle(at: now)
@@ -264,7 +278,11 @@ public final class AgentArming {
 
     /// The lid guard has just opened for the first time since launch, after
     /// heartbeats were held: nothing applies until `watchdogHeard(_:at:)`.
+    /// The hold is over either way, so a lost connection that's reopened
+    /// later runs Policy again rather than waiting. The disarm that first
+    /// restores the guard's health calls it too, before the app does.
     public func awaitWatchdog() {
+        awaitingLidGuard = false
         awaitingWatchdog = true
     }
 
@@ -309,11 +327,37 @@ public final class AgentArming {
         return controller.state
     }
 
+    /// Applies a decision made on the reading just taken.
     @discardableResult
     private func apply(_ decision: Decision, at now: Date) -> Decision {
-        controller.apply(decision, override: activeOverride(at: now), sessionStart: clocks.sessionStart, at: now)
+        let healthBefore = controller.health
+        applyToController(decision, at: now)
+        followRestoredHealth(from: healthBefore, at: now)
         settle(at: now)
         return controller.state
+    }
+
+    /// Hands a decision to the controller, with the override that hasn't
+    /// ended and the lid-closed session's start, both journaled with it.
+    private func applyToController(_ decision: Decision, at now: Date) {
+        controller.apply(decision, override: activeOverride(at: now), sessionStart: clocks.sessionStart, at: now)
+    }
+
+    /// After a decision's disarm, when it reopened the lid guard's lost
+    /// connection: Policy decided on the lost connection, so the reading
+    /// would show a stale reason (#72). If it's the guard's first open since
+    /// launch, the watchdog's health is stale too, so the watchdog wait
+    /// starts. Otherwise Policy runs once more on the same reading with the
+    /// guard healthy, so a busy agent arms on it. Once only, so a guard that
+    /// loses each fresh connection can't loop; a disarm that leaves the
+    /// guard unhealthy decides as before.
+    private func followRestoredHealth(from healthBefore: GuardHealth, at now: Date) {
+        guard healthBefore != .ok, controller.health == .ok else { return }
+        if awaitingLidGuard {
+            awaitWatchdog()
+        } else if let reading = lastReading {
+            applyToController(policyDecision(on: reading, at: now), at: now)
+        }
     }
 
     /// Once armed, the user's disarm has been overtaken, unless it still
@@ -341,7 +385,11 @@ public final class AgentArming {
     /// Reads the safety inputs fresh for each decision, folds them into the
     /// clocks, and sets or ends the safety latch.
     private func policyDecision(at now: Date) -> Decision {
-        let reading = safetyReading(at: now)
+        policyDecision(on: safetyReading(at: now), at: now)
+    }
+
+    /// Policy on a reading already folded in, with the guard's health now.
+    private func policyDecision(on reading: SafetyReading, at now: Date) -> Decision {
         var snapshot = PolicySnapshot(
             agents: agents, guardHealth: controller.health, watchdog: watchdog, override: override,
             userDisarm: userDisarm, lidClosed: reading.lidClosed, power: reading.power, thermal: reading.thermal,

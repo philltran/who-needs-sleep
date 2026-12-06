@@ -6,8 +6,9 @@ public struct AppStatus: Sendable, Equatable, Codable {
     /// Whether closing the lid won't sleep the Mac.
     public var armed: Bool
     /// The arming reason when armed, otherwise the disarm reason, in the
-    /// menu's words. "still starting up" while disarmed before the launch
-    /// pass has run.
+    /// menu's words. "still starting up" while disarmed and starting up:
+    /// before the launch pass has run, or while the app asks the watchdog
+    /// after the lid guard's first open (#72).
     public var reason: String
     /// The busy watched agent, when agent-armed.
     public var agent: Agent?
@@ -28,11 +29,11 @@ public struct AppStatus: Sendable, Equatable, Codable {
     /// True only once the app has confirmed the lid-sleep flag is clear.
     /// False while armed, after a clear that failed and is being retried
     /// (with no connection to macOS power management, every clear fails),
-    /// and before the launch pass has run, when a crashed run may have left
-    /// the flag set.
+    /// and while starting up: before the launch pass has run, when a crashed
+    /// run may have left the flag set, or while the app asks the watchdog
+    /// after the lid guard's first open (#72).
     public var flagCleared: Bool
-    /// What the menu warns about, such as a guard failure, plus a launch
-    /// that hasn't finished.
+    /// What the menu warns about, such as a guard failure, plus starting up.
     public var warnings: [String]
     /// The menu-bar icon's look, from the same inputs (ADR-0012).
     public var indicator: MenuBarIndicator.Look
@@ -154,8 +155,10 @@ extension AppStatus {
     /// `disarmFailed` is a clear that failed and is being retried. `starting`
     /// is a launch pass that hasn't finished: while disarmed, the reason then
     /// says so rather than giving the controller's initial disarm reason, as
-    /// nothing has been decided yet (#66). The other flags are the menu's
-    /// warnings.
+    /// nothing has been decided yet (#66). The app passes it for the
+    /// watchdog wait after the lid guard's first open too, when the reason
+    /// is the lost connection that open just fixed (#72). The other flags
+    /// are the menu's warnings.
     public init(
         state: Decision, override: ManualOverride?, lidClosed: Bool?, deskMode: Bool = false,
         power: PowerReading? = nil, thermal: ThermalLevel? = nil, disarmFailed: Bool = false,
@@ -248,14 +251,14 @@ extension AppStatus {
 
     static let startingWarning = "still starting up; state not confirmed yet"
 
-    /// A disarmed status's reason before the launch pass has run. Display
-    /// only: it's no `DisarmReason`, so it never reaches the session log,
+    /// A disarmed status's reason while starting up. Display only: it's no `DisarmReason`, so it never reaches the session log,
     /// the journal or a notification.
     static let startingReason = "still starting up"
 
     /// Why a disarmed app can't say the flag is cleared.
     enum FlagProblem {
-        /// The launch pass hasn't run.
+        /// The app is starting up: the launch pass hasn't run, or the app is
+        /// asking the watchdog after the lid guard's first open.
         case starting
         /// A clear failed and is being retried.
         case retrying

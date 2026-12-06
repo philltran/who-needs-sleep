@@ -22,8 +22,9 @@ struct LaunchWithoutLidGuardTests {
         journal = FakeJournal(calls)
     }
 
-    /// Arming as the app makes it, awaiting the launch pass, on a
-    /// reconnecting guard whose opens `opener` scripts.
+    /// Arming as the app makes it, awaiting the launch pass and the lid
+    /// guard's first open, on a reconnecting guard whose opens `opener`
+    /// scripts.
     func agentArming(_ opener: GuardOpener) -> AgentArming {
         AgentArming(
             watched: WatchedAgent.defaults,
@@ -31,7 +32,7 @@ struct LaunchWithoutLidGuardTests {
                 lidGuard: ReconnectingLidGuard(open: opener.open), keepAwake: FakeKeepAwake(calls), journal: journal),
             watchdog: .unhealthy(.notResponding), bootTime: FakeBootTime(booted: booted),
             sensors: FakeSafetySensors(), latchJournal: FakeSafetyLatchJournal(), sessionLog: sessionLog,
-            openSessionJournal: openSession, awaitingLaunch: true)
+            openSessionJournal: openSession, awaitingLaunch: true, awaitingLidGuard: true)
     }
 
     var working: SystemSnapshot {
@@ -73,12 +74,13 @@ struct LaunchWithoutLidGuardTests {
             #expect(arming.update(with: working, at: start + Double(2 * reading)) == cannotReach)
             #expect(opener.opens == 2 + reading)
             #expect(arming.controller.disarmFailed)
+            #expect(!arming.awaitingWatchdog)
         }
         #expect(!calls.entries.contains("arm"))
         #expect(!calls.entries.contains("acquire"))
     }
 
-    @Test("once an open succeeds, that reading clears the flag, and the next one arms a busy agent")
+    @Test("once an open succeeds, that reading clears the flag and waits for the watchdog, and its reply arms a busy agent")
     func armsAfterAnOpenSucceeds() {
         let opener = GuardOpener([nil, nil, nil, FakeLidGuard(calls)])
         let arming = agentArming(opener)
@@ -90,8 +92,9 @@ struct LaunchWithoutLidGuardTests {
         #expect(calls.entries == ["disarm", "clear journal"])
         #expect(!arming.controller.disarmFailed)
         #expect(arming.controller.health == .ok)
+        #expect(arming.awaitingWatchdog)
 
-        #expect(arming.update(with: working, at: start + 6) == claudeCode)
+        #expect(arming.watchdogHeard(.healthy, at: start + 4.1) == claudeCode)
         #expect(calls.entries.suffix(3) == ["write journal", "acquire", "arm"])
     }
 }

@@ -14,8 +14,9 @@ public struct MenuBarIndicator: Sendable, Equatable {
         case manualOverride
         /// Closing the lid sleeps the Mac.
         case disarmed
-        /// The launch pass hasn't finished, so the lid's behaviour isn't
-        /// confirmed yet.
+        /// The launch pass hasn't finished, or the app is asking the watchdog
+        /// after the lid guard's first open (#72), so the lid's behaviour
+        /// isn't confirmed yet.
         case starting
         /// A warning, with the lid-sleep flag confirmed cleared.
         case warningWillSleep
@@ -36,7 +37,8 @@ public struct MenuBarIndicator: Sendable, Equatable {
     /// The warning half of the menu's first line, such as "Warning, the
     /// lid-sleep flag may still be set (+1 more)." Nil with no warning.
     let warningLine: String?
-    /// The launch pass hasn't finished.
+    /// The app is starting up: the launch pass hasn't finished, or the app
+    /// is asking the watchdog after the lid guard's first open.
     let starting: Bool
     /// The warnings that apply, first the one the sentence names.
     let warnings: [Warning]
@@ -76,7 +78,8 @@ public struct MenuBarIndicator: Sendable, Equatable {
     private static let prefix = "who-needs-sleep: "
 
     /// `disarmFailed` is a clear that failed and is being retried. `starting`
-    /// is a launch pass that hasn't finished. The other flags are the menu's
+    /// is a launch pass that hasn't finished, or the watchdog wait after the
+    /// lid guard's first open (#72). The other flags are the menu's
     /// warnings. `calendar` gives a guard failure's clock time; the app
     /// always passes the current one, as `listedWarnings` and so `wns status`
     /// use, so the two can't disagree.
@@ -87,11 +90,14 @@ public struct MenuBarIndicator: Sendable, Equatable {
         // A failed clear, which keeps the flag from being confirmed cleared,
         // comes first, as it's why the lid may not sleep (the maintainer's
         // call in #24). Then the disarm reason: it's the one warning with no
-        // menu line of its own.
+        // menu line of its own. Not while starting: nothing has been decided
+        // yet, or, in the watchdog wait after the lid guard's first open, the
+        // reason is the lost connection that open just fixed (#72), so it
+        // gives no reason, as `wns status` doesn't.
         self.starting = starting
         var warnings: [Warning] = []
         if disarmFailed { warnings.append(.flagMayBeSet) }
-        if case .disarmed(let reason) = state, reason.isFailure { warnings.append(.disarmReason(reason)) }
+        if !starting, case .disarmed(let reason) = state, reason.isFailure { warnings.append(.disarmReason(reason)) }
         warnings += Self.listed(
             guardFailure: guardFailure, displayStayedOn: displayStayedOn,
             watchedAgentsUnreadable: watchedAgentsUnreadable)

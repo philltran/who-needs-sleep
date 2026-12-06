@@ -270,6 +270,7 @@ final class FakeLidGuard: LidGuard {
         var disarm = false
         var health = GuardHealth.ok
         var dropsConnection = false
+        var dropsConnectionOnArm = false
     }
 
     private let calls: CallLog
@@ -303,9 +304,15 @@ final class FakeLidGuard: LidGuard {
         set { failures.withLock { $0.dropsConnection = newValue } }
     }
 
+    /// While set, `arm()` alone finds the connection gone, as above.
+    var dropsConnectionOnArm: Bool {
+        get { failures.withLock { $0.dropsConnectionOnArm } }
+        set { failures.withLock { $0.dropsConnectionOnArm = newValue } }
+    }
+
     func arm() throws(LidGuardError) {
         calls.record("arm")
-        try dropConnectionIfScripted()
+        try dropConnectionIfScripted(onArm: true)
         if failsArm { throw .requestFailed(kernReturn: -1) }
     }
 
@@ -315,9 +322,9 @@ final class FakeLidGuard: LidGuard {
         if failsDisarm { throw .requestFailed(kernReturn: -1) }
     }
 
-    private func dropConnectionIfScripted() throws(LidGuardError) {
+    private func dropConnectionIfScripted(onArm: Bool = false) throws(LidGuardError) {
         let dropped = failures.withLock { failures in
-            guard failures.dropsConnection else { return false }
+            guard failures.dropsConnection || (onArm && failures.dropsConnectionOnArm) else { return false }
             failures.health = .cannotConfirm(.connectionLost)
             return true
         }

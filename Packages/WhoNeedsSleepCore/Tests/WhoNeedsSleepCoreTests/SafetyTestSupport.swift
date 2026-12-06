@@ -25,8 +25,13 @@ final class FakeSafetySensors: SafetySensors {
     var thermalLevel: ThermalLevel? = .nominal
     var externalDisplay: Bool? = false
     var safetySettings: SafetySettings? = .defaults
+    /// How many times the lid was read: once per safety reading.
+    private(set) var lidReads = 0
 
-    func lidClosed() -> Bool? { lid }
+    func lidClosed() -> Bool? {
+        lidReads += 1
+        return lid
+    }
     func power() -> PowerReading? { powerReading }
     func thermal() -> ThermalLevel? { thermalLevel }
     func externalDisplayIsPresent() -> Bool? { externalDisplay }

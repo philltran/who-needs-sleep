@@ -21,11 +21,11 @@ Why the app is currently armed: either a busy watched agent or a manual override
 Armed because at least one watched agent is busy.
 
 **Manual override**:
-Armed because the user chose to be, for a chosen duration that always ends on its own unless the user picks "until I turn it off". A busy watched agent outranks it as the arming reason; the override takes over when the agent finishes (ADR-0010). One chosen while the app is starting up takes effect at the launch pass.
+Armed because the user chose to be, for a chosen duration that always ends on its own unless the user picks "until I turn it off". A busy watched agent outranks it as the arming reason; the override takes over when the agent finishes (ADR-0010). One chosen while the app is starting up takes effect once the app has started: at the launch pass, or at the watchdog's reply after the lid guard first opens.
 _Avoid_: manual mode, force on
 
 **Manual disarm**:
-The user choosing "Disarm": the app disarms whatever the arming reason, ends any manual override, and doesn't arm for a watched agent until a reading shows none busy. A manual override chosen meanwhile still arms (ADR-0010). A disarm chosen while the app is starting up takes effect at the launch pass, over a journaled override.
+The user choosing "Disarm": the app disarms whatever the arming reason, ends any manual override, and doesn't arm for a watched agent until a reading shows none busy. A manual override chosen meanwhile still arms (ADR-0010). A disarm chosen while the app is starting up takes effect once the app has started (at the launch pass, or at the watchdog's reply after the lid guard first opens), over a journaled override.
 _Avoid_: pause, turn off
 
 **Disarm reason**:
@@ -113,7 +113,7 @@ Something the user should see before closing the lid: the app can't do its job (
 _Avoid_: error, alert (macOS alerts are a different thing)
 
 **Warning episode**:
-One continuous stretch during which the menu-bar icon shows a warning, of either kind. Leaving the warnings ends it, so the next warning starts another, however soon. Its start is posted as a notification when permission allows. So is a change of kind from the previous look, but only when the warnings themselves (what they are, not their words) differ from those last notified: a standing warning whose kind flips only because the app armed or disarmed stays silent, and so does gaining or losing a warning without a change of kind. A warning that appears or clears behind a standing one, and so changes the kind, notifies each time it does, even when it flaps. A notification waiting on the permission prompt is posted afterwards in the current warning's words, which then count as those last notified, and not at all if its episode has ended. Starting up records nothing, so an episode begins at the launch pass's result. It isn't remembered across a relaunch, so a warning still showing then notifies once again.
+One continuous stretch during which the menu-bar icon shows a warning, of either kind. Leaving the warnings ends it, so the next warning starts another, however soon. Its start is posted as a notification when permission allows. So is a change of kind from the previous look, but only when the warnings themselves (what they are, not their words) differ from those last notified: a standing warning whose kind flips only because the app armed or disarmed stays silent, and so does gaining or losing a warning without a change of kind. A warning that appears or clears behind a standing one, and so changes the kind, notifies each time it does, even when it flaps. A notification waiting on the permission prompt is posted afterwards in the current warning's words, which then count as those last notified, and not at all if its episode has ended. Starting up records nothing, so an episode begins at the result once the app has started: the launch pass's, or the watchdog's reply after the lid guard first opens. It isn't remembered across a relaunch, so a warning still showing then notifies once again.
 
 ### Recovery
 
