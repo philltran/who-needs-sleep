@@ -63,6 +63,9 @@ final class AppModel {
     @ObservationIgnored private var reapplyTimer: Task<Void, Never>?
     @ObservationIgnored private let events = ReapplyEventSources()
     @ObservationIgnored private let displayOff = DisplayOffController(display: PmsetDisplayPower())
+    /// Tells a real lid close from the clamshell message a DarkWake re-sends
+    /// (#81). Seeded with the lid state read at launch.
+    @ObservationIgnored private var lidEvents = LidEventFilter(launchReading: nil)
     @ObservationIgnored private var displayCheckTimer: Task<Void, Never>?
     /// Runs Policy again when the thermal state changes.
     @ObservationIgnored private var thermalObserver: (any NSObjectProtocol)?
@@ -163,6 +166,9 @@ final class AppModel {
             Self.logger.notice("safety latch holds from an earlier run: \(held, privacy: .public)")
         }
 
+        // Read once, before the lid source registers. Unreadable, the first
+        // closed event counts as a lid close.
+        lidEvents = LidEventFilter(launchReading: ClamshellFlagLidGuard.readLidClosed())
         let unwatched = events.start(
             onEvent: { [weak self] event in self?.handle(event) },
             onWillSleep: { [weak self] in self?.systemWillSleep() })
@@ -396,17 +402,35 @@ final class AppModel {
 
     private func handle(_ event: ReapplyEventSources.Event) {
         guard let arming else { return }
-        if event == .lidClosed {
-            // Fresh only at lid close, and a diagnostic only (ADR-0007).
-            let causesSleep = ClamshellFlagLidGuard.readObservedState()
-            Self.logger.notice("lid closed; AppleClamshellCausesSleep reads \(String(describing: causesSleep), privacy: .public)")
-        }
+        logLidEvent(event)
         if case .armed = arming.controller.state {
             Self.logger.debug("re-applying after \(event.rawValue, privacy: .public)")
         }
         arming.reapplyEvent(at: Date())
         turnDisplayOffIfNeeded(after: event)
         publish()
+    }
+
+    /// The `AppleClamshellCausesSleep` diagnostic, read only at a real lid
+    /// close, where it's fresh (ADR-0007). A DarkWake re-sends the clamshell
+    /// message with the lid still closed; that repeat logs at debug level
+    /// only, so the persisted log carries no stale reading (#81).
+    private func logLidEvent(_ event: ReapplyEventSources.Event) {
+        let closed: Bool
+        switch event {
+        case .lidClosed: closed = true
+        case .lidOpened: closed = false
+        default: return
+        }
+        switch lidEvents.lidEvent(closed: closed) {
+        case .freshClose:
+            let causesSleep = ClamshellFlagLidGuard.readObservedState()
+            Self.logger.notice("lid closed; AppleClamshellCausesSleep reads \(String(describing: causesSleep), privacy: .public)")
+        case .repeatClose:
+            Self.logger.debug("lid still closed; no fresh reading")
+        case .opened:
+            break
+        }
     }
 
     /// Turns the display off on lid close, and again when the screens wake
