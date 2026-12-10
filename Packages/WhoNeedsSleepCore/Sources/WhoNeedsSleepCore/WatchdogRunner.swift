@@ -3,6 +3,31 @@ import Darwin
 import Foundation
 import os
 
+/// How the watchdog reads and kills processes: a seam, so tests can fake the
+/// kill decisions without touching a real process (#76).
+public protocol WatchdogProcesses: Sendable {
+    /// A running process's executable, or nil once it's gone.
+    func executable(of pid: Int32) -> URL?
+    /// Sends SIGKILL to `pid`. Nil when it was sent, otherwise the errno.
+    func sigkill(_ pid: Int32) -> Int32?
+}
+
+/// The real processes, through `proc_pidpath` and `kill(2)`.
+public struct SystemProcesses: WatchdogProcesses {
+    public init() {}
+
+    public func executable(of pid: Int32) -> URL? {
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        guard length > 0 else { return nil }
+        return URL(fileURLWithPath: String(decoding: buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self))
+    }
+
+    public func sigkill(_ pid: Int32) -> Int32? {
+        Darwin.kill(pid, SIGKILL) == 0 ? nil : errno
+    }
+}
+
 /// The watchdog executable's main loop (ADR-0003): it listens for the app's
 /// heartbeat over XPC, watches the app's process for an exit, and carries out
 /// what the `Watchdog` state machine decides. A thin adapter; the decisions
@@ -22,6 +47,7 @@ public final class WatchdogRunner {
     /// The app's executable in the bundle the watchdog ships in: the only
     /// process it hears from or kills.
     private let appExecutable: URL?
+    private let processes: any WatchdogProcesses
     private let listener = NSXPCListener(machServiceName: WatchdogService.machServiceName)
     private var listenerDelegate: ListenerDelegate?
     private var exitSource: (any DispatchSourceProcess)?
@@ -31,9 +57,11 @@ public final class WatchdogRunner {
     /// `watchdogExecutable` is the watchdog's own executable; the app is
     /// found from the bundle around it.
     public init(
-        journal: any ArmingJournal, openLidGuard: @escaping @Sendable () -> (any LidGuard)?, watchdogExecutable: URL
+        journal: any ArmingJournal, openLidGuard: @escaping @Sendable () -> (any LidGuard)?, watchdogExecutable: URL,
+        processes: any WatchdogProcesses = SystemProcesses()
     ) {
         self.journal = journal
+        self.processes = processes
         appBundle = Self.appBundle(containing: watchdogExecutable)
         appExecutable = Self.appExecutable(forWatchdogAt: watchdogExecutable)
         lidGuard = WatchdogLidGuard(open: openLidGuard)
@@ -90,12 +118,37 @@ public final class WatchdogRunner {
             == appExecutable.resolvingSymlinksInPath().standardizedFileURL.path
     }
 
-    /// A running process's executable, or nil once it's gone.
-    nonisolated static func executable(of pid: Int32) -> URL? {
-        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
-        guard length > 0 else { return nil }
-        return URL(fileURLWithPath: String(decoding: buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self))
+    /// What came of killing a hung app.
+    public enum KillOutcome: Sendable, Equatable {
+        /// The pid is gone, or is no longer the app, so nothing was sent.
+        case notTheApp
+        /// SIGKILL was sent. The exit is seen, or the kill wait relaunches.
+        case killed
+        /// SIGKILL found no such process (`ESRCH`).
+        case alreadyGone
+        /// SIGKILL failed some other way; the kill wait relaunches anyway.
+        case failed(errno: Int32)
+
+        /// Whether it counts as the app's exit at once.
+        public var countsAsExited: Bool {
+            switch self {
+            case .notTheApp, .alreadyGone: true
+            case .killed, .failed: false
+            }
+        }
+    }
+
+    /// SIGKILLs the hung app, but only if `pid` is still the app: a process
+    /// that's gone, or a reused pid, counts as the app having exited.
+    public nonisolated static func kill(
+        _ pid: Int32, appExecutable: URL?, processes: any WatchdogProcesses
+    ) -> KillOutcome {
+        guard isApp(processes.executable(of: pid), appExecutable: appExecutable) else { return .notTheApp }
+        switch processes.sigkill(pid) {
+        case nil: return .killed
+        case ESRCH: return .alreadyGone
+        case let error?: return .failed(errno: error)
+        }
     }
 
     /// Listens and runs until launchd stops it.
@@ -108,7 +161,7 @@ public final class WatchdogRunner {
         } else if appExecutable == nil {
             Self.logger.error("the app bundle's Info.plist names no executable, so it can't hear from the app")
         }
-        let delegate = ListenerDelegate(runner: self, appExecutable: appExecutable)
+        let delegate = ListenerDelegate(runner: self, appExecutable: appExecutable, processes: processes)
         listenerDelegate = delegate
         listener.delegate = delegate
         listener.resume()
@@ -154,7 +207,7 @@ public final class WatchdogRunner {
     private func perform(_ action: Watchdog.Action) -> [Watchdog.Event] {
         switch action {
         case .kill(let pid):
-            return kill(pid)
+            return killApp(pid)
         case .relaunch:
             relaunch()
             return []
@@ -170,21 +223,21 @@ public final class WatchdogRunner {
         }
     }
 
-    /// SIGKILLs the hung app, but only if `pid` is still the app: a process
-    /// that's gone, or a reused pid, counts as the app having exited.
-    private func kill(_ pid: Int32) -> [Watchdog.Event] {
-        guard Self.isApp(Self.executable(of: pid), appExecutable: appExecutable) else {
+    /// Kills the hung app; a kill that finds it gone is its exit.
+    private func killApp(_ pid: Int32) -> [Watchdog.Event] {
+        let outcome = Self.kill(pid, appExecutable: appExecutable, processes: processes)
+        switch outcome {
+        case .notTheApp:
             Self.logger.notice("the app (\(pid)) is gone; counting it as exited")
-            return [.appExited(pid: pid, journalFound: journal.recordsArming())]
+        case .killed:
+            Self.logger.error("no heartbeat from the app (\(pid)); killed it")
+        case .alreadyGone:
+            Self.logger.error("no heartbeat from the app (\(pid)); it was gone before the kill landed (errno \(ESRCH))")
+        case .failed(let error):
+            // The kill wait relaunches anyway.
+            Self.logger.error("no heartbeat from the app (\(pid)); couldn't kill it: errno \(error)")
         }
-        Self.logger.error("no heartbeat from the app (\(pid)); killing it")
-        guard Darwin.kill(pid, SIGKILL) == 0 else {
-            let error = errno
-            Self.logger.error("couldn't kill the app (\(pid)): errno \(error)")
-            // Gone already; otherwise the kill wait relaunches anyway.
-            return error == ESRCH ? [.appExited(pid: pid, journalFound: journal.recordsArming())] : []
-        }
-        return []
+        return outcome.countsAsExited ? [.appExited(pid: pid, journalFound: journal.recordsArming())] : []
     }
 
     private func relaunch() {
@@ -192,14 +245,31 @@ public final class WatchdogRunner {
             Self.logger.error("can't relaunch the app: not inside its bundle")
             return
         }
-        Self.logger.notice("relaunching the app")
+        if watchdog.relaunchRetried {
+            // Grep for this line in the hand check: LaunchServices may have
+            // handed back the dying app the first time (#76).
+            Self.logger.error("no heartbeat \(Int(Watchdog.relaunchRetry)) s after relaunching the app; relaunching it once more")
+        } else {
+            Self.logger.notice("relaunching the app")
+        }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
+        // Never a second copy: one would exit while the dying app holds the
+        // single-instance lock (ADR-0014). A second open of a running app
+        // does nothing.
         configuration.createsNewApplicationInstance = false
         configuration.addsToRecentItems = false
-        NSWorkspace.shared.openApplication(at: appBundle, configuration: configuration) { _, error in
+        // Diagnostics only: nothing decides on what LaunchServices answers.
+        // The grace's retry covers a relaunch that started nothing.
+        // `@Sendable`, so it doesn't inherit the main actor: LaunchServices
+        // calls it on a queue of its own.
+        NSWorkspace.shared.openApplication(at: appBundle, configuration: configuration) { @Sendable app, error in
             if let error {
                 Self.logger.error("couldn't relaunch the app: \(String(describing: error), privacy: .public)")
+            } else if let app {
+                Self.logger.notice("relaunch opened the app as \(app.processIdentifier), terminated: \(app.isTerminated)")
+            } else {
+                Self.logger.error("relaunch returned neither an app nor an error")
             }
         }
     }
@@ -253,15 +323,17 @@ private final class ListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable 
     private nonisolated static let logger = Logger(subsystem: "dev.who-needs-sleep.watchdog", category: "watchdog")
     private let runner: WatchdogRunner
     private let appExecutable: URL?
+    private let processes: any WatchdogProcesses
 
-    init(runner: WatchdogRunner, appExecutable: URL?) {
+    init(runner: WatchdogRunner, appExecutable: URL?, processes: any WatchdogProcesses) {
         self.runner = runner
         self.appExecutable = appExecutable
+        self.processes = processes
     }
 
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
         let pid = connection.processIdentifier
-        let executable = WatchdogRunner.executable(of: pid)
+        let executable = processes.executable(of: pid)
         guard WatchdogRunner.isApp(executable, appExecutable: appExecutable) else {
             Self.logger.error(
                 "refused a connection from \(pid) (\(executable?.path ?? "unknown", privacy: .public)): not this bundle's app")

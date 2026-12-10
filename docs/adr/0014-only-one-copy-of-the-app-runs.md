@@ -22,7 +22,7 @@ Every copy of the app shares the kernel lid-sleep flag and the arming journal (#
 ## Consequences
 
 - **The first copy stays armed and its journal intact** while a second copy is refused.
-- **A killed app that hasn't died when the watchdog's 2 s kill wait ends,** such as one stuck in uninterruptible I/O, still holds the lock. The watchdog's relaunch is then refused and exits, the grace disarms (fail closed), and no copy runs until the user starts the app again. This is accepted as rare.
+- **A killed app that hasn't died when the watchdog's 2 s kill wait ends,** such as one stuck in uninterruptible I/O, still holds the lock. The watchdog's relaunch is then refused and exits, the grace disarms (fail closed), and no copy runs until the user starts the app again. This is accepted as rare. Since #76, the watchdog relaunches once more 10 s into the grace (ADR-0003), which recovers if the stuck app has died by then; only one still alive at the retry ends in the disarm.
 - **A second copy can only be started from a terminal,** so the refusal says so there and in the log, not in an alert.
 - **The watchdog no longer hears a second copy** (ADR-0003): one can't start while another runs. The heartbeat drop for another pid while an armed app is watched (#71) stays, for a lock that couldn't be taken.
 - **With a lock error, two copies can still run,** as before #73. That needs a lock file the app can't open, usually because the Application Support folder is unusable, and then the journal there can't be written either, which already stops the app arming.

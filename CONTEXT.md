@@ -132,7 +132,7 @@ The regular signal the app sends the watchdog, armed or not, saying whether it i
 A watchdog that is registered and enabled, is unchanged since it was turned on (the same code identity macOS pinned), has answered a heartbeat within the last 25 seconds, checked at each heartbeat round, so a lost watchdog is noticed about 30 seconds after its last answer, and can still reach macOS power management to disarm. The app refuses to arm, and disarms, without one.
 
 **Grace**:
-The 20 seconds the app has to send a heartbeat before the watchdog disarms: after the watchdog relaunches it, or when the watchdog starts and finds the journal saying the app armed.
+The 20 seconds the app has to send a heartbeat before the watchdog disarms: after the watchdog relaunches it, or when the watchdog starts and finds the journal saying the app armed. After a relaunch, the watchdog relaunches once more if 10 seconds pass with no heartbeat, but the grace still ends 20 seconds after the first relaunch (ADR-0003).
 _Avoid_: hold-off (a watched agent's wait), timeout
 
 **Crash loop**:

@@ -135,7 +135,8 @@ struct WatchdogTests {
 
         expectDropped(&watchdog, pid: app, at: start + 26)
         #expect(watchdog.handle(.tick, at: start + 25 + Watchdog.killWait) == [.relaunch])
-        #expect(watchdog.nextDeadline == start + 27 + Watchdog.grace)
+        // The grace's first deadline is the relaunch retry (#76).
+        #expect(watchdog.nextDeadline == start + 27 + Watchdog.relaunchRetry)
     }
 
     @Test("any heartbeat from the tracked app, armed or not, moves the deadline")
@@ -264,10 +265,12 @@ struct WatchdogTests {
         return watchdog
     }
 
-    @Test("no heartbeat within 20 s of a relaunch disarms")
+    @Test("no heartbeat within 20 s of a relaunch disarms, after relaunching once more at 10 s")
     func graceExpiryDisarms() {
         var watchdog = relaunched(at: start + 4)
 
+        #expect(watchdog.nextDeadline == start + 4 + Watchdog.relaunchRetry)
+        #expect(watchdog.handle(.tick, at: start + 14) == [.relaunch])
         #expect(watchdog.nextDeadline == start + 4 + Watchdog.grace)
         #expect(watchdog.handle(.tick, at: start + 23) == [])
         #expect(watchdog.handle(.tick, at: start + 24) == [.disarm])
@@ -561,10 +564,10 @@ struct WatchdogTests {
 
         #expect(watchdog.handle(.tick, at: start + 25 + Watchdog.killWait) == [.relaunch])
         #expect(watchdog.appPID == nil)
-        #expect(watchdog.nextDeadline == start + 25 + Watchdog.killWait + Watchdog.grace)
+        #expect(watchdog.nextDeadline == start + 25 + Watchdog.killWait + Watchdog.relaunchRetry)
         // A cleared-journal exit seen after the relaunch changes nothing.
         #expect(watchdog.handle(.appExited(pid: app, journalFound: false), at: start + 27.5) == [])
-        #expect(watchdog.nextDeadline == start + 25 + Watchdog.killWait + Watchdog.grace)
+        #expect(watchdog.nextDeadline == start + 25 + Watchdog.killWait + Watchdog.relaunchRetry)
     }
 
     @Test("one crash followed by a late heartbeat from it spends exactly one relaunch")

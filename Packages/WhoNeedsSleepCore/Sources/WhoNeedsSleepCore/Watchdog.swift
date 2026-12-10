@@ -16,8 +16,14 @@ public struct Watchdog: Sendable {
     /// from a hang.
     public static let killWait: Uptime = 2
     /// How long a relaunched app, or an app the watchdog started without
-    /// hearing, gets to heartbeat before the watchdog disarms.
+    /// hearing, gets to heartbeat before the watchdog disarms. After a
+    /// relaunch it runs from the first relaunch, retry or not.
     public static let grace: Uptime = 20
+    /// How long after a relaunch, with no heartbeat, the relaunch is issued
+    /// once more, inside the same grace (#76). LaunchServices can hand back
+    /// the dying app instead of starting a new one. The start-up grace has no
+    /// relaunch behind it, so it has no retry.
+    public static let relaunchRetry: Uptime = 10
     /// How soon a failed disarm is tried again.
     public static let disarmRetry: Uptime = 1
     /// Relaunches allowed within `crashLoopWindow`. The next one due is a
@@ -77,9 +83,20 @@ public struct Watchdog: Sendable {
         /// not if it's cleared. With no exit seen, it's relaunched after the
         /// kill wait regardless.
         case killing(pid: Int32, since: Uptime)
-        /// Waiting for a heartbeat before disarming.
-        case grace(since: Uptime)
+        /// Waiting for a heartbeat before disarming, `since` the first
+        /// relaunch (or the watchdog's start).
+        case grace(since: Uptime, retry: GraceRetry)
         case retryingDisarm(since: Uptime)
+    }
+
+    /// Whether a grace has its relaunch retry still to come (#76).
+    private enum GraceRetry: Sendable {
+        /// After a relaunch, until the retry is issued or the app is heard.
+        case due
+        /// The retry was issued; the grace runs on to its end.
+        case spent
+        /// The start-up grace: nothing was relaunched, so nothing is retried.
+        case never
     }
 
     private var state = State.idle
@@ -100,7 +117,13 @@ public struct Watchdog: Sendable {
     /// read): the app may be armed without the watchdog having heard, so it
     /// gets the grace before the watchdog disarms.
     public init(journalFound: Bool, at now: Uptime) {
-        if journalFound { state = .grace(since: now) }
+        if journalFound { state = .grace(since: now, retry: .never) }
+    }
+
+    /// Whether the grace in progress has relaunched the app once more: so
+    /// the relaunch just issued from a tick is the retry, for the log.
+    public var relaunchRetried: Bool {
+        if case .grace(_, .spent) = state { true } else { false }
     }
 
     /// When a tick next has something to do; nil while there's nothing to
@@ -111,7 +134,8 @@ public struct Watchdog: Sendable {
         case .watching(let last), .heardDisarmed(let last): last + Self.missedHeartbeat
         case .checkingJournal(let since): since + Self.heartbeatInterval
         case .killing(_, let since): since + Self.killWait
-        case .grace(let since): since + Self.grace
+        case .grace(let since, .due): since + Self.relaunchRetry
+        case .grace(let since, _): since + Self.grace
         case .retryingDisarm(let since): since + Self.disarmRetry
         }
     }
@@ -196,6 +220,12 @@ public struct Watchdog: Sendable {
             // heartbeat may still come.
             exited = (pid, now)
             return relaunch(at: now)
+        case .grace(let since, .due) where now < since + Self.grace:
+            // Relaunched once more inside the same grace, which still ends
+            // 20 s after the first relaunch. Part of the same recovery, so
+            // it isn't counted toward the crash loop.
+            state = .grace(since: since, retry: .spent)
+            return [.relaunch]
         case .grace, .retryingDisarm:
             state = .idle
             return [.disarm]
@@ -216,7 +246,7 @@ public struct Watchdog: Sendable {
             return [.disarm]
         }
         relaunches.append(now)
-        state = .grace(since: now)
+        state = .grace(since: now, retry: .due)
         return [.relaunch]
     }
 }

@@ -25,7 +25,7 @@ Amended in #8 (2026-11-14), recording how it was built:
   - An app being killed for a hang also reads the journal when it exits. A cleared journal means no relaunch, whether the kill found the app gone or SIGKILL landed. Only a kill wait that ends without seeing the exit relaunches regardless (#48).
   - Known limitation (#48): a quit whose journal clear fails is read as a crash and relaunched, capped by the crash-loop rule. A temporary failure costs one relaunch, whose launch pass clears the journal. A lasting failure also stops the app writing the journal, so it can't arm.
 - **Relaunch** is `NSWorkspace.openApplication` on the bundle around the watchdog's executable, without activating it or opening a second instance. The relaunched app resumes through launch reconciliation (#9).
-- **Grace.** A relaunched app gets 20 s to heartbeat before the watchdog disarms. So does an app the watchdog didn't hear from when it started with a journal present (after a watchdog crash or at login).
+- **Grace.** A relaunched app gets 20 s to heartbeat before the watchdog disarms. So does an app the watchdog didn't hear from when it started with a journal present (after a watchdog crash or at login). Since #76, a relaunch with no heartbeat 10 s later is issued once more inside the same grace (below).
 - **Crash loop.** The watchdog allows at most 3 relaunches in any 5 minutes. When a 4th is due, it disarms instead.
   - It relaunches nothing more until the app heartbeats again on its own, for example because the user launched it.
   - The relaunches still count until they are 5 minutes old. So a crash inside the same window disarms again, and relaunching resumes only once both have happened.
@@ -48,7 +48,7 @@ Amended in #8 (2026-11-14), recording how it was built:
 Not yet checked on hardware:
 - the kill, hang and crash-loop paths with the real LaunchAgent (passed, below);
 - whether an ad-hoc rebuild needs the watchdog turning on or approving again (answered below: turning on again, and silently);
-- whether, after the 2 s kill wait, `createsNewApplicationInstance = false` can hand back the dying instance instead of launching a new one. The grace would then expire and disarm: fail closed, but it strands the agent.
+- whether, after the 2 s kill wait, `createsNewApplicationInstance = false` can hand back the dying instance instead of launching a new one. The grace would then expire and disarm: fail closed, but it strands the agent. (Handled by the relaunch retry since #76, pending its hand check: see the #76 amendment.)
 
 Fixed (2026-11-15) after the first hardware run (2026-11-14). The watchdog started, but the app never armed:
 - **The watchdog refused the real app.** It asked `Bundle` for the app's executable. Inside the app's `Contents/MacOS`, the watchdog's own `Bundle.main` is the app's bundle, and `Bundle(url:)` hands that back, naming the watchdog as the executable. The same wrong executable also gated the hang kill, so a hung app would have counted as exited instead of being killed. The watchdog now reads `CFBundleExecutable` from the bundle's Info.plist, for both, and hears from and kills no one if it's missing.
@@ -77,7 +77,7 @@ Once the item had been switched off and on in Login Items, the same run passed A
 - a crash loop disarmed with no 4th relaunch;
 - with the watchdog unregistered or unhealthy, the app refused to arm and showed why.
 
-That settles the first earlier open check (the kill, hang and crash-loop paths). The check on `createsNewApplicationInstance = false` handing back the dying instance still stands: the watchdog's own relaunches went six for six, but once a manual `open` straight after `kill -9` was swallowed.
+That settles the first earlier open check (the kill, hang and crash-loop paths). The check on `createsNewApplicationInstance = false` handing back the dying instance still stands: the watchdog's own relaunches went six for six, but once a manual `open` straight after `kill -9` was swallowed. (Handled by the relaunch retry since #76, pending its hand check.)
 
 Not yet checked on hardware:
 - whether unregistering and registering again from the app re-pins the rebuilt watchdog, as switching it off and on in Login Items did (confirmed, below, with one retry);
@@ -108,3 +108,23 @@ Amended in #70 (2026-12-05): **heartbeats wait for the lid guard's first open.**
 Amended in #73 (2026-12-05): **a heartbeat from another pid during the kill wait still takes over.** In the 2 s kill wait, a heartbeat from a pid other than the one being killed is heard, and that pid becomes the tracked app, so the killed app's exit is then ignored. There is no fourth drop case for it. While the single-instance lock works, only one copy of the app runs (ADR-0014), and the hung app holds the lock until it dies, so such a pid can only be a newcomer that started after the killed app died. Its heartbeat is its launch round's, and it runs its own launch pass once the watchdog replies. Handing it the watch is safe. A copy started after a lock error is the exception, as for the dropped heartbeats above. A drop case would answer that legitimate newcomer "can't disarm" and race the watchdog's own relaunch.
 
 Amended in #72 (2026-12-05): **the first open's watchdog wait shows as starting up.** The disarm that first opens the lid guard starts the wait itself, on the reading that opens it, so Policy never runs again on the watchdog's stale health. Until the round has the watchdog's health, the menu and `wns status` show starting up, as during the launch pass, not the lost connection that open just fixed, and no warning is notified. A busy watched agent arms when the round's reply arrives, at most the reply wait (5 s) later. With no reply by then, the watchdog's problem shows, as before. A connection lost after the first open is reopened without a wait (ADR-0007).
+
+Amended in #76 (2026-12-10): **a relaunch that brings no heartbeat is retried once, at mid-grace.** `openApplication` with `createsNewApplicationInstance = false` can hand back the dying instance instead of starting a new one. That can happen after the kill wait, where the exit wasn't seen, and after a crash too: the watchdog relaunches as soon as the kernel reports the exit, and LaunchServices learns of the death later. Nothing heartbeats, so the grace disarms, which fails closed but strands the busy agent.
+- **The retry.** In the grace that follows a relaunch, if no heartbeat has been heard 10 s after the relaunch, the watchdog relaunches once more. A heartbeat before then calls it off, and a heartbeat after it ends the grace as usual.
+- **The grace is unchanged.** It still ends 20 s after the *first* relaunch, and disarms then if no heartbeat came, retry or not. A tick that only arrives once the grace is over disarms without the retry.
+- **It isn't a new relaunch for the crash loop.** The retry is part of the same recovery, so it isn't counted toward the 3 relaunches in 5 minutes.
+- **The start-up grace has no retry.** There, the watchdog found a journal at start with no relaunch behind it, so there's nothing to repeat.
+- **Why it's safe with #73.** The retry opens the app the same way: without activating it and without asking for a new instance. A second `openApplication` of an app that's running does nothing. Asking for a new instance wouldn't help: a new copy exits while the dying one still holds the single-instance lock (ADR-0014). If a second copy did start anyway, that lock makes it exit.
+- **What LaunchServices answers is logged, not trusted.** The completion handler logs the pid it got back and whether that app has terminated, or the error. Nothing decides on it: inspecting it and feeding a "relaunch failed" event to the state machine was rejected, since it needs a new event and state, and it trusts exactly the part of LaunchServices that can't be observed. The retry logs its own line ("…relaunching it once more").
+- **The kill decisions are tested.** The runner's process lookup and SIGKILL sit behind an injected seam, so fakes cover them: a pid that isn't the app (gone, or reused) counts as exited without a kill, `ESRCH` counts as exited, and any other errno leaves the relaunch to the kill wait.
+
+Timings, all in uptime:
+- heartbeat: every 10 s;
+- missed heartbeat (a hang): 25 s;
+- kill wait: 2 s;
+- relaunch retry: 10 s after a relaunch with no heartbeat (#76);
+- grace: 20 s from the first relaunch, or from the watchdog's start with a journal;
+- disarm retry: every 1 s;
+- crash loop: a 4th relaunch due within 5 minutes.
+
+Still to check on hardware (the maintainer's, on both Macs, with the build that carries #76): about 20 recoveries with a busy watched agent armed, mixing `kill -9` on the app and `kill -STOP` (a hang the watchdog kills). Each should end healthy and armed. Then grep the watchdog log (`log show --last 1h --predicate 'subsystem == "dev.who-needs-sleep.watchdog"'`) for the retry line, to see whether LaunchServices ever handed back the dying instance. Record the result here.
