@@ -11,7 +11,8 @@ public struct SafetyReading: Sendable, Equatable {
     public var deskMode: Bool
     /// Whether the app is armed as the reading is taken.
     public var armed: Bool
-    /// Disarmed for a fail-closed reason (a warning), which doesn't end the
+    /// Disarmed for a fail-closed reason (a warning), or disarmed at all
+    /// while a safety latch couldn't be journaled, which doesn't end the
     /// lid-closed session.
     public var failClosed: Bool
     public var now: Date

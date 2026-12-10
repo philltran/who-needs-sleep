@@ -63,7 +63,7 @@ _Avoid_: grace period, timeout, debounce
 ### Sessions
 
 **Lid-closed session**:
-One continuous stretch during which the lid is closed while the app is armed, ending when the lid opens or the app disarms. Any fail-closed disarm (one whose disarm reason is a warning) with the lid still closed or unknown doesn't end it: the session's battery cap and hot-bag clocks keep running through the disarm, can fire and latch while it lasts, and carry on when the app arms again. The battery cap counts sleep; after a gap in readings, the hot-bag clock starts again only on a warm reading.
+One continuous stretch during which the lid is closed while the app is armed, ending when the lid opens or the app disarms. Any fail-closed disarm (one whose disarm reason is a warning, or any disarm while a safety latch couldn't be journaled) with the lid still closed or unknown doesn't end it: the session's battery cap and hot-bag clocks keep running through the disarm, can fire and latch while it lasts, and carry on when the app arms again. The battery cap counts sleep; after a gap in readings, the hot-bag clock starts again only on a warm reading.
 _Avoid_: session (unqualified), run
 
 **Lid-open summary**:

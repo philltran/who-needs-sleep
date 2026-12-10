@@ -59,7 +59,8 @@ public final class AgentArming {
     /// from arming after a relaunch with the lid closed.
     private var latchClearPending = false
     /// The latch that couldn't be journaled, retried at every reading while
-    /// it holds, so a relaunch in the same boot still finds it.
+    /// it holds, so a relaunch in the same boot still finds it. Until then,
+    /// a disarm counts as fail closed, so the lid-closed session is kept.
     private var latchWritePending: SafetyLatch?
     private var recorder: SessionRecorder
     private let sessionLog: any SessionLog
@@ -441,17 +442,27 @@ public final class AgentArming {
         return Policy.decide(snapshot)
     }
 
-    /// Reads the lid, power and thermal state, folds them into the clocks,
-    /// ends the latch on a reading with the lid open, and retries a latch
-    /// that couldn't be journaled.
+    /// Reads the lid, power and thermal state, retries a latch that couldn't
+    /// be journaled, folds them into the clocks, and ends the latch on a
+    /// reading with the lid open.
     private func safetyReading(at now: Date) -> SafetyReading {
         let lidClosed = sensors.lidClosed()
+        // First, so the reading that lands it already ends the session as
+        // usual.
+        if lidClosed != false, let pending = latchWritePending { journal(pending) }
         let power = sensors.power()
         // An unknown lid counts as closed; an unreadable display list isn't
         // desk mode.
         deskMode = lidClosed != false && power?.onAC == true && sensors.externalDisplayIsPresent() == true
+        // While the latch isn't on disk, a disarm keeps the session too, so
+        // its open-session journal still holds it: a relaunch in the same
+        // boot resumes it and the battery cap fires again at once (#74).
         let failClosed =
-            if case .disarmed(let reason) = controller.state { reason.isFailure || resumingSession } else { false }
+            if case .disarmed(let reason) = controller.state {
+                reason.isFailure || resumingSession || latchWritePending != nil
+            } else {
+                false
+            }
         let reading = SafetyReading(
             lidClosed: lidClosed, power: power, thermal: sensors.thermal(), deskMode: deskMode,
             armed: controller.state.isArmed, failClosed: failClosed, now: now)
@@ -459,11 +470,7 @@ public final class AgentArming {
         lastReading = reading
         heldOffLog += heldOff?.lid(closed: lidClosed) ?? []
         recordSession(reading)
-        if lidClosed == false {
-            endLatch()
-        } else if let pending = latchWritePending {
-            journal(pending)
-        }
+        if lidClosed == false { endLatch() }
         return reading
     }
 
