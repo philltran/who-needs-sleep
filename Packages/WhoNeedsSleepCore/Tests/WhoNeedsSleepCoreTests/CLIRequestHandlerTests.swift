@@ -233,7 +233,7 @@ struct CLIRequestHandlerTests {
             ).warnings == ["guard failure: the Mac slept at \(slept.clockTime) while armed (lid state unknown)"])
     }
 
-    @Test("wns arm and disarm through the real arming path: a busy agent still outranks the override")
+    @Test("wns arm and disarm through the real arming path: a busy agent outranks the override, and the disarm holds it off")
     func throughAgentArming() {
         let calls = CallLog()
         let arming = AgentArming(
@@ -261,8 +261,14 @@ struct CLIRequestHandlerTests {
             Issue.record("no status")
             return
         }
-        #expect(disarmed == AppStatus(armed: false, reason: "you disarmed"))
-        #expect(arming.update(with: working, at: Recorded.start + 2) == .disarmed(.userDisarmed))
+        #expect(
+            disarmed
+                == AppStatus(
+                    armed: false, reason: "you disarmed; holding off Claude Code until it's idle or the lid opens",
+                    heldOffAgents: [.init(name: "Claude Code", pid: 48962)]))
+        #expect(
+            arming.update(with: working, at: Recorded.start + 2)
+                == .disarmed(.userDisarmedHoldingOff(agents: ["Claude Code"])))
     }
 
     @Test("a Policy re-check, as status runs, disarms an override that has just ended, without touching the flag first")
@@ -332,7 +338,7 @@ final class ArmingCLIApp: CLIApp {
     func status() -> AppStatus {
         AppStatus(
             state: arming.controller.state, override: arming.activeOverride(at: now), lidClosed: nil,
-            starting: starting)
+            starting: starting, heldOff: arming.heldOffAgents)
     }
 
     func history() throws(JournalError) -> SessionHistory {

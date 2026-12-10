@@ -179,7 +179,8 @@ extension DisarmReason {
             .watchdogUnhealthy, .agentsUnreadable, .powerUnreadable, .thermalUnreadable, .safetySettingsUnreadable,
             .safetyLatchUnreadable:
             true
-        case .noBusyAgent, .overrideExpired, .userDisarmed, .quit, .recoveredAfterCrash, .safetyRule, .latched:
+        case .noBusyAgent, .overrideExpired, .userDisarmed, .userDisarmedHoldingOff, .quit, .recoveredAfterCrash,
+            .safetyRule, .latched:
             false
         }
     }

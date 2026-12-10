@@ -10,7 +10,8 @@ public struct PolicySnapshot: Sendable, Equatable {
     /// The manual override the user last chose, kept after it expires so
     /// the disarm reason says so.
     public var override: ManualOverride?
-    /// Set from the user's "Disarm" until the app next arms.
+    /// Set from the user's "Disarm" until the app next arms with nothing
+    /// held off.
     public var userDisarm: UserDisarm?
     /// Nil when the lid state can't be read, which counts as closed. The
     /// safety readings and settings have no defaults: arming past a rule must
@@ -66,13 +67,26 @@ public struct PolicySnapshot: Sendable, Equatable {
 
 /// Where the user's "Disarm" stands. Without it, the next reading would arm
 /// again for an agent that's still busy.
-public enum UserDisarm: Sendable, Equatable {
-    /// No reading since the disarm has shown every watched agent idle, so a
-    /// busy agent doesn't arm.
-    case suppressingAgents
-    /// A reading has shown no busy agent since, so the next busy stretch
-    /// arms; until then "you disarmed" stays the reason.
-    case agentsAllowed
+public struct UserDisarm: Sendable, Equatable {
+    /// The watched processes busy at the disarm that are still held off
+    /// (#80): none of them arms, but any other busy one does. Empty once
+    /// each has been released, when "you disarmed" stays the reason until
+    /// something arms.
+    public var heldOff: [BusyAgent]
+    /// The app has armed since the disarm, for another agent or an override,
+    /// so the session log records its next end as "no watched agent is busy"
+    /// (#80).
+    public var armedSince: Bool
+
+    public init(holdingOff heldOff: [BusyAgent], armedSince: Bool = false) {
+        self.heldOff = heldOff
+        self.armedSince = armedSince
+    }
+
+    /// Whether the disarm holds `agent` off.
+    public func holdsOff(_ agent: BusyAgent) -> Bool {
+        heldOff.contains { $0.isSameProcess(as: agent) }
+    }
 }
 
 /// What AgentDetector could see.
@@ -120,6 +134,12 @@ public enum DisarmReason: Sendable, Equatable, CustomStringConvertible {
     case overrideExpired(at: Date)
     /// The user chose "Disarm".
     case userDisarmed
+    /// The user chose "Disarm", which still holds off busy watched agents
+    /// (#80): `agents` has each held process's agent name, in held order,
+    /// and the reason names each agent once. `armedSince` says the app has
+    /// armed since the disarm, so the session log records the end as no busy
+    /// agent; the reason reads the same either way.
+    case userDisarmedHoldingOff(agents: [String], armedSince: Bool = false)
     /// Fail closed: agent activity couldn't be read.
     case agentsUnreadable
     /// The app's own keep-awake request couldn't be created, so it didn't arm.
@@ -157,6 +177,9 @@ public enum DisarmReason: Sendable, Equatable, CustomStringConvertible {
         case .noBusyAgent: "no watched agent is busy"
         case .overrideExpired(let end): "manual override ended at \(end.clockTime)"
         case .userDisarmed: "you disarmed"
+        case .userDisarmedHoldingOff(let agents, _):
+            "you disarmed; holding off \(agents.uniqued.spokenList) until \(agents.count == 1 ? "it's" : "they're")"
+                + " idle or the lid opens"
         case .agentsUnreadable: "can't read which agents are running"
         case .keepAwakeRequestFailed: "couldn't create the app's keep-awake request"
         case .lidGuardFailed: "couldn't set the lid-sleep flag"
@@ -199,17 +222,25 @@ public enum Policy {
         if let rule = firingRule(snapshot) { return .disarmed(lidMayBeClosed ? .latched(rule) : .safetyRule(rule)) }
         // A busy agent outranks the override, so hotspot failover still runs
         // for it; the override takes over with no gap when the agent finishes.
-        if case .read(let busy) = snapshot.agents, let first = busy.first, snapshot.userDisarm != .suppressingAgents {
+        // One the user's disarm holds off doesn't arm.
+        if case .read(let busy) = snapshot.agents,
+            let first = busy.first(where: { snapshot.userDisarm?.holdsOff($0) != true })
+        {
             return .armed(.agent(name: first.name, pid: first.pid))
         }
         if let override = snapshot.override, override.isActive(at: snapshot.now) {
             return .armed(.manualOverride(until: override.end))
         }
-        guard case .read = snapshot.agents else { return .disarmed(.agentsUnreadable) }
+        guard case .read(let busy) = snapshot.agents else { return .disarmed(.agentsUnreadable) }
         // A manual disarm ends the override, so one that's here was chosen
         // after it and is the newer reason.
         if let end = snapshot.override?.end { return .disarmed(.overrideExpired(at: end)) }
-        if snapshot.userDisarm != nil { return .disarmed(.userDisarmed) }
+        if let userDisarm = snapshot.userDisarm {
+            // The held processes still busy.
+            let held = busy.filter(userDisarm.holdsOff).map(\.name)
+            return .disarmed(
+                held.isEmpty ? .userDisarmed : .userDisarmedHoldingOff(agents: held, armedSince: userDisarm.armedSince))
+        }
         return .disarmed(.noBusyAgent)
     }
 
@@ -255,6 +286,20 @@ public enum Policy {
             return .batteryCap(.seconds(settings.batteryCap))
         }
         return nil
+    }
+}
+
+extension [String] {
+    /// Each once, in order.
+    var uniqued: [String] {
+        var seen: Set<String> = []
+        return filter { seen.insert($0).inserted }
+    }
+
+    /// "A", "A and B" or "A, B and C".
+    var spokenList: String {
+        guard let last, count > 1 else { return first ?? "" }
+        return dropLast().joined(separator: ", ") + " and " + last
     }
 }
 

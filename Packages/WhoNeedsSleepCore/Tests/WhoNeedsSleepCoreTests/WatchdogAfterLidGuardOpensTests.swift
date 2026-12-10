@@ -118,7 +118,7 @@ struct WatchdogAfterLidGuardOpensTests {
 
         #expect(arming.update(with: nil, at: start + 5) == .disarmed(.agentsUnreadable))
         #expect(arming.update(with: working, at: start + 6) == claudeCode)
-        #expect(arming.disarmManually(at: start + 6) == .disarmed(.userDisarmed))
+        #expect(arming.disarmManually(at: start + 6) == .disarmed(.userDisarmedHoldingOff(agents: ["Claude Code"])))
         #expect(arming.startOverride(for: nil, at: start + 8) == .armed(.manualOverride(until: nil)))
         #expect(arming.watchdogHealthChanged(.unhealthy(.notResponding), at: start + 10) == notResponding)
     }

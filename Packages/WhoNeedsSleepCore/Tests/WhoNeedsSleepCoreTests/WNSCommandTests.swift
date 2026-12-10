@@ -31,7 +31,7 @@ struct WNSCommandTests {
             Set(printed.keys)
                 == [
                     "armed", "reason", "agent", "override", "endsAt", "lid", "deskMode", "battery", "thermal",
-                    "network", "flagCleared", "warnings", "indicator",
+                    "network", "flagCleared", "warnings", "indicator", "heldOffAgents",
                 ])
         #expect(printed["armed"] as? Bool == false)
         #expect(printed["deskMode"] as? Bool == false)
@@ -42,6 +42,60 @@ struct WNSCommandTests {
             #expect(printed[key] is NSNull, "\(key)")
         }
         #expect(printed["warnings"] as? [String] == [])
+        #expect(printed["heldOffAgents"] as? [Any] != nil)
+        #expect((printed["heldOffAgents"] as? [Any])?.isEmpty == true)
+    }
+
+    @Test("status --json lists the processes a disarm holds off, by name and pid")
+    func statusJSONHeldOffAgents() throws {
+        let status = AppStatus(
+            state: .disarmed(.userDisarmedHoldingOff(agents: ["Claude Code", "Claude Code"])), override: nil,
+            lidClosed: false,
+            heldOff: [
+                BusyAgent(name: "Claude Code", pid: 48962), BusyAgent(name: "Claude Code", pid: 50000),
+            ])
+        let app = FakeApp(replying: .status(status))
+
+        let printed = try json(WNSCommandLine.run(["status", "--json"], endpoint: app).output)
+
+        #expect(
+            printed["heldOffAgents"] as? [[String: AnyHashable]] == [
+                ["name": "Claude Code", "pid": 48962], ["name": "Claude Code", "pid": 50000],
+            ])
+        #expect(printed["reason"] as? String == "you disarmed; holding off Claude Code until they're idle or the lid opens")
+    }
+
+    @Test("status mentions the held-off processes for a person, even while armed for another")
+    func statusHumanHeldOff() {
+        let status = AppStatus(
+            state: .armed(.agent(name: "Codex", pid: 81000)), override: nil, lidClosed: false,
+            heldOff: [BusyAgent(name: "Claude Code", pid: 48962)])
+
+        #expect(
+            WNSCommandLine.run(["status"], endpoint: FakeApp(replying: .status(status))).output == """
+                Armed: closing the lid won't sleep the Mac.
+                Reason: agent-armed: Codex (81000)
+                Ends: when Codex is no longer busy
+                Holding off: Claude Code (48962), until it's idle or the lid opens
+                Lid: open
+                Battery: unknown
+                Thermal: unknown
+                Network: unknown
+
+                """)
+    }
+
+    @Test("a status from an app that sends no held-off key reads as nothing held off")
+    func statusWithoutHeldOffKey() throws {
+        let encoded = try JSONEncoder().encode(disarmed)
+        var object = try #require(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        object["heldOffAgents"] = nil
+        let data = try JSONSerialization.data(withJSONObject: object)
+
+        let decoded = try JSONDecoder().decode(AppStatus.self, from: data)
+
+        #expect(decoded.heldOffAgents == [])
+        #expect(decoded == disarmed)
     }
 
     @Test("status --json prints the agent, the override behind it, its end and the lid")
@@ -146,7 +200,7 @@ struct WNSCommandTests {
 
         let printed = try json(WNSCommandLine.run(["status", "--json"], endpoint: app).output)
 
-        #expect(printed.count == 13)
+        #expect(printed.count == 14)
         #expect(printed["battery"] as? [String: AnyHashable] == ["percent": 64, "onAC": false])
         #expect(printed["thermal"] as? String == "fair")
         #expect(printed["network"] is NSNull)

@@ -97,6 +97,13 @@ public struct SessionDisarm: Sendable, Equatable, Codable {
         switch reason {
         case .safetyRule(let rule), .latched(let rule):
             self.init(reason: rule.description, rule: rule, at: at, sleptAt: sleptAt)
+        // Which agents are held off, and until when, is the present state,
+        // stale in the history and the lid-open summary (#80). Once the app
+        // has armed since the disarm, it was the agent finishing that ended
+        // the session, not the user.
+        case .userDisarmedHoldingOff(_, let armedSince):
+            let reason: DisarmReason = armedSince ? .noBusyAgent : .userDisarmed
+            self.init(reason: reason.description, rule: nil, at: at, sleptAt: sleptAt)
         case .noBusyAgent, .overrideExpired, .userDisarmed, .agentsUnreadable, .keepAwakeRequestFailed,
             .lidGuardFailed, .journalUnwritable, .guardCannotConfirm, .watchdogUnhealthy, .quit,
             .recoveredAfterCrash, .powerUnreadable, .thermalUnreadable, .safetySettingsUnreadable,

@@ -147,6 +147,12 @@ struct StatusMenu: View {
                 model.disarm()
             }
         }
+        // Only while the disarm holds off a busy agent (#80).
+        if !model.heldOffAgents.isEmpty {
+            Button("Allow Agents Again") {
+                model.allowAgentsAgain()
+            }
+        }
         Divider()
         Button("History…") {
             openWindow(id: HistoryView.windowID)

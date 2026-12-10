@@ -34,10 +34,22 @@ public final class AgentArming {
     /// How many sessions the session log has taken since launch, recorded
     /// again or not, so the History window can re-read it when one is.
     public private(set) var sessionsRecorded = 0
+    /// The busy watched processes the user's disarm still holds off (#80).
+    public var heldOffAgents: [BusyAgent] {
+        heldOff?.held ?? []
+    }
     private var detector: AgentDetector
     private var agents = AgentActivity.read([])
     private var watchdog: WatchdogHealth
-    private var userDisarm: UserDisarm?
+    /// Whether a snapshot has been read since launch, so `agents` is a real
+    /// reading.
+    private var agentsRead = false
+    /// The user's last disarm and the processes it holds off (#80). Once the
+    /// app has armed since with nothing held off, Policy no longer sees it.
+    private var heldOff: HeldOffAgents?
+    /// The disarm and releases of held-off agents since the last
+    /// `takeHeldOffLog()`.
+    private var heldOffLog: [HeldOffEvent] = []
     private let bootTime: any BootTime
     private let sensors: any SafetySensors
     private var clocks = SafetyClocks()
@@ -183,7 +195,7 @@ public final class AgentArming {
         // An override chosen in this boot that hasn't ended is a valid arming
         // reason, even one that was hidden behind a busy agent. A choice the
         // user made while launch waited for the watchdog is newer.
-        if userDisarm == nil {
+        if heldOff == nil {
             override = activeOverride(at: now) ?? stale.unexpiredOverride(at: now, bootedAt: bootedAt)
         }
         let decision = decide(snapshot, at: now)
@@ -214,9 +226,9 @@ public final class AgentArming {
     }
 
     /// The user's "Keep awake manually" for `duration`, or until they turn it
-    /// off when nil. It replaces any earlier override, counting from now. A
-    /// manual disarm's hold on a still-busy agent stays, so the override is
-    /// the arming reason until that busy stretch ends.
+    /// off when nil. It replaces any earlier override, counting from now. The
+    /// processes a manual disarm holds off stay held off, so the override is
+    /// the arming reason while only they are busy.
     @discardableResult
     public func startOverride(for duration: TimeInterval?, at now: Date) -> Decision {
         override = .starting(at: now, for: duration)
@@ -225,14 +237,34 @@ public final class AgentArming {
     }
 
     /// The user's "Disarm": disarms now whatever the reason, ends the
-    /// override, and keeps a still-busy agent from arming until a reading
-    /// shows no busy agent.
+    /// override, and holds off the watched processes busy at the last
+    /// reading (#80). With no agent activity read since launch, or the last
+    /// reading unreadable, the next reading that can read it says which.
     @discardableResult
     public func disarmManually(at now: Date) -> Decision {
         override = nil
-        userDisarm = .suppressingAgents
+        let busy: [BusyAgent]? = if agentsRead, case .read(let busy) = agents { busy } else { nil }
+        let held = HeldOffAgents(holdingOff: busy)
+        heldOffLog.append(held.disarmEvent)
+        heldOff = held
         guard !deferring else { return controller.state }
         return apply(policyDecision(at: now), at: now)
+    }
+
+    /// The user's "Allow Agents Again": releases every process the disarm
+    /// holds off, so a busy one arms at once.
+    @discardableResult
+    public func allowAgentsAgain(at now: Date) -> Decision {
+        heldOffLog += heldOff?.releaseAll(because: .allowedAgain) ?? []
+        guard !deferring else { return controller.state }
+        return apply(policyDecision(at: now), at: now)
+    }
+
+    /// The held-off agents' log since the last call: the disarm with the
+    /// processes it holds off, and each release with its cause.
+    public func takeHeldOffLog() -> [HeldOffEvent] {
+        defer { heldOffLog = [] }
+        return heldOffLog
     }
 
     /// The override, while it still arms.
@@ -361,13 +393,13 @@ public final class AgentArming {
     }
 
     /// Once armed, the user's disarm has been overtaken, unless it still
-    /// holds off a busy agent behind the override, and an expired override is
-    /// no longer the latest disarm reason.
+    /// holds off a busy agent, and an expired override is no longer the latest
+    /// disarm reason.
     private func settle(at now: Date) {
         // The session log says when the app disarmed, and why.
         _ = perform(recorder.observe(controller.state, at: now))
         guard case .armed = controller.state else { return }
-        if userDisarm != .suppressingAgents { userDisarm = nil }
+        heldOff?.armedSince = true
         if activeOverride(at: now) == nil { override = nil }
     }
 
@@ -377,8 +409,10 @@ public final class AgentArming {
             snapshot.map {
                 detector.otherKeepAwakeRequests(in: $0, excluding: ownPID)
             } ?? []
-        // The busy stretch the user disarmed in has ended.
-        if userDisarm == .suppressingAgents, agents == .read([]) { userDisarm = .agentsAllowed }
+        if let snapshot, case .read(let busy) = agents {
+            agentsRead = true
+            heldOffLog += heldOff?.read(busy: busy, processes: snapshot.processes) ?? []
+        }
         return policyDecision(at: now)
     }
 
@@ -392,8 +426,8 @@ public final class AgentArming {
     private func policyDecision(on reading: SafetyReading, at now: Date) -> Decision {
         var snapshot = PolicySnapshot(
             agents: agents, guardHealth: controller.health, watchdog: watchdog, override: override,
-            userDisarm: userDisarm, lidClosed: reading.lidClosed, power: reading.power, thermal: reading.thermal,
-            settings: sensors.settings(), capClockStart: clocks.capClockStart,
+            userDisarm: heldOff?.userDisarm, lidClosed: reading.lidClosed, power: reading.power,
+            thermal: reading.thermal, settings: sensors.settings(), capClockStart: clocks.capClockStart,
             thermalSeriousSince: clocks.thermalSeriousSince, warmSince: clocks.warmSince, latch: latch,
             deskMode: deskMode, now: now)
         // Decided apart from the reason shown, so a rule that fires behind a
@@ -423,6 +457,7 @@ public final class AgentArming {
             armed: controller.state.isArmed, failClosed: failClosed, now: now)
         clocks.fold(reading)
         lastReading = reading
+        heldOffLog += heldOff?.lid(closed: lidClosed) ?? []
         recordSession(reading)
         if lidClosed == false {
             endLatch()

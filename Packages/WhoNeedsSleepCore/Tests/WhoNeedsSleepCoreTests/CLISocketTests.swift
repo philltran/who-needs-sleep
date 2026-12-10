@@ -281,7 +281,7 @@ struct CLISocketTests {
         #expect(
             reply
                 == "{\"status\":{\"agent\":null,\"armed\":false,\"battery\":null,\"deskMode\":false,\"endsAt\":null,\"flagCleared\":false,"
-                + "\"indicator\":\"warningMayNotSleep\",\"lid\":\"open\",\"network\":null,\"override\":{\"until\":\"2025-11-15T16:00:00Z\"},"
+                + "\"heldOffAgents\":[],\"indicator\":\"warningMayNotSleep\",\"lid\":\"open\",\"network\":null,\"override\":{\"until\":\"2025-11-15T16:00:00Z\"},"
                 + "\"reason\":\"you disarmed\",\"thermal\":null,\"warnings\":[]}}\n")
     }
 

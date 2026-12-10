@@ -155,7 +155,7 @@ struct LaunchWaitTests {
         #expect(arming.disarmManually(at: start) == initial)
         #expect(calls.entries == [])
 
-        #expect(arming.launch(with: working, watchdog: .healthy, at: start + 3) == .disarmed(.userDisarmed))
+        #expect(arming.launch(with: working, watchdog: .healthy, at: start + 3) == .disarmed(.userDisarmedHoldingOff(agents: ["Claude Code"])))
         #expect(!calls.entries.contains("arm"))
         #expect(journal.entry == nil)
         #expect(arming.override == nil)
@@ -199,7 +199,7 @@ struct LaunchWaitTests {
         #expect(calls.entries == [])
         // So a disarm in the wait still holds the busy agent off at launch.
         arming.disarmManually(at: start + 2)
-        #expect(arming.launch(with: working, watchdog: .healthy, at: start + 3) == .disarmed(.userDisarmed))
+        #expect(arming.launch(with: working, watchdog: .healthy, at: start + 3) == .disarmed(.userDisarmedHoldingOff(agents: ["Claude Code"])))
     }
 
     @Test("a reading before the launch pass still sets the latch for a battery-cap rule seen firing with the lid closed")

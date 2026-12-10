@@ -33,6 +33,8 @@ final class AppModel {
     private(set) var turningWatchdogOn = false
     /// The other processes keeping the Mac awake, at the last snapshot.
     private(set) var alsoKeepingAwake: [KeepAwakeHolder] = []
+    /// The busy watched processes the user's disarm holds off (#80).
+    private(set) var heldOffAgents: [BusyAgent] = []
     /// How many sessions the session log has taken since launch; the
     /// History window reads the log again when it changes.
     private(set) var sessionsRecorded = 0
@@ -255,8 +257,15 @@ final class AppModel {
     /// The user's "Disarm".
     func disarm() {
         guard let arming else { return }
-        Self.logger.notice("disarm chosen")
         arming.disarmManually(at: Date())
+        publish()
+    }
+
+    /// The user's "Allow Agents Again": releases every process the disarm
+    /// holds off.
+    func allowAgentsAgain() {
+        guard let arming else { return }
+        arming.allowAgentsAgain(at: Date())
         publish()
     }
 
@@ -486,6 +495,10 @@ final class AppModel {
         deskMode = arming.deskMode
         if arming.awaitingWatchdog != awaitingWatchdog { awaitingWatchdog = arming.awaitingWatchdog }
         if arming.alsoKeepingAwake != alsoKeepingAwake { alsoKeepingAwake = arming.alsoKeepingAwake }
+        if arming.heldOffAgents != heldOffAgents { heldOffAgents = arming.heldOffAgents }
+        for event in arming.takeHeldOffLog() {
+            Self.logger.notice("\(event.description, privacy: .public)")
+        }
         if arming.sessionsRecorded != sessionsRecorded { sessionsRecorded = arming.sessionsRecorded }
         if let summary = arming.takeLidOpenSummary() {
             Self.logger.notice("lid-open summary: \(summary.menuLine, privacy: .public)")
@@ -612,6 +625,6 @@ extension AppModel: CLIApp {
             state: state, override: override, lidClosed: ClamshellFlagLidGuard.readLidClosed(), deskMode: deskMode,
             power: arming?.lastReading?.power, thermal: arming?.lastReading?.thermal, disarmFailed: disarmFailed,
             guardFailure: guardFailure, displayStayedOn: displayStayedOn,
-            watchedAgentsUnreadable: watchedAgentsUnreadable, starting: showsStartingUp)
+            watchedAgentsUnreadable: watchedAgentsUnreadable, starting: showsStartingUp, heldOff: heldOffAgents)
     }
 }

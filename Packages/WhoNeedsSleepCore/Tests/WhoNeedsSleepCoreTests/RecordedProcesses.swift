@@ -149,3 +149,11 @@ enum Recorded {
         "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
         ["-c", "features.code_mode_host=true", "app-server", "--analytics-default-enabled"])
 }
+
+extension BusyAgent {
+    /// A busy agent started when the recorded processes were, for tests
+    /// where the start time doesn't matter.
+    init(name: String, pid: Int32) {
+        self.init(name: name, pid: pid, startTime: Recorded.start.addingTimeInterval(-3600))
+    }
+}

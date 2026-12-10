@@ -25,8 +25,12 @@ Armed because the user chose to be, for a chosen duration that always ends on it
 _Avoid_: manual mode, force on
 
 **Manual disarm**:
-The user choosing "Disarm": the app disarms whatever the arming reason, ends any manual override, and doesn't arm for a watched agent until a reading shows none busy. A manual override chosen meanwhile still arms (ADR-0010). A disarm chosen while the app is starting up takes effect once the app has started (at the launch pass, or at the watchdog's reply after the lid guard first opens), over a journaled override.
+The user choosing "Disarm": the app disarms whatever the arming reason, ends any manual override, and holds off the watched agent processes busy at that moment, so they can't arm it until released; any other one that gets busy arms. A manual override chosen meanwhile still arms (ADR-0010). A disarm chosen while the app is starting up takes effect once the app has started (at the launch pass, or at the watchdog's reply after the lid guard first opens), over a journaled override.
 _Avoid_: pause, turn off
+
+**Held-off agent**:
+A watched agent process, told apart by its pid and start time, that was busy when the user disarmed and so can't arm the app. It's released once a reading shows it no longer busy or no longer running, and every one is released when a reading shows the lid open after one showed it closed or unknown, or when the user chooses "Allow Agents Again". Neither the lid closing nor time releases it. It's kept in memory only (ADR-0010).
+_Avoid_: suppressed agent; "hold-off" (a watched agent's wait before it stops counting as busy)
 
 **Disarm reason**:
 Why the app last stopped being armed (agent finished, override expired, a safety rule fired, user disarmed, lid opened, recovery after a crash).

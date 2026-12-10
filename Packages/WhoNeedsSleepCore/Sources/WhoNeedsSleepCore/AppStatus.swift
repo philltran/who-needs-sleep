@@ -37,6 +37,9 @@ public struct AppStatus: Sendable, Equatable, Codable {
     public var warnings: [String]
     /// The menu-bar icon's look, from the same inputs (ADR-0012).
     public var indicator: MenuBarIndicator.Look
+    /// The busy watched processes the user's disarm holds off (#80); empty
+    /// when nothing is held off.
+    public var heldOffAgents: [Agent]
 
     public struct Agent: Sendable, Equatable, Codable {
         public var name: String
@@ -88,7 +91,8 @@ public struct AppStatus: Sendable, Equatable, Codable {
     public init(
         armed: Bool, reason: String, agent: Agent? = nil, override: Override? = nil, endsAt: Date? = nil,
         lid: Lid? = nil, deskMode: Bool = false, battery: Battery? = nil, thermal: ThermalLevel? = nil,
-        flagCleared: Bool? = nil, warnings: [String] = [], indicator: MenuBarIndicator.Look? = nil
+        flagCleared: Bool? = nil, warnings: [String] = [], indicator: MenuBarIndicator.Look? = nil,
+        heldOffAgents: [Agent] = []
     ) {
         let cleared = flagCleared ?? !armed
         self.armed = armed
@@ -102,13 +106,14 @@ public struct AppStatus: Sendable, Equatable, Codable {
         self.thermal = thermal
         self.flagCleared = cleared
         self.warnings = warnings
+        self.heldOffAgents = heldOffAgents
         self.indicator =
             indicator ?? (armed ? (agent == nil ? .manualOverride : .agentArmed) : (cleared ? .disarmed : .warningMayNotSleep))
     }
 
     private enum CodingKeys: String, CodingKey {
         case armed, reason, agent, override, endsAt, lid, deskMode, battery, thermal, network, flagCleared, warnings,
-            indicator
+            indicator, heldOffAgents
     }
 
     public init(from decoder: any Decoder) throws {
@@ -125,6 +130,8 @@ public struct AppStatus: Sendable, Equatable, Codable {
         flagCleared = try container.decode(Bool.self, forKey: .flagCleared)
         warnings = try container.decode([String].self, forKey: .warnings)
         indicator = try container.decode(MenuBarIndicator.Look.self, forKey: .indicator)
+        // An app from before #80 sends none.
+        heldOffAgents = try container.decodeIfPresent([Agent].self, forKey: .heldOffAgents) ?? []
     }
 
     /// Writes nulls rather than leaving keys out, so the shape never changes.
@@ -144,6 +151,7 @@ public struct AppStatus: Sendable, Equatable, Codable {
         try container.encode(flagCleared, forKey: .flagCleared)
         try container.encode(warnings, forKey: .warnings)
         try container.encode(indicator, forKey: .indicator)
+        try container.encode(heldOffAgents, forKey: .heldOffAgents)
     }
 }
 
@@ -158,12 +166,13 @@ extension AppStatus {
     /// nothing has been decided yet (#66). The app passes it for the
     /// watchdog wait after the lid guard's first open too, when the reason
     /// is the lost connection that open just fixed (#72). The other flags
-    /// are the menu's warnings.
+    /// are the menu's warnings. `heldOff` is what the user's disarm holds
+    /// off (#80).
     public init(
         state: Decision, override: ManualOverride?, lidClosed: Bool?, deskMode: Bool = false,
         power: PowerReading? = nil, thermal: ThermalLevel? = nil, disarmFailed: Bool = false,
         guardFailure: GuardFailure? = nil, displayStayedOn: Bool = false, watchedAgentsUnreadable: Bool = false,
-        starting: Bool = false
+        starting: Bool = false, heldOff: [BusyAgent] = []
     ) {
         let warnings =
             (starting ? [Self.startingWarning] : [])
@@ -173,6 +182,7 @@ extension AppStatus {
         let lid = lidClosed.map { $0 ? Lid.closed : .open }
         let pending = override.map { Override(until: $0.end) }
         let battery = power.map { Battery(percent: $0.batteryPercent, onAC: $0.onAC) }
+        let held = heldOff.map { Agent(name: $0.name, pid: $0.pid) }
         let flagCleared = Self.flagCleared(state: state, disarmFailed: disarmFailed, starting: starting)
         let indicator = MenuBarIndicator(
             state: state, disarmFailed: disarmFailed, guardFailure: guardFailure, displayStayedOn: displayStayedOn,
@@ -183,17 +193,17 @@ extension AppStatus {
             self.init(
                 armed: true, reason: state.description, agent: Agent(name: name, pid: pid), override: pending, lid: lid,
                 deskMode: deskMode, battery: battery, thermal: thermal, flagCleared: flagCleared, warnings: warnings,
-                indicator: indicator)
+                indicator: indicator, heldOffAgents: held)
         case .armed(.manualOverride(let end)):
             self.init(
                 armed: true, reason: state.description, override: pending, endsAt: end, lid: lid,
                 deskMode: deskMode, battery: battery, thermal: thermal, flagCleared: flagCleared, warnings: warnings,
-                indicator: indicator)
+                indicator: indicator, heldOffAgents: held)
         case .disarmed(let reason):
             self.init(
                 armed: false, reason: starting ? Self.startingReason : reason.description, override: pending,
                 lid: lid, deskMode: deskMode, battery: battery, thermal: thermal, flagCleared: flagCleared,
-                warnings: warnings, indicator: indicator)
+                warnings: warnings, indicator: indicator, heldOffAgents: held)
         }
     }
 
@@ -225,6 +235,11 @@ extension AppStatus {
             case .starting: lines.append("Lid-sleep flag: not confirmed cleared yet (starting up)")
             case .retrying: lines.append("Lid-sleep flag: may still be set (retrying)")
             }
+        }
+        if !heldOffAgents.isEmpty {
+            let held = heldOffAgents.map { "\($0.name) (\($0.pid))" }.joined(separator: ", ")
+            let pronoun = heldOffAgents.count == 1 ? "it's" : "they're"
+            lines.append("Holding off: \(held), until \(pronoun) idle or the lid opens")
         }
         lines.append("Lid: \(lid?.rawValue ?? "unknown")")
         // Desk mode keeps the Mac awake whatever the app does (#52).

@@ -120,28 +120,29 @@ struct ManualOverrideArmingTests {
         #expect(arming.update(with: idle, at: Recorded.start + 300) == .disarmed(.noBusyAgent))
     }
 
-    @Test("disarming while an agent is busy stays disarmed until a reading shows no busy agent, then the next busy stretch arms")
+    @Test("disarming while an agent is busy holds it off until a reading shows it idle, then its next busy stretch arms")
     func manualDisarmSuppressesTheBusyStretch() {
         let arming = agentArming()
         arming.update(with: working, at: Recorded.start)
+        let holdingOff = Decision.disarmed(.userDisarmedHoldingOff(agents: ["Claude Code"]))
 
-        #expect(arming.disarmManually(at: Recorded.start + 1) == .disarmed(.userDisarmed))
-        #expect(arming.update(with: working, at: Recorded.start + 3) == .disarmed(.userDisarmed))
+        #expect(arming.disarmManually(at: Recorded.start + 1) == holdingOff)
+        #expect(arming.update(with: working, at: Recorded.start + 3) == holdingOff)
         // Inside the hold-off the agent still counts as busy.
-        #expect(arming.update(with: idle, at: Recorded.start + 60) == .disarmed(.userDisarmed))
+        #expect(arming.update(with: idle, at: Recorded.start + 60) == holdingOff)
         #expect(arming.update(with: idle, at: Recorded.start + 200) == .disarmed(.userDisarmed))
         #expect(arming.update(with: working, at: Recorded.start + 300) == .armed(claudeCode))
         #expect(calls.entries == ["write journal", "acquire", "arm", "disarm", "release", "clear journal", "write journal", "acquire", "arm"])
     }
 
-    @Test("a reading that can't be read doesn't end the suppression")
+    @Test("a reading that can't be read doesn't release a held-off agent")
     func unreadableReadingKeepsSuppression() {
         let arming = agentArming()
         arming.update(with: working, at: Recorded.start)
         arming.disarmManually(at: Recorded.start + 1)
 
         #expect(arming.update(with: nil, at: Recorded.start + 3) == .disarmed(.agentsUnreadable))
-        #expect(arming.update(with: working, at: Recorded.start + 5) == .disarmed(.userDisarmed))
+        #expect(arming.update(with: working, at: Recorded.start + 5) == .disarmed(.userDisarmedHoldingOff(agents: ["Claude Code"])))
     }
 
     @Test("an override chosen after a manual disarm arms for the override while the busy stretch lasts, then a busy agent outranks it again")
@@ -153,7 +154,7 @@ struct ManualOverrideArmingTests {
 
         #expect(arming.startOverride(for: 3600, at: Recorded.start + 2) == .armed(override))
         #expect(arming.update(with: working, at: Recorded.start + 4) == .armed(override))
-        // The first reading with no busy agent ends the suppression.
+        // The first reading with the held agent idle releases it.
         #expect(arming.update(with: idle, at: Recorded.start + 200) == .armed(override))
         #expect(arming.update(with: working, at: Recorded.start + 300) == .armed(claudeCode))
         #expect(arming.update(with: idle, at: Recorded.start + 500) == .armed(override))

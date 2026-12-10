@@ -41,7 +41,7 @@ struct ManualOverridePolicyTests {
         let decision = Policy.decide(
             PolicySnapshot(
                 agents: .read([claudeCode]), watchdog: .healthy, override: ManualOverride(until: at(14, 32)),
-                userDisarm: .suppressingAgents, now: at(13, 0)))
+                userDisarm: UserDisarm(holdingOff: [claudeCode]), now: at(13, 0)))
 
         #expect(decision == .armed(.manualOverride(until: at(14, 32))))
     }
@@ -51,7 +51,7 @@ struct ManualOverridePolicyTests {
         let decision = Policy.decide(
             PolicySnapshot(
                 agents: .read([claudeCode]), watchdog: .healthy, override: ManualOverride(until: at(14, 32)),
-                userDisarm: .suppressingAgents, now: at(15, 0)))
+                userDisarm: UserDisarm(holdingOff: [claudeCode]), now: at(15, 0)))
 
         #expect(decision == .disarmed(.overrideExpired(at: at(14, 32))))
     }
@@ -145,19 +145,18 @@ struct ManualOverridePolicyTests {
         #expect(decision == .disarmed(.watchdogUnhealthy(problem)))
     }
 
-    @Test("a manual disarm keeps an agent that's still busy from arming")
+    @Test("a manual disarm keeps an agent it holds off from arming while it's still busy")
     func manualDisarmSuppressesBusyAgent() {
         let decision = Policy.decide(
-            PolicySnapshot(agents: .read([claudeCode]), watchdog: .healthy, userDisarm: .suppressingAgents, now: at(13, 0)))
+            PolicySnapshot(agents: .read([claudeCode]), watchdog: .healthy, userDisarm: UserDisarm(holdingOff: [claudeCode]), now: at(13, 0)))
 
-        #expect(decision == .disarmed(.userDisarmed))
-        #expect(decision.description == "disarmed: you disarmed")
+        #expect(decision == .disarmed(.userDisarmedHoldingOff(agents: ["Claude Code"])))
     }
 
-    @Test("once a reading has shown no busy agent, the manual disarm stays the reason until an agent is busy again")
+    @Test("once nothing is held off, the manual disarm stays the reason until an agent is busy again")
     func manualDisarmEndsWithTheBusyStretch() {
         func decide(_ agents: AgentActivity) -> Decision {
-            Policy.decide(PolicySnapshot(agents: agents, watchdog: .healthy, userDisarm: .agentsAllowed, now: at(13, 0)))
+            Policy.decide(PolicySnapshot(agents: agents, watchdog: .healthy, userDisarm: UserDisarm(holdingOff: []), now: at(13, 0)))
         }
 
         #expect(decide(.read([])) == .disarmed(.userDisarmed))
@@ -167,7 +166,7 @@ struct ManualOverridePolicyTests {
     @Test("agent activity that can't be read is the disarm reason after a manual disarm (fail closed)")
     func unreadableAgentsOutrankManualDisarm() {
         let decision = Policy.decide(
-            PolicySnapshot(agents: .unreadable, watchdog: .healthy, userDisarm: .agentsAllowed, now: at(13, 0)))
+            PolicySnapshot(agents: .unreadable, watchdog: .healthy, userDisarm: UserDisarm(holdingOff: []), now: at(13, 0)))
 
         #expect(decision == .disarmed(.agentsUnreadable))
     }
@@ -176,7 +175,7 @@ struct ManualOverridePolicyTests {
     func safetyRulesOutrankManualDisarm() {
         let decision = Policy.decide(
             PolicySnapshot(
-                agents: .read([]), watchdog: .unhealthy(.notResponding), userDisarm: .suppressingAgents, now: at(13, 0)))
+                agents: .read([]), watchdog: .unhealthy(.notResponding), userDisarm: UserDisarm(holdingOff: [claudeCode]), now: at(13, 0)))
 
         #expect(decision == .disarmed(.watchdogUnhealthy(.notResponding)))
     }

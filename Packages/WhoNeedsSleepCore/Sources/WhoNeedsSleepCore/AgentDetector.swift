@@ -4,10 +4,19 @@ import Foundation
 public struct BusyAgent: Sendable, Equatable {
     public var name: String
     public var pid: Int32
+    /// Together with `pid`, identifies the process across readings: a reused
+    /// pid has a later start time.
+    public var startTime: Date
 
-    public init(name: String, pid: Int32) {
+    public init(name: String, pid: Int32, startTime: Date) {
         self.name = name
         self.pid = pid
+        self.startTime = startTime
+    }
+
+    /// Whether `other` is the same process, by pid and start time.
+    public func isSameProcess(as other: BusyAgent) -> Bool {
+        pid == other.pid && startTime == other.startTime
     }
 }
 
@@ -72,7 +81,7 @@ public struct AgentDetector: Sendable {
                 // The hold-off only starts once activity stops.
                 let holdingOff = !active && lastActive[id].map { now.timeIntervalSince($0) < agent.holdOff } == true
                 if active || holdingOff {
-                    busy.append(BusyAgent(name: agent.name, pid: process.pid))
+                    busy.append(BusyAgent(name: agent.name, pid: process.pid, startTime: process.startTime))
                 }
             }
         }
