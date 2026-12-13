@@ -179,7 +179,7 @@ struct HeartbeatHoldCompositionTests {
         }
     }
 
-    @Test("a relaunched app whose opens keep failing sends no heartbeat, and the watchdog's grace disarm fires")
+    @Test("an app whose opens keep failing sends no heartbeat, so a watchdog that started with a journal disarms at the start-up grace")
     func failingOpensLetGraceDisarm() {
         let lidGuard = ReconnectingLidGuard(open: GuardOpener([]).open)
         var monitor = WatchdogMonitor(journalFound: true, awaitingLidGuard: true)
@@ -188,7 +188,7 @@ struct HeartbeatHoldCompositionTests {
         rounds(lidGuard, &monitor, &watchdog)
 
         #expect(!lidGuard.hasOpened)
-        #expect(watchdog.handle(.tick, at: now + Watchdog.grace) == [.disarm])
+        #expect(watchdog.handle(.tick, at: now + Watchdog.grace) == [.disarm(.startUpGrace)])
     }
 
     @Test("once an open succeeds, heartbeats run, and the watchdog watches instead of disarming")

@@ -59,11 +59,26 @@ public struct Watchdog: Sendable {
     public enum Action: Sendable, Equatable {
         /// SIGKILL the hung app.
         case kill(pid: Int32)
-        case relaunch
-        /// Clear the lid-sleep flag, unconditionally (ADR-0007).
-        case disarm
+        /// Open the app. `retry` says it's the grace's second relaunch, issued
+        /// because the first brought no heartbeat (#76), for the log.
+        case relaunch(retry: Bool)
+        /// Clear the lid-sleep flag, unconditionally (ADR-0007), for `cause`.
+        case disarm(DisarmCause)
         /// Read the journal and answer with `journalChecked`.
         case checkJournal
+    }
+
+    /// Why the watchdog disarmed, so the log can tell its disarms apart (#75).
+    public enum DisarmCause: Sendable, Equatable, CaseIterable {
+        /// No heartbeat within the grace after a relaunch.
+        case relaunchGrace
+        /// A 4th relaunch was due within 5 minutes.
+        case crashLoop
+        /// The watchdog started, found the journal saying the app armed, and
+        /// heard no heartbeat within the grace. Nothing was relaunched.
+        case startUpGrace
+        /// The retry of a disarm that couldn't clear the flag.
+        case disarmRetry
     }
 
     private enum State: Sendable {
@@ -118,12 +133,6 @@ public struct Watchdog: Sendable {
     /// gets the grace before the watchdog disarms.
     public init(journalFound: Bool, at now: Uptime) {
         if journalFound { state = .grace(since: now, retry: .never) }
-    }
-
-    /// Whether the grace in progress has relaunched the app once more: so
-    /// the relaunch just issued from a tick is the retry, for the log.
-    public var relaunchRetried: Bool {
-        if case .grace(_, .spent) = state { true } else { false }
     }
 
     /// When a tick next has something to do; nil while there's nothing to
@@ -225,10 +234,16 @@ public struct Watchdog: Sendable {
             // 20 s after the first relaunch. Part of the same recovery, so
             // it isn't counted toward the crash loop.
             state = .grace(since: since, retry: .spent)
-            return [.relaunch]
-        case .grace, .retryingDisarm:
+            return [.relaunch(retry: true)]
+        case .grace(_, .never):
             state = .idle
-            return [.disarm]
+            return [.disarm(.startUpGrace)]
+        case .grace:
+            state = .idle
+            return [.disarm(.relaunchGrace)]
+        case .retryingDisarm:
+            state = .idle
+            return [.disarm(.disarmRetry)]
         }
     }
 
@@ -243,10 +258,10 @@ public struct Watchdog: Sendable {
         relaunches.removeAll { now - $0 >= Self.crashLoopWindow }
         guard relaunches.count < Self.crashLoopLimit else {
             state = .idle
-            return [.disarm]
+            return [.disarm(.crashLoop)]
         }
         relaunches.append(now)
         state = .grace(since: now, retry: .due)
-        return [.relaunch]
+        return [.relaunch(retry: false)]
     }
 }

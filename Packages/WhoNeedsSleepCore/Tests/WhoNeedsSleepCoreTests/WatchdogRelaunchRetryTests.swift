@@ -20,7 +20,7 @@ struct WatchdogRelaunchRetryTests {
     /// A watchdog that relaunched the armed app after it crashed at `time`.
     func crashRelaunched(at time: Uptime) -> Watchdog {
         var watchdog = watching()
-        #expect(watchdog.handle(.appExited(pid: app, journalFound: true), at: time) == [.relaunch])
+        #expect(watchdog.handle(.appExited(pid: app, journalFound: true), at: time) == [.relaunch(retry: false)])
         return watchdog
     }
 
@@ -30,7 +30,7 @@ struct WatchdogRelaunchRetryTests {
         var watchdog = watching()
         #expect(watchdog.handle(.tick, at: start + 25) == [.kill(pid: app)])
         let relaunchAt = start + 25 + Watchdog.killWait
-        #expect(watchdog.handle(.tick, at: relaunchAt) == [.relaunch])
+        #expect(watchdog.handle(.tick, at: relaunchAt) == [.relaunch(retry: false)])
         return (watchdog, relaunchAt)
     }
 
@@ -47,7 +47,7 @@ struct WatchdogRelaunchRetryTests {
 
         #expect(watchdog.nextDeadline == relaunchAt + Watchdog.relaunchRetry)
         #expect(watchdog.handle(.tick, at: relaunchAt + 9.9) == [])
-        #expect(watchdog.handle(.tick, at: relaunchAt + Watchdog.relaunchRetry) == [.relaunch])
+        #expect(watchdog.handle(.tick, at: relaunchAt + Watchdog.relaunchRetry) == [.relaunch(retry: true)])
         #expect(watchdog.appPID == nil)
         // Only once: the rest of the grace has no more relaunches.
         #expect(watchdog.nextDeadline == relaunchAt + Watchdog.grace)
@@ -60,7 +60,7 @@ struct WatchdogRelaunchRetryTests {
         var (watchdog, relaunchAt) = killWaitRelaunched()
 
         #expect(watchdog.nextDeadline == relaunchAt + Watchdog.relaunchRetry)
-        #expect(watchdog.handle(.tick, at: relaunchAt + Watchdog.relaunchRetry) == [.relaunch])
+        #expect(watchdog.handle(.tick, at: relaunchAt + Watchdog.relaunchRetry) == [.relaunch(retry: true)])
         #expect(watchdog.nextDeadline == relaunchAt + Watchdog.grace)
         #expect(watchdog.handle(.tick, at: relaunchAt + 19.9) == [])
     }
@@ -69,25 +69,22 @@ struct WatchdogRelaunchRetryTests {
     func killExitRelaunchRetries() {
         var watchdog = watching()
         _ = watchdog.handle(.tick, at: start + 25)
-        #expect(watchdog.handle(.appExited(pid: app, journalFound: true), at: start + 25.5) == [.relaunch])
+        #expect(watchdog.handle(.appExited(pid: app, journalFound: true), at: start + 25.5) == [.relaunch(retry: false)])
 
-        #expect(watchdog.handle(.tick, at: start + 35.5) == [.relaunch])
-        #expect(watchdog.handle(.tick, at: start + 45.5) == [.disarm])
+        #expect(watchdog.handle(.tick, at: start + 35.5) == [.relaunch(retry: true)])
+        #expect(watchdog.handle(.tick, at: start + 45.5) == [.disarm(.relaunchGrace)])
     }
 
     @Test("the relaunch it issues says whether it's the retry, for the log")
     func retryIsReported() {
         let relaunchAt = start + 4
         var watchdog = watching()
-        #expect(!watchdog.relaunchRetried)
-        _ = watchdog.handle(.appExited(pid: app, journalFound: true), at: relaunchAt)
-        #expect(!watchdog.relaunchRetried)
+        #expect(watchdog.handle(.appExited(pid: app, journalFound: true), at: relaunchAt) == [.relaunch(retry: false)])
+        #expect(watchdog.handle(.tick, at: relaunchAt + Watchdog.relaunchRetry) == [.relaunch(retry: true)])
 
-        _ = watchdog.handle(.tick, at: relaunchAt + Watchdog.relaunchRetry)
-        #expect(watchdog.relaunchRetried)
+        // A heartbeat ends that grace; the next crash's relaunch is a first one again.
         _ = watchdog.handle(.heartbeat(armed: true, pid: 5151), at: relaunchAt + 12)
-        #expect(!watchdog.relaunchRetried)
-        #expect(!Watchdog(journalFound: true, at: start).relaunchRetried)
+        #expect(watchdog.handle(.appExited(pid: 5151, journalFound: true), at: relaunchAt + 15) == [.relaunch(retry: false)])
     }
 
     @Test("a heartbeat before the retry calls it off")
@@ -127,7 +124,7 @@ struct WatchdogRelaunchRetryTests {
 
         #expect(watchdog.hear(armed: true, pid: app, at: relaunchAt + 0.1) == .dropped)
         #expect(watchdog.nextDeadline == relaunchAt + Watchdog.relaunchRetry)
-        #expect(watchdog.handle(.tick, at: relaunchAt + Watchdog.relaunchRetry) == [.relaunch])
+        #expect(watchdog.handle(.tick, at: relaunchAt + Watchdog.relaunchRetry) == [.relaunch(retry: true)])
     }
 
     @Test("with no heartbeat, the grace still disarms 20 s after the first relaunch, retry or not")
@@ -135,14 +132,14 @@ struct WatchdogRelaunchRetryTests {
         let relaunchAt = start + 4
         var retried = crashRelaunched(at: relaunchAt)
         _ = retried.handle(.tick, at: relaunchAt + Watchdog.relaunchRetry)
-        #expect(retried.handle(.tick, at: relaunchAt + Watchdog.grace) == [.disarm])
+        #expect(retried.handle(.tick, at: relaunchAt + Watchdog.grace) == [.disarm(.relaunchGrace)])
         #expect(retried.nextDeadline == nil)
         #expect(retried.handle(.tick, at: relaunchAt + 60) == [])
 
         // A tick that comes only once the grace is over disarms without the
         // retry: the grace never outlasts 20 s.
         var late = crashRelaunched(at: relaunchAt)
-        #expect(late.handle(.tick, at: relaunchAt + Watchdog.grace) == [.disarm])
+        #expect(late.handle(.tick, at: relaunchAt + Watchdog.grace) == [.disarm(.relaunchGrace)])
         #expect(late.nextDeadline == nil)
     }
 
@@ -174,9 +171,9 @@ struct WatchdogRelaunchRetryTests {
         _ = watchdog.handle(.tick, at: relaunchAt + Watchdog.relaunchRetry)
         _ = watchdog.handle(.heartbeat(armed: true, pid: 5151), at: relaunchAt + 12)
 
-        #expect(watchdog.handle(.appExited(pid: 5151, journalFound: true), at: relaunchAt + 15) == [.relaunch])
-        #expect(watchdog.handle(.tick, at: relaunchAt + 25) == [.relaunch])
-        #expect(watchdog.handle(.tick, at: relaunchAt + 35) == [.disarm])
+        #expect(watchdog.handle(.appExited(pid: 5151, journalFound: true), at: relaunchAt + 15) == [.relaunch(retry: false)])
+        #expect(watchdog.handle(.tick, at: relaunchAt + 25) == [.relaunch(retry: true)])
+        #expect(watchdog.handle(.tick, at: relaunchAt + 35) == [.disarm(.relaunchGrace)])
     }
 
     @Test("a failed disarm at the end of a retried grace is retried every second, as usual")
@@ -184,10 +181,10 @@ struct WatchdogRelaunchRetryTests {
         let relaunchAt = start + 4
         var watchdog = crashRelaunched(at: relaunchAt)
         _ = watchdog.handle(.tick, at: relaunchAt + Watchdog.relaunchRetry)
-        #expect(watchdog.handle(.tick, at: relaunchAt + Watchdog.grace) == [.disarm])
+        #expect(watchdog.handle(.tick, at: relaunchAt + Watchdog.grace) == [.disarm(.relaunchGrace)])
 
         #expect(watchdog.handle(.disarmFailed, at: relaunchAt + Watchdog.grace) == [])
-        #expect(watchdog.handle(.tick, at: relaunchAt + Watchdog.grace + Watchdog.disarmRetry) == [.disarm])
+        #expect(watchdog.handle(.tick, at: relaunchAt + Watchdog.grace + Watchdog.disarmRetry) == [.disarm(.disarmRetry)])
         #expect(watchdog.handle(.tick, at: relaunchAt + 60) == [])
     }
 
@@ -198,14 +195,14 @@ struct WatchdogRelaunchRetryTests {
         var time = start
         for _ in 0..<3 {
             time += 30
-            #expect(watchdog.handle(.appExited(pid: pid, journalFound: true), at: time) == [.relaunch])
-            #expect(watchdog.handle(.tick, at: time + Watchdog.relaunchRetry) == [.relaunch])
+            #expect(watchdog.handle(.appExited(pid: pid, journalFound: true), at: time) == [.relaunch(retry: false)])
+            #expect(watchdog.handle(.tick, at: time + Watchdog.relaunchRetry) == [.relaunch(retry: true)])
             pid += 1
             _ = watchdog.handle(.heartbeat(armed: true, pid: pid), at: time + 12)
         }
 
         // The 4th crash is still the loop: 3 relaunches in 5 minutes, not 6.
-        #expect(watchdog.handle(.appExited(pid: pid, journalFound: true), at: time + 30) == [.disarm])
+        #expect(watchdog.handle(.appExited(pid: pid, journalFound: true), at: time + 30) == [.disarm(.crashLoop)])
         #expect(watchdog.nextDeadline == nil)
     }
 
@@ -220,7 +217,7 @@ struct WatchdogRelaunchRetryTests {
             pid += 1
             _ = watchdog.handle(.heartbeat(armed: true, pid: pid), at: time + 3)
         }
-        #expect(watchdog.handle(.appExited(pid: pid, journalFound: true), at: time + 30) == [.disarm])
+        #expect(watchdog.handle(.appExited(pid: pid, journalFound: true), at: time + 30) == [.disarm(.crashLoop)])
 
         #expect(watchdog.handle(.tick, at: time + 30 + Watchdog.relaunchRetry) == [])
         #expect(watchdog.handle(.tick, at: time + 30 + Watchdog.grace) == [])
@@ -233,7 +230,7 @@ struct WatchdogRelaunchRetryTests {
         #expect(watchdog.nextDeadline == start + Watchdog.grace)
         #expect(watchdog.handle(.tick, at: start + Watchdog.relaunchRetry) == [])
         #expect(watchdog.handle(.tick, at: start + 15) == [])
-        #expect(watchdog.handle(.tick, at: start + Watchdog.grace) == [.disarm])
+        #expect(watchdog.handle(.tick, at: start + Watchdog.grace) == [.disarm(.startUpGrace)])
         #expect(watchdog.nextDeadline == nil)
     }
 }

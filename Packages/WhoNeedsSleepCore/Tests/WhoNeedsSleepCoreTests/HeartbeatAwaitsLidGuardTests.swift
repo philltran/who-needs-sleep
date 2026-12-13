@@ -42,7 +42,7 @@ struct HeartbeatAwaitsLidGuardTests {
         #expect(monitor.heartbeatSays(armed: true, disarmFailed: false) == true)
     }
 
-    @Test("a relaunched app whose open keeps failing stays silent, so the watchdog's grace disarm fires")
+    @Test("an app whose open keeps failing stays silent, so a watchdog that started with a journal and heard no heartbeat disarms at the start-up grace")
     func graceDisarmFires() {
         var watchdog = Watchdog(journalFound: true, at: now)
         var monitor = WatchdogMonitor(journalFound: true, awaitingLidGuard: true)
@@ -58,7 +58,7 @@ struct HeartbeatAwaitsLidGuardTests {
             round += Watchdog.heartbeatInterval
         }
 
-        #expect(watchdog.handle(.tick, at: now + Watchdog.grace) == [.disarm])
+        #expect(watchdog.handle(.tick, at: now + Watchdog.grace) == [.disarm(.startUpGrace)])
     }
 
     @Test("a relaunched app whose lid guard opens heartbeats, so the watchdog watches it instead of disarming")

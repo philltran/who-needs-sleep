@@ -208,11 +208,11 @@ public final class WatchdogRunner {
         switch action {
         case .kill(let pid):
             return killApp(pid)
-        case .relaunch:
-            relaunch()
+        case .relaunch(let retry):
+            relaunch(retry: retry)
             return []
-        case .disarm:
-            return disarm()
+        case .disarm(let cause):
+            return disarm(cause)
         case .checkJournal:
             // Read the same way as for an exit; unreadable counts as armed.
             let journalFound = journal.recordsArming()
@@ -240,12 +240,12 @@ public final class WatchdogRunner {
         return outcome.countsAsExited ? [.appExited(pid: pid, journalFound: journal.recordsArming())] : []
     }
 
-    private func relaunch() {
+    private func relaunch(retry: Bool) {
         guard let appBundle else {
             Self.logger.error("can't relaunch the app: not inside its bundle")
             return
         }
-        if watchdog.relaunchRetried {
+        if retry {
             // Grep for this line in the hand check: LaunchServices may have
             // handed back the dying app the first time (#76).
             Self.logger.error("no heartbeat \(Int(Watchdog.relaunchRetry)) s after relaunching the app; relaunching it once more")
@@ -275,13 +275,42 @@ public final class WatchdogRunner {
     }
 
     /// Clears the flag unconditionally (ADR-0007).
-    private func disarm() -> [Watchdog.Event] {
+    private func disarm(_ cause: Watchdog.DisarmCause) -> [Watchdog.Event] {
         guard lidGuard.disarm() else {
-            Self.logger.error("couldn't clear the lid-sleep flag; retrying")
+            Self.logger.error("\(Self.clearFailedLine(cause), privacy: .public)")
             return [.disarmFailed]
         }
-        Self.logger.notice("disarmed: the app didn't recover")
+        Self.logger.notice("\(Self.disarmedLine(cause), privacy: .public)")
         return []
+    }
+
+    /// The log line for a disarm that cleared the flag, one per cause (#75).
+    public nonisolated static func disarmedLine(_ cause: Watchdog.DisarmCause) -> String {
+        switch cause {
+        case .relaunchGrace:
+            "disarmed: no heartbeat within \(Int(Watchdog.grace)) s of relaunching the app"
+        case .crashLoop:
+            "disarmed instead of relaunching: the app was already relaunched \(Watchdog.crashLoopLimit) times "
+                + "in \(Int(Watchdog.crashLoopWindow / 60)) minutes (a crash loop)"
+        case .startUpGrace:
+            "disarmed: the watchdog started with the journal saying the app armed, "
+                + "and no heartbeat came within \(Int(Watchdog.grace)) s"
+        case .disarmRetry:
+            "disarmed on a retry, after a clear of the lid-sleep flag failed"
+        }
+    }
+
+    /// The log line for a disarm that couldn't clear the flag, naming its
+    /// cause: the retry's own line doesn't (#75).
+    public nonisolated static func clearFailedLine(_ cause: Watchdog.DisarmCause) -> String {
+        let after =
+            switch cause {
+            case .relaunchGrace: "no heartbeat within \(Int(Watchdog.grace)) s of relaunching the app"
+            case .crashLoop: "a crash loop"
+            case .startUpGrace: "no heartbeat within \(Int(Watchdog.grace)) s of the watchdog starting with a journal"
+            case .disarmRetry: "a failed clear, again"
+            }
+        return "couldn't clear the lid-sleep flag after \(after); retrying"
     }
 
     /// Watches the process the state machine tracks, or nothing.
