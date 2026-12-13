@@ -4,6 +4,6 @@
 - **Plugging in power with the lid closed sleeps the Mac.** This was measured on macOS 26: the Mac began to sleep within about a second of the charger going in, before the app could set the flag again. Plug in with the lid open. Afterwards, the menu reports a guard failure.
 - **Codex thinking for more than 5 minutes without running a command looks idle,** so with the lid closed the Mac sleeps.
 - **Claude Code installed with an old npm release** that runs as a Node script isn't watched. Update it, or use the native installer.
-- **A timed manual override follows the wall clock.** Setting the clock back makes it last longer.
+- **A timed manual override follows the wall clock.** Setting the clock back makes it last longer. The battery cap and the hot-bag clock follow the wall clock too, so setting it back delays them.
 - **Display-off is skipped while any other display is connected,** including Sidecar and AirPlay displays, so the built-in display can stay on with the lid closed then.
 - **Some behaviour has only been checked on macOS 26 so far:** setting the flag again after power changes, and turning the display off. Their runs on macOS 15 are still to do.
