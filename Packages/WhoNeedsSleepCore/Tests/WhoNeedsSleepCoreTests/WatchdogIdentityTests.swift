@@ -68,6 +68,17 @@ struct WatchdogIdentityTests {
         return FileManager.default.isExecutableFile(atPath: executable.path(percentEncoded: false)) ? executable : nil
     }()
 
+    /// The process's executable as the kernel has it, so the test doesn't
+    /// depend on what the test host's `Bundle.main` reports.
+    @Test("the running process's own identity is its executable's")
+    func own() throws {
+        let executable = try #require(SystemProcesses().executable(of: getpid()))
+
+        let identity = try #require(WatchdogIdentity.readOwn())
+
+        #expect(identity == WatchdogIdentity.read(executableAt: executable))
+    }
+
     @Test("a missing executable has no identity")
     func missing() {
         let missing = URL(filePath: "/nonexistent/WhoNeedsSleepWatchdog-\(UUID().uuidString)")

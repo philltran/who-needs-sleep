@@ -12,7 +12,7 @@ Amended in #8 (2026-11-14), recording how it was built:
   - The watchdog takes the app's pid from the connection, not from the message. It replies from its own main queue, saying whether it can disarm.
   - This is separate from the `wns` socket (#14), which runs the other way.
 - **Only the app in its own bundle is heard.** The watchdog accepts a connection only when the peer's executable (`proc_pidpath` of the connection's pid) is the app executable of the bundle the watchdog lives in, as that bundle's Info.plist names it (`CFBundleExecutable`). So a second copy of the app, such as an Xcode build next to the installed one, can't heartbeat.
-  - A code-signing requirement isn't set, because it is weak under ad-hoc signing. It is worth adding with Developer ID.
+  - Since #77, a build with a Team ID also requires the app's code signature, on top of the path check, and the app requires the watchdog's (below). The path check stays in every build: a requirement names a signing identifier and a team, which a second copy of the app shares, so only the path tells the copies apart. An ad-hoc build has the path check alone.
   - Even from the app, a heartbeat from another pid never replaces an armed app that hasn't exited. That app keeps the watch until it exits, or until it is killed for missing its own heartbeat.
   - A heartbeat from a pid whose exit was already handled is dropped. Heartbeats can arrive after the exit, because they take one more queue hop. The drop lasts one heartbeat interval (10 s) from the handled exit, so a reused pid is heard after that. A relaunch after the kill wait, with the exit never seen, counts as the killed pid's exit.
     - A dropped heartbeat is answered "can't disarm", so the app that sent it doesn't arm. A heartbeat is dropped when it comes from a pid whose exit was handled less than 10 s ago, from the pid being killed, or from another pid while an armed app is watched. That covers a new app that got the exited app's pid inside the 10 s, and a second instance while the first is armed. The app reports this as the watchdog not reaching power management (#71). Since #73, a second instance exits before it reaches the watchdog (ADR-0014), so that case is left only for a copy that started when the single-instance lock couldn't be taken.
@@ -128,3 +128,34 @@ Timings, all in uptime:
 - crash loop: a 4th relaunch due within 5 minutes.
 
 Still to check on hardware (the maintainer's, on both Macs, with the build that carries #76): about 20 recoveries with a busy watched agent armed, mixing `kill -9` on the app and `kill -STOP` (a hang the watchdog kills). Each should end healthy and armed. Then grep the watchdog log (`log show --last 1h --predicate 'subsystem == "dev.who-needs-sleep.watchdog"'`) for the retry line, to see whether LaunchServices ever handed back the dying instance. Record the result here.
+
+Amended in #77 (2026-12-13): **a build with a Team ID requires the peer's code signature, both ways.** The path check alone let a same-user process connect and then exec the app binary under the same pid, and the app didn't check who answered it at all. The impact is low, since same-user code can set or clear the flag directly (ADR-0001), but releases are now Developer ID signed, so the requirement is worth having.
+- **Each side chooses once, at start,** from its own running code's signature and its peer's executable on disk: the watchdog reads the app executable it already checks the path against, and the app reads the bundled watchdog (as for the recorded identity). Nothing about the signing goes into the repo.
+  - The choice lasts for the life of the process. A running watchdog keeps it until it restarts, which "Turn On Watchdog Again" brings about. The app's is made again when it relaunches.
+  - **The same Team ID on both sides:** the peer must meet `anchor apple generic and identifier "<the peer's signing identifier>" and certificate leaf[subject.OU] = "<team>"`. The watchdog sets it on each connection it accepts, after the path check; the app sets it on its connection to the watchdog. XPC checks it on every message, so a process that execs the app after connecting is caught too.
+  - **That requirement admits any certificate Apple issued to the team,** an Apple Development one included, and any copy of the app carrying the same identifier. That's why the path check stays.
+  - **No Team ID to hold the peer to:** no requirement, and the watchdog has the path check alone, as before #77. That covers an ad-hoc build (both sides ad hoc), and a side with a Team ID whose peer's signature can't be read. The second case covers a watchdog restarted while an update is half-copied, which mustn't refuse the app until the watchdog is turned on again.
+  - **Fail closed** when the build should be checked and can't be (D77-1):
+    - **A mixed pair:** a Team ID facing an ad-hoc signature, either way round, or two different Team IDs. One build signs both with one identity, so only tampering or a broken build mixes them.
+    - **An unreadable own signature** while the peer's has a Team ID.
+    - **A Team ID or signing identifier that can't be quoted safely.** Only letters, digits, dots, hyphens and underscores are quoted, since the requirement language can't escape a backslash and a quote could add a clause.
+
+    The watchdog then refuses every connection, and the app sends no heartbeat, so the watchdog isn't responding and the app can't arm. The log line names the identities it could read.
+- **A peer that fails the requirement** hears nothing back, and the app counts the watchdog as not responding (fail closed), through the same health check as any lost watchdog. Nothing waits longer for it. Seen in a probe:
+  - **The watchdog rejects the app:** XPC invalidates the watchdog's side of the connection. The app's side is only interrupted (error 4097), so its invalidation handler doesn't run. Its next message reconnects and is rejected again.
+  - **The app rejects the watchdog:** each message fails with a code-signing error (4102) in the app's error handler, logged as "heartbeat failed". The connection is neither invalidated nor interrupted.
+  - Either way, a peer that does match is heard again on the next message.
+- **Each side logs its choice at start.**
+  - The watchdog logs one of:
+    - "requiring code signature <team> of the app, on top of the path check";
+    - "ad-hoc build: path check only";
+    - "refusing every connection: <why, naming both identities>".
+  - The app logs one of:
+    - "requiring code signature <team> of the watchdog";
+    - "ad-hoc build: no code-signing requirement on the watchdog";
+    - "not connecting to the watchdog: <why, naming both identities>".
+- **What's tested.** Which requirement is built, whether each side uses a connection, and the watchdog's accept decision (the path check, then the peer check) are tested with a fake connection. Not tested: the watchdog's listener calling that decision, the app's link calling `admit` on its real connection, and the real XPC connection enforcing the requirement. Those are the hand check.
+
+Still to check on hardware (the maintainer's):
+- **A Developer ID build heartbeats with the requirement set on both sides.** Grep each side's log for its mode line, as above. Grep the app's log (`subsystem == "dev.who-needs-sleep.app"`) for "heartbeat failed": during a steady run, no 4102 errors (the app rejecting the watchdog) or 4097 errors (the watchdog rejecting the app) should recur every 10 s. A 4097 also shows whenever the watchdog exits or restarts, so one alone means nothing.
+- **An ad-hoc build still connects with the path check alone.**

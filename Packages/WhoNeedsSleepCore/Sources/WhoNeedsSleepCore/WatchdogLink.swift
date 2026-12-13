@@ -34,18 +34,33 @@ public final class WatchdogLink {
     private nonisolated static let logger = Logger(subsystem: "dev.who-needs-sleep.app", category: "watchdog")
 
     private let machServiceName: String
+    private let peerCheck: WatchdogPeerCheck
     private var connection: NSXPCConnection?
 
     /// Whether the link holds a connection. False until the first heartbeat,
     /// and again once XPC has invalidated it.
     package var isConnected: Bool { connection != nil }
 
+    /// The link to the watchdog bundled with this app. When both are signed
+    /// with the same Team ID, the watchdog must carry the bundled watchdog's
+    /// signing identifier and that team (#77).
     public convenience init() {
-        self.init(machServiceName: WatchdogService.machServiceName)
+        let peerCheck = WatchdogPeerCheck(
+            own: WatchdogIdentity.readOwn(), peer: WatchdogLaunchAgent().bundledIdentity())
+        switch peerCheck {
+        case .codeSignature(let team, _):
+            Self.logger.notice("requiring code signature \(team, privacy: .public) of the watchdog")
+        case .adHoc:
+            Self.logger.notice("ad-hoc build: no code-signing requirement on the watchdog")
+        case .refuse(let refusal):
+            Self.logger.error("not connecting to the watchdog: \(refusal.description, privacy: .public)")
+        }
+        self.init(machServiceName: WatchdogService.machServiceName, peerCheck: peerCheck)
     }
 
-    package init(machServiceName: String) {
+    package init(machServiceName: String, peerCheck: WatchdogPeerCheck = .adHoc) {
         self.machServiceName = machServiceName
+        self.peerCheck = peerCheck
     }
 
     /// Sends one heartbeat. `onReply` gets whether the watchdog can disarm,
@@ -53,8 +68,12 @@ public final class WatchdogLink {
     ///
     /// XPC calls every handler given to it on its own queue, so each is
     /// `@Sendable`: a closure that inherited the main actor would trap there.
+    ///
+    /// A link that must refuse the watchdog sends nothing, so no reply comes
+    /// and the watchdog counts as not responding (fail closed).
     public func heartbeat(armed: Bool, onReply: @escaping @MainActor (Bool) -> Void) {
-        let proxy = currentConnection().remoteObjectProxyWithErrorHandler { @Sendable error in
+        guard let connection = currentConnection() else { return }
+        let proxy = connection.remoteObjectProxyWithErrorHandler { @Sendable error in
             Self.logger.error("heartbeat failed: \(String(describing: error), privacy: .public)")
         }
         guard let watchdog = proxy as? any WatchdogHeartbeat else { return }
@@ -71,9 +90,17 @@ public final class WatchdogLink {
         connection = nil
     }
 
-    private func currentConnection() -> NSXPCConnection {
+    private func currentConnection() -> NSXPCConnection? {
         if let connection { return connection }
         let connection = NSXPCConnection(machServiceName: machServiceName)
+        // The requirement is checked on every message. A watchdog that
+        // doesn't meet it fails each one with a code-signing error (4102),
+        // which only the error handler sees: the connection stays, and no
+        // reply comes, so the watchdog isn't responding (fail closed).
+        guard peerCheck.admit(connection) else {
+            connection.invalidate()
+            return nil
+        }
         connection.remoteObjectInterface = NSXPCInterface(with: WatchdogHeartbeat.self)
         // A watchdog that crashed is restarted by launchd on the next message,
         // so only an invalidated connection needs replacing.

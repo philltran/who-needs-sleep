@@ -118,6 +118,29 @@ public final class WatchdogRunner {
             == appExecutable.resolvingSymlinksInPath().standardizedFileURL.path
     }
 
+    /// Whether the watchdog takes a new connection from `pid`: only from the
+    /// app in its own bundle, and only when its peer check admits it, which
+    /// sets the code-signing requirement on a build with a Team ID (#77). The
+    /// path check comes first and stays in every build: the requirement can't
+    /// tell two copies of the app apart.
+    package nonisolated static func accepts(
+        _ connection: some PeerConnection, from pid: Int32, executable: URL?, appExecutable: URL?,
+        peerCheck: WatchdogPeerCheck
+    ) -> Bool {
+        guard isApp(executable, appExecutable: appExecutable) else {
+            logger.error(
+                "refused a connection from \(pid) (\(executable?.path ?? "unknown", privacy: .public)): not this bundle's app")
+            return false
+        }
+        guard peerCheck.admit(connection) else {
+            var why = "its peer check refuses it"
+            if case .refuse(let refusal) = peerCheck { why = refusal.description }
+            logger.error("refused a connection from \(pid): \(why, privacy: .public)")
+            return false
+        }
+        return true
+    }
+
     /// What came of killing a hung app.
     public enum KillOutcome: Sendable, Equatable {
         /// The pid is gone, or is no longer the app, so nothing was sent.
@@ -161,7 +184,18 @@ public final class WatchdogRunner {
         } else if appExecutable == nil {
             Self.logger.error("the app bundle's Info.plist names no executable, so it can't hear from the app")
         }
-        let delegate = ListenerDelegate(runner: self, appExecutable: appExecutable, processes: processes)
+        let peerCheck = WatchdogPeerCheck(
+            own: WatchdogIdentity.readOwn(), peer: appExecutable.flatMap(WatchdogIdentity.read(executableAt:)))
+        switch peerCheck {
+        case .codeSignature(let team, _):
+            Self.logger.notice("requiring code signature \(team, privacy: .public) of the app, on top of the path check")
+        case .adHoc:
+            Self.logger.notice("ad-hoc build: path check only")
+        case .refuse(let refusal):
+            Self.logger.error("refusing every connection: \(refusal.description, privacy: .public)")
+        }
+        let delegate = ListenerDelegate(
+            runner: self, appExecutable: appExecutable, processes: processes, peerCheck: peerCheck)
         listenerDelegate = delegate
         listener.delegate = delegate
         listener.resume()
@@ -348,26 +382,31 @@ public final class WatchdogRunner {
 /// Accepts connections only from the app in the watchdog's own bundle, so no
 /// other process (another copy of the app included) can heartbeat. Each
 /// heartbeat goes to the runner with the connection's pid.
+///
+/// When the build has a Team ID, the app must also meet a code-signing
+/// requirement, which XPC checks on every message, so a process that execs
+/// the app binary after connecting is caught too (#77). The path check stays:
+/// the requirement can't tell two copies of the app apart.
 private final class ListenerDelegate: NSObject, NSXPCListenerDelegate, Sendable {
-    private nonisolated static let logger = Logger(subsystem: "dev.who-needs-sleep.watchdog", category: "watchdog")
     private let runner: WatchdogRunner
     private let appExecutable: URL?
     private let processes: any WatchdogProcesses
+    private let peerCheck: WatchdogPeerCheck
 
-    init(runner: WatchdogRunner, appExecutable: URL?, processes: any WatchdogProcesses) {
+    init(runner: WatchdogRunner, appExecutable: URL?, processes: any WatchdogProcesses, peerCheck: WatchdogPeerCheck) {
         self.runner = runner
         self.appExecutable = appExecutable
         self.processes = processes
+        self.peerCheck = peerCheck
     }
 
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
         let pid = connection.processIdentifier
-        let executable = processes.executable(of: pid)
-        guard WatchdogRunner.isApp(executable, appExecutable: appExecutable) else {
-            Self.logger.error(
-                "refused a connection from \(pid) (\(executable?.path ?? "unknown", privacy: .public)): not this bundle's app")
-            return false
-        }
+        guard
+            WatchdogRunner.accepts(
+                connection, from: pid, executable: processes.executable(of: pid), appExecutable: appExecutable,
+                peerCheck: peerCheck)
+        else { return false }
         connection.exportedInterface = NSXPCInterface(with: WatchdogHeartbeat.self)
         connection.exportedObject = HeartbeatReceiver(pid: pid, runner: runner)
         connection.resume()

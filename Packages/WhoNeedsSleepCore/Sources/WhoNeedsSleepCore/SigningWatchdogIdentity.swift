@@ -9,6 +9,21 @@ extension WatchdogIdentity {
     public static func read(executableAt url: URL) -> WatchdogIdentity? {
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else { return nil }
+        return read(code)
+    }
+
+    /// Reads the running process's own identity, the same way, from the
+    /// code it was started from. Nil when it can't be read.
+    public static func readOwn() -> WatchdogIdentity? {
+        var running: SecCode?
+        var code: SecStaticCode?
+        guard SecCodeCopySelf([], &running) == errSecSuccess, let running,
+            SecCodeCopyStaticCode(running, [], &code) == errSecSuccess, let code
+        else { return nil }
+        return read(code)
+    }
+
+    private static func read(_ code: SecStaticCode) -> WatchdogIdentity? {
         var information: CFDictionary?
         guard
             SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &information)
