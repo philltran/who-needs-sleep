@@ -2,7 +2,7 @@
 
 **What ships today:**
 
-- **It needs the watchdog.** The app won't arm, and disarms, unless its watchdog is turned on and answering. The watchdog is a small companion that runs separately from the app. If the app crashes or hangs while armed, the watchdog relaunches it. If the relaunched app doesn't answer within 20 seconds, or the app would need a 4th relaunch within 5 minutes, the watchdog disarms on its own.
+- **It needs the watchdog.** The app won't arm, and disarms, unless its watchdog is turned on and answering. The watchdog is a small companion that runs separately from the app. If the app crashes or hangs while armed, the watchdog relaunches it. If the relaunched app doesn't answer within 20 seconds, or the app would need a 4th relaunch within 5 minutes, the watchdog disarms on its own. **Turn Off Watchdog** in the menu is greyed out while the app is armed, so the menu can't take the watchdog away from an armed Mac; turning it off in System Settings instead disarms.
 - **Safety rules end a session early.** Whatever the reason for arming, the app disarms, and with the lid shut the Mac sleeps:
   - **Battery cap:** after 2 hours lid-closed on battery, per lid-closed session. When the agent finishes and the app disarms normally, the session ends, so a later arming with the lid still shut starts a new 2 hours. The clock counts time asleep too, so a Mac woken hours later can go straight to "battery cap, until the lid opens". Connecting power, or opening the lid, starts the 2 hours again.
   - **Battery floor:** at or below 15% on battery power, the app disarms and won't arm. On power it's ignored.

@@ -113,6 +113,8 @@ public struct WatchdogMonitor: Sendable {
     /// it registers. The old watchdog can still answer, and the record about
     /// to match the bundled watchdog would otherwise let its replies arm the
     /// app.
+    /// A turn-off flow starts the same way, so the watchdog it unregisters
+    /// can't keep the app healthy while it goes.
     public mutating func discardReplies() {
         lastReply = nil
         repliesCountFrom = .infinity
@@ -127,9 +129,10 @@ public struct WatchdogMonitor: Sendable {
         heardSinceRegistered = false
     }
 
-    /// The flow ended. If it never registered, replies to heartbeats sent
-    /// from now on count again, so a failed flow doesn't leave the app deaf
-    /// to the watchdog still registered; earlier ones still don't.
+    /// The flow ended, a turn-on or a turn-off. If it never registered,
+    /// replies to heartbeats sent from now on count again, so a failed flow
+    /// doesn't leave the app deaf to the watchdog still registered; earlier
+    /// ones still don't.
     public mutating func turnOnEnded(at now: Uptime) {
         if repliesCountFrom == .infinity {
             repliesCountFrom = now

@@ -314,6 +314,196 @@ struct WatchdogRegistrarTests {
         #expect(steps == ["started", "unregister", "register", "registered", "read identity", "ended"])
         #expect(!registrar.isTurningOn)
     }
+
+    // MARK: Turning it off
+
+    /// Turns the watchdog on with `turnedOn` recorded, then clears the call
+    /// log, so a test starts from a watchdog that's on.
+    func turnedOnService() async -> FakeLaunchService {
+        let service = FakeLaunchService(calls, bundled: turnedOn)
+        await registrar(service).turnOn(offeredBy: Self.notRegistered, link: FakeTurnOnLink(calls, replies: [true]))
+        calls.clear()
+        sleeps.reset()
+        return service
+    }
+
+    @Test("turning the watchdog off stops counting it first, unregisters, then clears the record", arguments: [
+        Decision.disarmed(.noBusyAgent), changed, .disarmed(.watchdogUnhealthy(.needsApproval)),
+    ])
+    func turnOff(offered: Decision) async {
+        let service = await turnedOnService()
+        let registrar = registrar(service)
+        var recordedDuringUnregister: WatchdogIdentity?
+        var offDuringUnregister = false
+        service.onUnregister = { _ in
+            recordedDuringUnregister = registrar.recordedIdentity
+            offDuringUnregister = registrar.isTurningOff
+        }
+
+        await registrar.turnOff(offeredBy: offered, link: FakeTurnOffLink(calls))
+
+        #expect(calls.entries == ["off started", "unregister", "off ended, unregistered"])
+        #expect(recordedDuringUnregister == turnedOn)
+        #expect(offDuringUnregister)
+        #expect(registrar.recordedIdentity == nil)
+        #expect(!registrar.isTurningOff)
+        #expect(sleeps.durations.isEmpty)
+    }
+
+    @Test("a failed unregister keeps the record, since the watchdog is still registered")
+    func turnOffFails() async {
+        let service = await turnedOnService()
+        service.failing = ["unregister#1"]
+        let registrar = registrar(service)
+
+        await registrar.turnOff(offeredBy: .disarmed(.noBusyAgent), link: FakeTurnOffLink(calls))
+
+        #expect(calls.entries == ["off started", "unregister", "off ended, still registered"])
+        #expect(registrar.recordedIdentity == turnedOn)
+        #expect(!registrar.isTurningOff)
+    }
+
+    /// Armed, or with a failed clear that may have left the flag set, the
+    /// app needs its watchdog: the menu showed the click disabled, or the
+    /// app armed between the click and the flow starting.
+    @Test("turning it off is refused while the app needs its watchdog, as the menu showed or as it is now", arguments: [
+        (Decision.armed(.agent(name: "Claude Code", pid: 48962)), false),
+        (.armed(.manualOverride(until: nil)), false),
+        (.disarmed(.noBusyAgent), true),
+    ])
+    func turnOffRefusedWhileArmed(offered: Decision, needsWatchdogNow: Bool) async {
+        let service = await turnedOnService()
+        let registrar = registrar(service)
+
+        await registrar.turnOff(offeredBy: offered, link: FakeTurnOffLink(calls, needsWatchdog: needsWatchdogNow))
+
+        #expect(calls.entries.isEmpty)
+        #expect(registrar.recordedIdentity == turnedOn)
+    }
+
+    @Test("turning it off is refused while a turn-on flow runs")
+    func turnOffWhileTurningOn() async {
+        let service = FakeLaunchService(calls, bundled: rebuilt)
+        let registrar = registrar(service)
+        sleeps.onSleep = { number in
+            guard number == 1 else { return }
+            await registrar.turnOff(offeredBy: Self.changed, link: FakeTurnOffLink(self.calls))
+        }
+
+        await registrar.turnOnAgain(offeredBy: Self.changed, link: FakeTurnOnLink(calls, replies: [true]))
+
+        #expect(steps == ["started", "unregister", "register", "registered", "read identity", "ended"])
+        #expect(registrar.recordedIdentity == rebuilt)
+    }
+
+    @Test("neither a turn-on nor a second turn-off starts while a turn-off runs")
+    func flowsWhileTurningOff() async {
+        let service = await turnedOnService()
+        let registrar = registrar(service)
+        let link = FakeTurnOffLink(calls)
+        service.onUnregister = { [calls] number in
+            guard number == 1 else { return }
+            await registrar.turnOn(offeredBy: Self.notRegistered, link: FakeTurnOnLink(calls, replies: [true]))
+            await registrar.turnOnAgain(offeredBy: Self.changed, link: FakeTurnOnLink(calls, replies: [true]))
+            await registrar.turnOff(offeredBy: .disarmed(.noBusyAgent), link: link)
+        }
+
+        await registrar.turnOff(offeredBy: .disarmed(.noBusyAgent), link: link)
+
+        #expect(calls.entries == ["off started", "unregister", "off ended, unregistered"])
+        #expect(registrar.recordedIdentity == nil)
+    }
+
+    /// The real monitor behind the link: the old watchdog can still answer
+    /// while it's unregistered, and the app mustn't arm on that; afterwards
+    /// the rounds read it as not registered, the fail-closed path for a
+    /// watchdog turned off in System Settings, and the menu offers Turn On
+    /// Watchdog.
+    @Test("the old watchdog's replies don't count while it's turned off; read as not registered after, the menu offers to turn it on")
+    func healthAfterTurnOff() async {
+        let service = await turnedOnService()
+        let registrar = registrar(service)
+        let link = MonitorLink()
+        link.heardFromWatchdog(recorded: turnedOn, bundled: turnedOn)
+        #expect(link.health(recorded: turnedOn, bundled: turnedOn) == .healthy)
+        var healthDuringUnregister: WatchdogHealth?
+        service.onUnregister = { [turnedOn] _ in
+            link.deliverLateReplies()
+            healthDuringUnregister = link.health(recorded: turnedOn, bundled: turnedOn)
+        }
+
+        await registrar.turnOff(offeredBy: .disarmed(.noBusyAgent), link: link)
+        let after = link.health(registration: .notRegistered, recorded: registrar.recordedIdentity, bundled: turnedOn)
+
+        #expect(link.lateRepliesDelivered > 0)
+        #expect(healthDuringUnregister == .unhealthy(.notResponding))
+        #expect(after == .unhealthy(.notRegistered))
+        #expect(Decision.disarmed(.watchdogUnhealthy(.notRegistered)).watchdogFix == .turnOn)
+    }
+
+    /// The real monitor behind the link: the watchdog is still registered
+    /// after a failed unregister, so the app must hear it again, but only
+    /// from replies to heartbeats sent after the flow ended.
+    @Test("after a failed turn-off, a reply from before it ended doesn't count, and a fresh one makes it healthy again")
+    func recoversAfterFailedTurnOff() async {
+        let service = await turnedOnService()
+        service.failing = ["unregister#1"]
+        let registrar = registrar(service)
+        let link = MonitorLink()
+        link.heardFromWatchdog(recorded: turnedOn, bundled: turnedOn)
+        #expect(link.health(recorded: turnedOn, bundled: turnedOn) == .healthy)
+        // A round's heartbeat in flight across the whole flow.
+        link.sendHeartbeat()
+
+        await registrar.turnOff(offeredBy: .disarmed(.noBusyAgent), link: link)
+        link.deliverLateReplies()
+        let stale = link.health(recorded: registrar.recordedIdentity, bundled: turnedOn)
+        link.heardFromWatchdog(recorded: turnedOn, bundled: turnedOn)
+        let fresh = link.health(recorded: registrar.recordedIdentity, bundled: turnedOn)
+
+        #expect(stale == .unhealthy(.notResponding))
+        #expect(fresh == .healthy)
+        #expect(registrar.recordedIdentity == turnedOn)
+    }
+
+    /// The app's poll loop and health rounds run on the main actor too, so
+    /// any suspension between the check and the fail-closed step would let
+    /// them arm on the watchdog about to go.
+    @Test("nothing runs between the armed check and counting the watchdog as off")
+    func noSuspensionBeforeTurnOffStarted() async {
+        let service = await turnedOnService()
+        let link = ArmsWhenAskedLink()
+
+        await registrar(service).turnOff(offeredBy: .disarmed(.noBusyAgent), link: link)
+
+        #expect(link.armedBeforeStarted == false)
+        #expect(link.armed)
+    }
+
+    /// The app's end-of-flow round can start a click; until the flow has
+    /// told the app it ended, no other flow may start.
+    @Test("a turn-off still counts as running when it tells the app it ended, unregistered or not", arguments: [
+        true, false,
+    ])
+    func turningOffUntilEnded(unregistered: Bool) async {
+        let service = await turnedOnService()
+        if !unregistered { service.failing = ["unregister#1"] }
+        let registrar = registrar(service)
+        let link = EndWatchingLink(registrar)
+
+        await registrar.turnOff(offeredBy: .disarmed(.noBusyAgent), link: link)
+
+        #expect(link.endedWith == unregistered)
+        #expect(link.turningOffAtEnd == true)
+        #expect(!registrar.isTurningOff)
+    }
+
+    @Test("Turn Off Watchdog is offered while the watchdog is registered, enabled or awaiting approval", arguments: [
+        (WatchdogRegistration.enabled, true), (.requiresApproval, true), (.notRegistered, false), (.notFound, false),
+    ])
+    func offersTurnOff(registration: WatchdogRegistration, offered: Bool) {
+        #expect(registration.offersTurnOff == offered)
+    }
 }
 
 /// The injected sleep: records each duration, and can run a step during
@@ -322,6 +512,11 @@ struct WatchdogRegistrarTests {
 final class Sleeps {
     private(set) var durations: [Duration] = []
     var onSleep: (@MainActor (Int) async -> Void)?
+
+    func reset() {
+        durations = []
+        onSleep = nil
+    }
 
     var sleep: @MainActor @Sendable (Duration) async -> Void {
         { [self] duration in
@@ -389,6 +584,61 @@ final class FakeTurnOnLink: WatchdogTurnOnLink {
     }
 }
 
+/// The app's side of a turn-off flow.
+@MainActor
+final class FakeTurnOffLink: WatchdogTurnOffLink {
+    private let calls: CallLog
+    let needsWatchdog: Bool
+
+    init(_ calls: CallLog, needsWatchdog: Bool = false) {
+        self.calls = calls
+        self.needsWatchdog = needsWatchdog
+    }
+
+    func turnOffStarted() { calls.record("off started") }
+    func turnOffEnded(unregistered: Bool) {
+        calls.record(unregistered ? "off ended, unregistered" : "off ended, still registered")
+    }
+}
+
+/// A link whose app arms on the main actor as soon as anything else gets to
+/// run after the flow checked it: as a poll would, at the flow's first
+/// suspension.
+@MainActor
+final class ArmsWhenAskedLink: WatchdogTurnOffLink {
+    private(set) var armed = false
+    private(set) var armedBeforeStarted: Bool?
+
+    var needsWatchdog: Bool {
+        Task { @MainActor in self.armed = true }
+        return false
+    }
+
+    func turnOffStarted() { armedBeforeStarted = armed }
+    func turnOffEnded(unregistered: Bool) {}
+}
+
+/// A link that reads whether the registrar still counts the turn-off as
+/// running when it's told the flow ended.
+@MainActor
+final class EndWatchingLink: WatchdogTurnOffLink {
+    private let registrar: WatchdogRegistrar
+    private(set) var turningOffAtEnd: Bool?
+    private(set) var endedWith: Bool?
+
+    init(_ registrar: WatchdogRegistrar) {
+        self.registrar = registrar
+    }
+
+    var needsWatchdog: Bool { false }
+    func turnOffStarted() {}
+
+    func turnOffEnded(unregistered: Bool) {
+        endedWith = unregistered
+        turningOffAtEnd = registrar.isTurningOff
+    }
+}
+
 /// A link over a real `WatchdogMonitor`, whose heartbeats get no reply in
 /// time: each is held back to be delivered late.
 @MainActor
@@ -423,11 +673,31 @@ final class MonitorLink: WatchdogTurnOnLink {
     }
 
     /// A health round now, as the app's would run during the flow.
-    func health(recorded: WatchdogIdentity, bundled: WatchdogIdentity) -> WatchdogHealth? {
+    func health(
+        registration: WatchdogRegistration = .enabled, recorded: WatchdogIdentity?, bundled: WatchdogIdentity?
+    ) -> WatchdogHealth? {
         _ = monitor.beginRound(
-            registration: .enabled, recorded: recorded, bundled: bundled, armed: false, disarmFailed: false, at: now)
+            registration: registration, recorded: recorded, bundled: bundled, armed: false, disarmFailed: false,
+            at: now)
         return monitor.health(at: now + WatchdogMonitor.replyWait)
     }
+
+    /// A round whose heartbeat the watchdog answers in time, so it's
+    /// healthy; the heartbeat is also held back, to be delivered late again.
+    func heardFromWatchdog(recorded: WatchdogIdentity, bundled: WatchdogIdentity) {
+        _ = monitor.beginRound(
+            registration: .enabled, recorded: recorded, bundled: bundled, armed: false, disarmFailed: false, at: now)
+        monitor.replied(canDisarm: true, heartbeatSentAt: now, at: now + 1)
+        unanswered.append(now)
+        now += 2
+    }
+}
+
+/// A turn-off over the same monitor, as the app's link does it.
+extension MonitorLink: WatchdogTurnOffLink {
+    var needsWatchdog: Bool { false }
+    func turnOffStarted() { discardReplies() }
+    func turnOffEnded(unregistered: Bool) { turnOnEnded() }
 }
 
 final class FakeLaunchService: WatchdogLaunchService {
@@ -437,7 +707,7 @@ final class FakeLaunchService: WatchdogLaunchService {
         var failing: Set<String> = []
         var counts: [String: Int] = [:]
         var registrationAfterWait = WatchdogRegistration.enabled
-        var onUnregister: (@MainActor @Sendable (Int) -> Void)?
+        var onUnregister: (@MainActor @Sendable (Int) async -> Void)?
     }
 
     struct Refused: Error {}
@@ -466,7 +736,7 @@ final class FakeLaunchService: WatchdogLaunchService {
     }
 
     /// Runs during unregister `n` (counting from 1), before it completes.
-    var onUnregister: (@MainActor @Sendable (Int) -> Void)? {
+    var onUnregister: (@MainActor @Sendable (Int) async -> Void)? {
         get { state.withLock { $0.onUnregister } }
         set { state.withLock { $0.onUnregister = newValue } }
     }

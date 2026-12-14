@@ -34,10 +34,26 @@ public protocol WatchdogTurnOnLink: AnyObject {
     func turnOnEnded()
 }
 
+/// The app's side of a turn-off flow.
+@MainActor
+public protocol WatchdogTurnOffLink: AnyObject {
+    /// The app is armed now, or a failed clear may have left the lid-sleep
+    /// flag set: what its heartbeats tell the watchdog. The flow is refused
+    /// then, since the watchdog is what would clear the flag after a crash.
+    var needsWatchdog: Bool { get }
+    /// The flow is starting, before its unregister: the app counts the
+    /// watchdog as off from now on, so nothing arms on it while it goes
+    /// (fail closed), and no reply so far counts.
+    func turnOffStarted()
+    /// The flow has ended, `unregistered` or not: health rounds take over.
+    func turnOffEnded(unregistered: Bool)
+}
+
 /// Turns the watchdog on, and on again, and records the identity each
-/// registration pinned so a later change shows as a problem. Only the user's
-/// buttons call it, and only for the fix the state still offers; nothing
-/// registers the watchdog on its own.
+/// registration pinned so a later change shows as a problem; and turns it
+/// off. Only the user's buttons call it, the turn-ons only for the fix the
+/// state still offers and the turn-off only while the app doesn't need its
+/// watchdog; nothing registers or unregisters the watchdog on its own.
 ///
 /// A register can pin a stale launch constraint: when the old watchdog is
 /// still running as the user clicks, launchd then refuses the new one, and
@@ -63,6 +79,10 @@ public final class WatchdogRegistrar {
 
     /// A flow is running; another click does nothing until it ends.
     public private(set) var isTurningOn = false
+
+    /// A turn-off is running; neither a turn-on nor another turn-off starts
+    /// until it ends.
+    public private(set) var isTurningOff = false
 
     private let service: any WatchdogLaunchService
     private let store: any SettingsStore
@@ -105,6 +125,10 @@ public final class WatchdogRegistrar {
             Self.logger.notice("not turning the watchdog on: it's already being turned on")
             return
         }
+        guard !isTurningOff else {
+            Self.logger.notice("not turning the watchdog on: it's being turned off")
+            return
+        }
         guard state.watchdogFix == fix else {
             Self.logger.notice("not turning the watchdog on: the menu was stale (\(state.description, privacy: .public))")
             return
@@ -130,6 +154,41 @@ public final class WatchdogRegistrar {
         }
         Self.logger.error("no reply from the newly registered watchdog; turning it on once more")
         _ = await turnOn(unregisteringFirst: true, link: link)
+    }
+
+    /// "Turn Off Watchdog": unregisters it, waiting for that to finish, then
+    /// clears the recorded identity. Does nothing while another flow runs,
+    /// or while the app needs its watchdog, as the menu showed (`state`, the
+    /// state it was clicked in) or as it is now. Without a watchdog, health
+    /// reads it as not registered, as when it's turned off in System
+    /// Settings, so the app can't arm until it's turned on again.
+    public func turnOff(offeredBy state: Decision, link: any WatchdogTurnOffLink) async {
+        guard !isTurningOn, !isTurningOff else {
+            Self.logger.notice("not turning the watchdog off: it's already being turned on or off")
+            return
+        }
+        guard !state.isArmed, !link.needsWatchdog else {
+            Self.logger.notice(
+                "not turning the watchdog off: the app is armed, or its lid-sleep flag may still be set (\(state.description, privacy: .public))")
+            return
+        }
+        isTurningOff = true
+        defer { isTurningOff = false }
+        // Before the first suspension, so nothing arms between the check
+        // above and the unregister.
+        link.turnOffStarted()
+
+        do {
+            try await service.unregister()
+        } catch {
+            // Still registered, so the record still says what it pinned.
+            Self.logger.error("couldn't turn the watchdog off: \(String(describing: error), privacy: .public)")
+            link.turnOffEnded(unregistered: false)
+            return
+        }
+        store.removeObject(forKey: Self.recordedIdentityKey)
+        Self.logger.notice("turned the watchdog off and cleared its recorded identity")
+        link.turnOffEnded(unregistered: true)
     }
 
     /// One attempt: unregisters if asked, waiting for it to finish, then
@@ -180,5 +239,16 @@ public final class WatchdogRegistrar {
         }
         store.set(data, forKey: Self.recordedIdentityKey)
         Self.logger.notice("recorded the watchdog's identity: \(String(describing: identity), privacy: .public)")
+    }
+}
+
+extension WatchdogRegistration {
+    /// Registered with macOS, enabled or awaiting approval, so the menu
+    /// offers Turn Off Watchdog.
+    public var offersTurnOff: Bool {
+        switch self {
+        case .enabled, .requiresApproval: true
+        case .notRegistered, .notFound: false
+        }
     }
 }

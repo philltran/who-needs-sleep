@@ -262,6 +262,9 @@ final class CallLog: Sendable {
     func record(_ call: String) {
         log.withLock { $0.append(call) }
     }
+    func clear() {
+        log.withLock { $0.removeAll() }
+    }
 }
 
 final class FakeLidGuard: LidGuard {

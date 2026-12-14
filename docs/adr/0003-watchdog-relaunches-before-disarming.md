@@ -42,7 +42,11 @@ Amended in #8 (2026-11-14), recording how it was built:
 
   Each round waits up to 5 s for its own reply before health is read, so a late round isn't judged on the previous reply. At launch, that wait comes before the first decision, so a relaunched app doesn't disarm first.
 - **Policy gate.** The watchdog gate ranks after an unconfirmed guard and before the agents, so the reason (and the warning icon) shows even with no busy agent. Losing the watchdog while armed disarms (fail closed).
-- **Registration is the user's.** A "Turn On Watchdog" menu button registers the LaunchAgent, and an "Open Login Items Settings" button covers approval. Nothing registers it automatically. A standalone unregister and uninstall come later.
+- **Registration is the user's.** A "Turn On Watchdog" menu button registers the LaunchAgent, and an "Open Login Items Settings" button covers approval. Nothing registers it automatically.
+  - **"Turn Off Watchdog"** (#78) unregisters it, and is what uninstalling uses, with Login Items as the fallback. The menu shows it whenever the LaunchAgent is registered, enabled or awaiting approval.
+  - It's refused while the app needs the watchdog: armed, starting up (an earlier run's journal may mean the flag is still set, or arming waits for the watchdog after the lid guard first opens), or a failed clear may have left the flag set. The menu shows it disabled then, and the flow checks both the state it was clicked in and the state when it runs. It's also refused while a turn-on flow runs, and no turn-on starts while it runs.
+  - Before the unregister, the app counts the watchdog as not registered and discards its replies, so Policy can't arm while it goes (fail closed). The flow waits for the asynchronous unregister to finish, then clears the recorded identity. A failed unregister keeps the record and logs why.
+  - Afterwards the health rounds read the watchdog as not registered, the same path as turning it off in System Settings, and the menu offers "Turn On Watchdog".
 - **App Nap.** While armed, the app opts out of App Nap, so it isn't killed as hung. A napping app that isn't armed isn't killed either, as long as its journal is cleared: a journal left uncleared, or one that can't be read, counts as armed.
 
 Not yet checked on hardware:

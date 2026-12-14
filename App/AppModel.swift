@@ -31,6 +31,11 @@ final class AppModel {
     private(set) var awaitingWatchdog = false
     /// A "Turn On Watchdog" or "Turn On Watchdog Again" click is running.
     private(set) var turningWatchdogOn = false
+    /// A "Turn Off Watchdog" click is running.
+    private(set) var turningWatchdogOff = false
+    /// The last round read the watchdog as registered, enabled or awaiting
+    /// approval, so the menu offers Turn Off Watchdog.
+    private(set) var watchdogRegistered = false
     /// The other processes keeping the Mac awake, at the last snapshot.
     private(set) var alsoKeepingAwake: [KeepAwakeHolder] = []
     /// The busy watched processes the user's disarm holds off (#80).
@@ -250,6 +255,20 @@ final class AppModel {
         Task { await watchdogRegistrar.turnOnAgain(offeredBy: clickedIn, link: self) }
     }
 
+    /// The menu's "Turn Off Watchdog" is disabled while the app needs its
+    /// watchdog, from the published state. `needsWatchdog`, which the flow
+    /// checks, reads the same conditions live; keep the two in step.
+    var turnOffWatchdogDisabled: Bool {
+        state.isArmed || disarmFailed || showsStartingUp
+    }
+
+    /// The user's "Turn Off Watchdog". The registrar refuses while the app
+    /// is armed, in the state it was clicked in or by the time it runs.
+    func turnOffWatchdog() {
+        let clickedIn = state
+        Task { await watchdogRegistrar.turnOff(offeredBy: clickedIn, link: self) }
+    }
+
     /// The user's "Keep Awake Manually" for `duration`, or until they turn it
     /// off when nil.
     func keepAwakeManually(for duration: TimeInterval?) {
@@ -338,6 +357,7 @@ final class AppModel {
     /// bounded by the monitor) for the round's health.
     private func watchdogRound() async -> WatchdogHealth {
         let (registration, bundled) = await Self.readRegistration(from: launchAgent)
+        if registration.offersTurnOff != watchdogRegistered { watchdogRegistered = registration.offersTurnOff }
         noteLidGuardOpened()
         if let armed = watchdog.beginRound(
             registration: registration, recorded: watchdogRegistrar.recordedIdentity, bundled: bundled,
@@ -625,6 +645,45 @@ extension AppModel: WatchdogTurnOnLink {
     /// Normal health rounds take over, starting with one now.
     func turnOnEnded() {
         turningWatchdogOn = false
+        watchdog.turnOnEnded(at: UptimeClock.now())
+        guard launched else { return }
+        Task { await checkWatchdog() }
+    }
+}
+
+/// A turn-off flow, failing closed while it runs.
+extension AppModel: WatchdogTurnOffLink {
+    /// Armed, or a failed clear may have left the flag set: what the
+    /// heartbeats tell the watchdog. Until the launch pass has run, an
+    /// earlier run's journal may mean the flag is still set, and while
+    /// arming waits for the watchdog after the lid guard first opens, a
+    /// decision is pending on it: the app needs it then too. The same
+    /// conditions as the menu's `turnOffWatchdogDisabled`, read live.
+    var needsWatchdog: Bool {
+        !launched || arming?.awaitingWatchdog == true || isArmed || armDisarmFailed
+    }
+
+    /// The watchdog counts as not registered from now on, so nothing arms
+    /// on it while it's unregistered: replies stop counting, and Policy
+    /// runs at once on the unhealthy watchdog rather than waiting for a
+    /// round.
+    func turnOffStarted() {
+        turningWatchdogOff = true
+        watchdog.discardReplies()
+        watchdogHealth = .unhealthy(.notRegistered)
+        Self.logger.notice("turning the watchdog off; it counts as not registered meanwhile")
+        guard let arming else { return }
+        arming.watchdogHealthChanged(watchdogHealth, at: Date())
+        publish()
+    }
+
+    /// Normal health rounds take over, starting with one now: they read
+    /// the watchdog as not registered, or, after a failed unregister, as
+    /// healthy again once it replies. After an unregister the menu stops
+    /// offering Turn Off Watchdog at once, rather than at that round.
+    func turnOffEnded(unregistered: Bool) {
+        turningWatchdogOff = false
+        if unregistered { watchdogRegistered = false }
         watchdog.turnOnEnded(at: UptimeClock.now())
         guard launched else { return }
         Task { await checkWatchdog() }

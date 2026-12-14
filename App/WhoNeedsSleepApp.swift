@@ -92,10 +92,11 @@ struct StatusMenu: View {
             }
             if model.turningWatchdogOn {
                 Text("Turning the watchdog on…")
-            } else {
+            } else if !model.turningWatchdogOff {
                 watchdogFix
             }
         }
+        turnOffWatchdog
         if model.disarmFailed {
             Text("Couldn't clear the lid-sleep flag. Retrying.")
         }
@@ -167,6 +168,20 @@ struct StatusMenu: View {
             NSApplication.shared.terminate(nil)
         }
         .keyboardShortcut("q")
+    }
+
+    /// "Turn Off Watchdog" while the watchdog is registered, disabled while
+    /// the app needs it: armed, starting up, or a failed clear may have left
+    /// the flag set. The menu's state lines already say why.
+    @ViewBuilder private var turnOffWatchdog: some View {
+        if model.turningWatchdogOff {
+            Text("Turning the watchdog off…")
+        } else if model.watchdogRegistered, !model.turningWatchdogOn {
+            Button("Turn Off Watchdog") {
+                model.turnOffWatchdog()
+            }
+            .disabled(model.turnOffWatchdogDisabled)
+        }
     }
 
     /// The button for the watchdog problem the state names, if it has one.

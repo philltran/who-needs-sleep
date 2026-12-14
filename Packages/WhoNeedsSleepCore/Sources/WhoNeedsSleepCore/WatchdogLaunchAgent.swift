@@ -25,8 +25,9 @@ public struct WatchdogLaunchAgent: WatchdogLaunchService {
         try service.register()
     }
 
-    /// Only the turn-on flows call this, just before registering: "Turn On
-    /// Watchdog Again", and either button's one retry.
+    /// Only the user's flows call this: "Turn Off Watchdog", and the turn-on
+    /// flows just before registering ("Turn On Watchdog Again", and either
+    /// button's one retry).
     /// The asynchronous variant, because the SDK says the synchronous one
     /// doesn't wait for the service to be reaped, while after this one
     /// completes "it is safe to re-register the service" (SMAppService.h,

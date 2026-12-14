@@ -1,8 +1,12 @@
 # Uninstall
 
-1. Choose **Quit who-needs-sleep** in the menu. Quitting disarms.
-2. Turn off the watchdog: System Settings > General > Login Items & Extensions, and turn off **WhoNeedsSleep** under **Allow in the Background**. If you added the app under **Open at Login**, remove it there too.
-3. Delete the app and what it keeps:
+1. Turn off the watchdog: choose **Turn Off Watchdog** in the menu.
+   - It's greyed out while the app is armed: choose **Disarm** first. It's also greyed out for a moment while the app is starting up.
+   - If it stays greyed out because the lid-sleep flag couldn't be cleared, restart the Mac, which clears the flag, open the app, then turn the watchdog off. If it's still greyed out, turn it off in System Settings as below.
+   - If the app won't open, its menu doesn't offer the item, or the item stays greyed out, turn the watchdog off in System Settings instead: General > Login Items & Extensions, and turn off **WhoNeedsSleep** under **Allow in the Background**.
+2. If you added the app under **Open at Login** (System Settings > General > Login Items & Extensions), remove it there.
+3. Choose **Quit who-needs-sleep** in the menu. Quitting disarms.
+4. Delete the app and what it keeps:
 
    ```sh
    rm -rf /Applications/WhoNeedsSleep.app                    # or ~/Applications
@@ -11,6 +15,6 @@
    defaults delete dev.who-needs-sleep.app                   # the app's settings
    ```
 
-4. If you added `~/.local/bin` to your PATH just for `wns`, remove that line from your shell's startup file.
+5. If you added `~/.local/bin` to your PATH just for `wns`, remove that line from your shell's startup file.
 
 The lid-sleep flag doesn't outlive a restart, so restarting the Mac clears anything a crashed copy left behind.
