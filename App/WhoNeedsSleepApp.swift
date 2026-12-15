@@ -19,6 +19,10 @@ struct WhoNeedsSleepApp: App {
         // Opened only from the menu, never at launch or by restoration.
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
+
+        Settings {
+            SettingsView(model: appDelegate.model)
+        }
     }
 }
 
@@ -63,12 +67,9 @@ struct MenuBarIcon: View {
 }
 
 struct StatusMenu: View {
-    /// The manual override's durations. Settings make them configurable
-    /// later.
-    static let overrideHours = [1, 2, 4]
-
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         Text(model.indicator.menuLine)
@@ -134,10 +135,17 @@ struct StatusMenu: View {
         }
         Divider()
         Menu("Keep Awake Manually") {
-            ForEach(StatusMenu.overrideHours, id: \.self) { hours in
-                Button(hours == 1 ? "1 Hour" : "\(hours) Hours") {
-                    model.keepAwakeManually(for: TimeInterval(hours) * 3600)
+            // The durations set in Settings. Unreadable, no timed slot is
+            // offered; nothing disarms, as a running override keeps its end.
+            switch model.overrideMenu {
+            case .hours(let hours):
+                ForEach(hours, id: \.self) { hours in
+                    Button(hours == 1 ? "1 Hour" : "\(hours) Hours") {
+                        model.keepAwakeManually(for: TimeInterval(hours) * 3600)
+                    }
                 }
+            case .unreadable:
+                Text("Can't read the override durations")
             }
             Button("Until I Turn It Off") {
                 model.keepAwakeManually(for: nil)
@@ -161,6 +169,12 @@ struct StatusMenu: View {
             // the frontmost app's.
             NSApplication.shared.activate()
         }
+        Button("Settings…") {
+            openSettings()
+            // As for History, so the window doesn't open behind.
+            NSApplication.shared.activate()
+        }
+        .keyboardShortcut(",")
         Button("Install Command-Line Tool…") {
             Task { await CommandLineToolInstall.run() }
         }

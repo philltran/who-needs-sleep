@@ -36,6 +36,15 @@ final class AppModel {
     /// The last round read the watchdog as registered, enabled or awaiting
     /// approval, so the menu offers Turn Off Watchdog.
     private(set) var watchdogRegistered = false
+    /// The registration the last round read, for the first-run window's
+    /// Done (enabled only once the watchdog is registered and enabled).
+    private(set) var watchdogRegistration: WatchdogRegistration = .notRegistered
+    /// The watchdog's health as the last round read it, for the Settings
+    /// window's Permissions section.
+    private(set) var watchdogHealth = WatchdogHealth.unhealthy(.notResponding)
+    /// What Keep Awake Manually offers besides "Until I Turn It Off", read
+    /// again at every poll and whenever Settings saves (#19).
+    private(set) var overrideMenu = OverrideDurations.Menu.hours(OverrideDurations.defaults)
     /// The other processes keeping the Mac awake, at the last snapshot.
     private(set) var alsoKeepingAwake: [KeepAwakeHolder] = []
     /// The busy watched processes the user's disarm holds off (#80).
@@ -79,7 +88,6 @@ final class AppModel {
     @ObservationIgnored private var watchdog = WatchdogMonitor(journalFound: true, awaitingLidGuard: true)
     /// The arming path's lid guard, whose first open lets heartbeats start.
     @ObservationIgnored private var lidGuard: ReconnectingLidGuard?
-    @ObservationIgnored private var watchdogHealth = WatchdogHealth.unhealthy(.notResponding)
     @ObservationIgnored private let launchAgent = WatchdogLaunchAgent()
     @ObservationIgnored private let watchdogRegistrar = WatchdogRegistrar(
         service: WatchdogLaunchAgent(), defaults: UserDefaults.standard)
@@ -136,14 +144,6 @@ final class AppModel {
             }
         }
 
-        let watched: [WatchedAgent]
-        do {
-            watched = try WatchedAgentSettings.watchedAgents(in: UserDefaults.standard)
-        } catch {
-            Self.logger.error("the watched-agent setting can't be read; watching nothing")
-            watchedAgentsUnreadable = true
-            watched = []
-        }
 
         let journal = FileArmingJournal.standard()
         self.lidGuard = lidGuard
@@ -153,13 +153,16 @@ final class AppModel {
         // Not healthy until the watchdog has been heard from (fail closed).
         // Until the launch pass, the user's choices and health changes are
         // only recorded, so the menu stays on starting up.
+        // Reads the watched agents itself, failing closed in core.
         let arming = AgentArming(
-            watched: watched, controller: controller, watchdog: watchdogHealth, bootTime: SysctlBootTime(),
+            watching: UserDefaults.standard, controller: controller, watchdog: watchdogHealth, bootTime: SysctlBootTime(),
             sensors: LiveSafetySensors(display: PmsetDisplayPower(), defaults: UserDefaults.standard),
             latchJournal: FileSafetyLatchJournal.standard(), sessionLog: sessionLog,
             openSessionJournal: FileOpenSessionJournal.standard(), awaitingLaunch: true,
             awaitingLidGuard: !lidGuard.hasOpened)
         self.arming = arming
+        // Publishes the watched-agent flag and reads the override durations.
+        readSettings()
         // After AgentArming, which records a session the app stopped during.
         summaries.seed(from: sessionLog)
         if let latch = arming.latch {
@@ -194,6 +197,8 @@ final class AppModel {
             while !Task.isCancelled {
                 let snapshot = await Self.readSnapshot()
                 guard let self, !Task.isCancelled else { return }
+                // Settings take effect without relaunching (#19).
+                self.readSettings()
                 if self.launched {
                     arming.update(with: snapshot, at: Date())
                 } else {
@@ -298,6 +303,38 @@ final class AppModel {
         launchAgent.openLoginItemsSettings()
     }
 
+    /// The Settings window saved: the watched agents and override durations
+    /// are read again now, and Policy runs again at once, so a safety
+    /// setting saved while armed applies without waiting for the next poll.
+    func settingsChanged() {
+        readSettings()
+        guard let arming else { return }
+        arming.recheckPolicy(at: Date())
+        publish()
+    }
+
+    /// Reads the settings the arming path doesn't read for itself: the
+    /// watched agents, handed to the detector, and the override durations,
+    /// for the menu. The safety settings are read fresh by every decision.
+    private func readSettings() {
+        if let arming {
+            arming.watch(from: UserDefaults.standard)
+            if arming.watchedAgentsUnreadable != watchedAgentsUnreadable {
+                if arming.watchedAgentsUnreadable {
+                    Self.logger.error("the watched-agent setting can't be read; watching nothing")
+                } else {
+                    Self.logger.notice("the watched-agent setting can be read again")
+                }
+                watchedAgentsUnreadable = arming.watchedAgentsUnreadable
+            }
+        }
+        let menu = OverrideDurations.menu(in: UserDefaults.standard)
+        if menu != overrideMenu {
+            if menu == .unreadable { Self.logger.error("the override durations can't be read; offering no timed override") }
+            overrideMenu = menu
+        }
+    }
+
     /// Ends a second copy of the app at once (ADR-0014). It exits directly,
     /// never through the quit path: that disarms for quit, which would clear
     /// the flag and the journal the running copy shares.
@@ -358,6 +395,7 @@ final class AppModel {
     private func watchdogRound() async -> WatchdogHealth {
         let (registration, bundled) = await Self.readRegistration(from: launchAgent)
         if registration.offersTurnOff != watchdogRegistered { watchdogRegistered = registration.offersTurnOff }
+        if registration != watchdogRegistration { watchdogRegistration = registration }
         noteLidGuardOpened()
         if let armed = watchdog.beginRound(
             registration: registration, recorded: watchdogRegistrar.recordedIdentity, bundled: bundled,
@@ -683,7 +721,10 @@ extension AppModel: WatchdogTurnOffLink {
     /// offering Turn Off Watchdog at once, rather than at that round.
     func turnOffEnded(unregistered: Bool) {
         turningWatchdogOff = false
-        if unregistered { watchdogRegistered = false }
+        if unregistered {
+            watchdogRegistered = false
+            watchdogRegistration = .notRegistered
+        }
         watchdog.turnOnEnded(at: UptimeClock.now())
         guard launched else { return }
         Task { await checkWatchdog() }

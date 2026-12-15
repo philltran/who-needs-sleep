@@ -30,7 +30,7 @@ struct LaunchWaitTests {
     /// pass to come.
     func agentArming() -> AgentArming {
         AgentArming(
-            watched: WatchedAgent.defaults,
+            watching: InMemorySettingsStore(),
             controller: ArmingController(lidGuard: FakeLidGuard(calls), keepAwake: FakeKeepAwake(calls), journal: journal),
             watchdog: .unhealthy(.notResponding), bootTime: FakeBootTime(booted: booted), sensors: sensors,
             latchJournal: latchJournal, sessionLog: sessionLog, openSessionJournal: openSession, awaitingLaunch: true)

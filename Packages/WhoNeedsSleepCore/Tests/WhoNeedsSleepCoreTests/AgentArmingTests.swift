@@ -16,7 +16,7 @@ struct AgentArmingTests {
 
     func agentArming(watchdog: WatchdogHealth = .healthy) -> AgentArming {
         AgentArming(
-            watched: WatchedAgent.defaults,
+            watching: InMemorySettingsStore(),
             controller: ArmingController(lidGuard: FakeLidGuard(calls), keepAwake: FakeKeepAwake(calls), journal: journal),
             watchdog: watchdog, bootTime: FakeBootTime(booted: Recorded.start - 86400))
     }
@@ -150,7 +150,7 @@ struct AgentArmingTests {
     func alsoKeepingAwake() {
         let ownPID: Int32 = 90001
         let arming = AgentArming(
-            watched: WatchedAgent.defaults,
+            watching: InMemorySettingsStore(),
             controller: ArmingController(lidGuard: FakeLidGuard(calls), keepAwake: FakeKeepAwake(calls), journal: journal),
             watchdog: .healthy, bootTime: FakeBootTime(booted: Recorded.start - 86400), sensors: FakeSafetySensors(),
             latchJournal: FakeSafetyLatchJournal(), sessionLog: FakeSessionLog(),

@@ -305,7 +305,7 @@ extension [String] {
 
 extension Duration {
     /// "2 h", "90 min" or "1 h 30 min", for the safety rules' reasons.
-    var spoken: String {
+    public var spoken: String {
         let minutes = Int(components.seconds) / 60
         let seconds = Int(components.seconds) % 60
         if minutes == 0 || seconds != 0 { return "\(Int(components.seconds)) s" }

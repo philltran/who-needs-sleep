@@ -40,7 +40,7 @@ struct WatchdogAfterLidGuardOpensTests {
         _ = monitor.beginRound(registration: .enabled, armed: false, disarmFailed: false, at: uptime)
         let held = monitor.health(at: uptime)!
         let arming = AgentArming(
-            watched: WatchedAgent.defaults,
+            watching: InMemorySettingsStore(),
             controller: ArmingController(lidGuard: lidGuard, keepAwake: FakeKeepAwake(calls), journal: journal),
             watchdog: held, bootTime: FakeBootTime(booted: start - 3600), sensors: FakeSafetySensors(),
             latchJournal: FakeSafetyLatchJournal(), sessionLog: FakeSessionLog(),
@@ -126,7 +126,7 @@ struct WatchdogAfterLidGuardOpensTests {
     @Test("heard before the launch pass, the health and a chosen override are only recorded, and the launch pass applies")
     func heardBeforeLaunch() {
         let arming = AgentArming(
-            watched: WatchedAgent.defaults,
+            watching: InMemorySettingsStore(),
             controller: ArmingController(
                 lidGuard: FakeLidGuard(calls), keepAwake: FakeKeepAwake(calls), journal: journal),
             watchdog: .unhealthy(.notResponding), bootTime: FakeBootTime(booted: start - 3600),

@@ -34,7 +34,7 @@ struct UnjournaledLatchTests {
     /// from the same journals.
     func agentArming() -> AgentArming {
         AgentArming(
-            watched: WatchedAgent.defaults,
+            watching: InMemorySettingsStore(),
             controller: ArmingController(lidGuard: FakeLidGuard(calls), keepAwake: FakeKeepAwake(calls), journal: journal),
             watchdog: .healthy, bootTime: FakeBootTime(booted: booted), sensors: sensors, latchJournal: latchJournal,
             sessionLog: sessionLog, openSessionJournal: openSession)

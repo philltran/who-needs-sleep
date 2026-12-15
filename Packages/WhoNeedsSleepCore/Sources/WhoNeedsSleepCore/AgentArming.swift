@@ -34,6 +34,9 @@ public final class AgentArming {
     /// How many sessions the session log has taken since launch, recorded
     /// again or not, so the History window can re-read it when one is.
     public private(set) var sessionsRecorded = 0
+    /// The last `watch(from:)` couldn't read the watched-agent list, so
+    /// nothing is watched.
+    public private(set) var watchedAgentsUnreadable = false
     /// The busy watched processes the user's disarm still holds off (#80).
     public var heldOffAgents: [BusyAgent] {
         heldOff?.held ?? []
@@ -113,13 +116,16 @@ public final class AgentArming {
     /// the app's does; until then nothing applies a decision.
     /// `awaitingLidGuard` says the lid guard hasn't opened yet, so heartbeats
     /// are held and the watchdog's health is stale until it does.
+    /// The watched-agent list is read from `store` through `watch(from:)`,
+    /// so it's never left watching nothing while the list counts as
+    /// readable (#19).
     public init(
-        watched: [WatchedAgent], controller: ArmingController, watchdog: WatchdogHealth, bootTime: any BootTime,
+        watching store: any SettingsStore, controller: ArmingController, watchdog: WatchdogHealth, bootTime: any BootTime,
         sensors: any SafetySensors, latchJournal: any SafetyLatchJournal, sessionLog: any SessionLog,
         openSessionJournal: any OpenSessionJournal, ownPID: Int32 = ProcessInfo.processInfo.processIdentifier,
         awaitingLaunch: Bool = false, awaitingLidGuard: Bool = false
     ) {
-        detector = AgentDetector(watched: watched)
+        detector = AgentDetector(watched: [])
         self.awaitingLaunch = awaitingLaunch
         self.awaitingLidGuard = awaitingLidGuard
         self.controller = controller
@@ -182,6 +188,7 @@ public final class AgentArming {
         case nil:
             if atLaunch.dropped == nil { clearOpenSession() }
         }
+        watch(from: store)
     }
 
     /// The first pass after launch: resumes armed if there's a valid arming
@@ -224,6 +231,22 @@ public final class AgentArming {
         let decision = decide(snapshot, at: now)
         guard !awaitingWatchdog else { return controller.state }
         return apply(decision, at: now)
+    }
+
+    /// Reads the watched-agent list from `store` again, so a change in
+    /// Settings needs no relaunch (#19). It applies from the next reading;
+    /// an agent's hold-off already running keeps its start. A list that
+    /// can't be read watches nothing (fail closed) and sets
+    /// `watchedAgentsUnreadable` for the menu's warning; once it can be read
+    /// again, the flag clears.
+    public func watch(from store: any SettingsStore) {
+        do {
+            detector.watched = try WatchedAgentSettings.watchedAgents(in: store)
+            watchedAgentsUnreadable = false
+        } catch {
+            detector.watched = []
+            watchedAgentsUnreadable = true
+        }
     }
 
     /// The user's "Keep awake manually" for `duration`, or until they turn it

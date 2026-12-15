@@ -2,7 +2,7 @@
 
 - **Undocking with the lid closed is expected to sleep the Mac.** macOS resets the lid-sleep flag as power or the external display is disconnected, and decides about the lid in the same moment, before the app can set the flag again. This hasn't been measured yet. Dock and undock with the lid open.
 - **Plugging in power with the lid closed sleeps the Mac.** This was measured on macOS 26: the Mac began to sleep within about a second of the charger going in, before the app could set the flag again. Plug in with the lid open. Afterwards, the menu reports a guard failure.
-- **Codex thinking for more than 5 minutes without running a command looks idle,** so with the lid closed the Mac sleeps.
+- **Codex thinking for longer than its hold-off without running a command looks idle,** so with the lid closed the Mac sleeps. The hold-off is 5 minutes by default, and you can raise it to 1 hour in [Settings](first-run-and-settings.md#agents) > Agents.
 - **Claude Code installed with an old npm release** that runs as a Node script isn't watched. Update it, or use the native installer.
 - **A timed manual override follows the wall clock.** Setting the clock back makes it last longer. The battery cap and the hot-bag clock follow the wall clock too, so setting it back delays them.
 - **Display-off is skipped while any other display is connected,** including Sidecar and AirPlay displays, so the built-in display can stay on with the lid closed then.

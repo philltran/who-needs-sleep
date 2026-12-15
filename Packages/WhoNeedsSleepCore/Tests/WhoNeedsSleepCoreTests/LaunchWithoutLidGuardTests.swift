@@ -27,7 +27,7 @@ struct LaunchWithoutLidGuardTests {
     /// scripts.
     func agentArming(_ opener: GuardOpener) -> AgentArming {
         AgentArming(
-            watched: WatchedAgent.defaults,
+            watching: InMemorySettingsStore(),
             controller: ArmingController(
                 lidGuard: ReconnectingLidGuard(open: opener.open), keepAwake: FakeKeepAwake(calls), journal: journal),
             watchdog: .unhealthy(.notResponding), bootTime: FakeBootTime(booted: booted),

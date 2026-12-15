@@ -9,9 +9,9 @@ It's a personal tool, built for one workflow (Claude Code and Codex on Apple Sil
 The app is **armed** only while a **watched agent** is **busy**, or while you've chosen a **manual override**. While it's armed, closing the lid doesn't sleep the Mac. The rest of the time it's **disarmed**, and closing the lid sleeps the Mac as usual.
 
 - **Watched agents** are the Claude Code and Codex command-line tools. Desktop agent apps aren't watched, because they ask macOS to stay awake all day whether they're working or not.
-- **Busy** means the agent, or anything it launched, is asking macOS to stay awake or is running a tool command (a build, a test run, a shell command). An agent sitting idle at its prompt isn't busy. It stays busy for a short hold-off after both stop: 90 seconds for Claude Code and 5 minutes for Codex, which makes no keep-awake requests of its own.
+- **Busy** means the agent, or anything it launched, is asking macOS to stay awake or is running a tool command (a build, a test run, a shell command). An agent sitting idle at its prompt isn't busy. It stays busy for a short hold-off after both stop: by default 90 seconds for Claude Code and 5 minutes for Codex, which makes no keep-awake requests of its own.
 - The app checks every 2 seconds, so it arms within a few seconds of an agent getting busy.
-- **Manual override:** **Keep Awake Manually** in the menu arms the app for 1, 2 or 4 hours, or until you turn it off. A timed override ends on its own. A busy agent still counts as the reason while the override runs, and the override takes over when the agent finishes.
+- **Manual override:** **Keep Awake Manually** in the menu arms the app for 1, 2 or 4 hours (or the durations you set in Settings), or until you turn it off. A timed override ends on its own. A busy agent still counts as the reason while the override runs, and the override takes over when the agent finishes.
 - **Disarm** in the menu disarms at once, whatever the reason, and ends any override. It holds off the agent sessions busy at that moment until each is idle or has exited, or until the lid opens after being closed. Any other session that gets busy arms as usual, and so does a manual override chosen meanwhile. **Allow Agents Again** in the menu releases them all at once.
 - While armed, the app also keeps the Mac from idle-sleeping with the lid open. The display can still sleep.
 - **History…** in the menu opens a window listing the last 50 lid-closed sessions, newest first: start, end, arming reason, disarm reason, battery used, peak thermal state and network gaps and switches, with desk-mode sessions and ones the app stopped during marked. It shows a session as soon as it's recorded.
@@ -19,7 +19,7 @@ The app is **armed** only while a **watched agent** is **busy**, or while you've
 
 ## Install
 
-Download [`WhoNeedsSleep.zip`](https://github.com/philltran/who-needs-sleep/releases/latest/download/WhoNeedsSleep.zip) from the [latest release](https://github.com/philltran/who-needs-sleep/releases/latest), unzip it, move `WhoNeedsSleep.app` to Applications and open it. It needs a Mac with Apple Silicon, on macOS 15 or later. Then choose **Turn On Watchdog** in its menu: the app won't arm until you do.
+Download [`WhoNeedsSleep.zip`](https://github.com/philltran/who-needs-sleep/releases/latest/download/WhoNeedsSleep.zip) from the [latest release](https://github.com/philltran/who-needs-sleep/releases/latest), unzip it, move `WhoNeedsSleep.app` to Applications and open it. It needs a Mac with Apple Silicon, on macOS 15 or later. Its welcome window asks you to turn on the watchdog (crash protection): the app won't arm until you do.
 
 [Install and update](docs/user/install.md) has the details, and how to build the app from source instead.
 
@@ -27,6 +27,7 @@ Download [`WhoNeedsSleep.zip`](https://github.com/philltran/who-needs-sleep/rele
 
 - [Overview](docs/user/overview.md): what the app does, and the terms the guide uses (armed, busy, watched agent, manual override, watchdog…).
 - [Install and update](docs/user/install.md): requirements, downloading or building the app, and updating.
+- [First run and Settings](docs/user/first-run-and-settings.md): the welcome window, the Settings window and its Permissions section.
 - [The menu-bar icon](docs/user/menu-bar-icon.md).
 - [The `wns` command](docs/user/cli.md).
 - [Safety](docs/user/safety.md).
@@ -41,8 +42,7 @@ For questions, use [Discussions](https://github.com/philltran/who-needs-sleep/di
 
 Not built yet:
 
-- **Hotspot failover** onto your phone's hotspot when Wi‑Fi drops during a lid-closed session ([#17](https://github.com/philltran/who-needs-sleep/issues/17)), and **switch-back** to a known network ([#18](https://github.com/philltran/who-needs-sleep/issues/18)).
-- **First-run screen, Settings window, Permissions and start at login** ([#19](https://github.com/philltran/who-needs-sleep/issues/19)).
+- **Hotspot failover** onto your phone's hotspot when Wi‑Fi drops during a lid-closed session ([#17](https://github.com/philltran/who-needs-sleep/issues/17)), and **switch-back** to a known network ([#18](https://github.com/philltran/who-needs-sleep/issues/18)), with the hotspot's name and password and the Location permission in Settings.
 
 ## Development
 

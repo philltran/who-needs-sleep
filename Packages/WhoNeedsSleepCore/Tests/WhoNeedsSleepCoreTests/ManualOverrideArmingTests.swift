@@ -20,7 +20,7 @@ struct ManualOverrideArmingTests {
 
     func agentArming(watchdog: WatchdogHealth = .healthy, bootTime: FakeBootTime? = nil) -> AgentArming {
         AgentArming(
-            watched: WatchedAgent.defaults,
+            watching: InMemorySettingsStore(),
             controller: ArmingController(lidGuard: FakeLidGuard(calls), keepAwake: FakeKeepAwake(calls), journal: journal),
             watchdog: watchdog, bootTime: bootTime ?? thisBoot)
     }

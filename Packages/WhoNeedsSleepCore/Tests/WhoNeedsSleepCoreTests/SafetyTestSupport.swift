@@ -40,9 +40,11 @@ final class FakeSafetySensors: SafetySensors {
 
 extension AgentArming {
     /// Arming with calm safety readings, for tests about the other inputs.
-    convenience init(watched: [WatchedAgent], controller: ArmingController, watchdog: WatchdogHealth, bootTime: any BootTime) {
+    convenience init(
+        watching store: any SettingsStore, controller: ArmingController, watchdog: WatchdogHealth, bootTime: any BootTime
+    ) {
         self.init(
-            watched: watched, controller: controller, watchdog: watchdog, bootTime: bootTime,
+            watching: store, controller: controller, watchdog: watchdog, bootTime: bootTime,
             sensors: FakeSafetySensors(), latchJournal: FakeSafetyLatchJournal(), sessionLog: FakeSessionLog(),
             openSessionJournal: FakeOpenSessionJournal())
     }

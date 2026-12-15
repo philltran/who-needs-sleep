@@ -27,7 +27,7 @@ struct SessionResumeTests {
 
     func agentArming(bootedAt: Date?) -> AgentArming {
         AgentArming(
-            watched: WatchedAgent.defaults,
+            watching: InMemorySettingsStore(),
             controller: ArmingController(lidGuard: FakeLidGuard(calls), keepAwake: FakeKeepAwake(calls), journal: journal),
             watchdog: .healthy, bootTime: FakeBootTime(booted: bootedAt), sensors: sensors,
             latchJournal: FakeSafetyLatchJournal(), sessionLog: sessionLog, openSessionJournal: openSession)
@@ -1309,7 +1309,7 @@ struct SessionResumeTests {
 
         let droppedLog = FakeSessionLog()
         _ = AgentArming(
-            watched: WatchedAgent.defaults,
+            watching: InMemorySettingsStore(),
             controller: ArmingController(lidGuard: FakeLidGuard(calls), keepAwake: FakeKeepAwake(calls), journal: journal),
             watchdog: .healthy, bootTime: FakeBootTime(booted: booted), sensors: sensors,
             latchJournal: FakeSafetyLatchJournal(), sessionLog: droppedLog,

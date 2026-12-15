@@ -34,6 +34,16 @@ Amended in #22: Claude Code installed with npm is also a watched agent. Current 
 
 Amended in #42: for the "every child except helpers" signature (Codex), a child that ended since the last snapshot also counts as a tool command. A command shorter than the poll interval is rarely caught running, so a turn of short commands could otherwise outlast the hold-off and look idle. The signal is the app-server's reaped-children elapsed time (`proc_pid_rusage`, `ri_child_elapsed_abstime`), readable without privileges for a same-user process: when it grows between two consecutive readings of the same app-server, a child ended in between. Only the app-server's own value counts, not the CLI's or its update loop's. A first reading, including one from a new process on a reused pid, is only a baseline, and a value that can't be read counts as no growth. It isn't the rejected CPU fallback: it shows that a command ended, not how hard anything worked, and it has no threshold. A helper restarting counts once, the safe direction. Claude Code's signature is unchanged, since its own reaped children include its `caffeinate` restarts and would keep it busy all the time. The existing limitation, Codex reasoning with no command for longer than the hold-off, still stands.
 
+Amended in #19: the Settings window shows a checkbox and a hold-off for each built-in agent; process patterns and command signatures aren't editable there. The stored list (`watchedAgents`) holds each checked built-in as its name and hold-off only, resolved against the app's current definition when it's read. A stored copy of a built-in definition would otherwise mask a later fix to its patterns, such as a new Codex helper. A full definition, which only a hand edit writes (a custom agent, or a hand-edited helper list), still passes through untouched. Settings gives every full definition a row of its own, "set outside Settings", even when several share a name; unchecking one drops only that one, and saving never drops one that wasn't unchecked. A built-in's own row shows only when no full definition carries its name. No migration was needed: every list stored before reads as it did, unless a hold-off is out of range.
+
+The list is unreadable, so nothing is watched and the menu warns (fail closed), when:
+- a name-and-hold-off entry names no built-in agent;
+- its name appears anywhere else in the list, as another such entry or a full definition. Settings never writes that shape, and these entries are new in #19, so no older list changes meaning;
+- it has any key besides `name` and `holdOff`, such as a mistyped `proces`;
+- any entry's hold-off is outside 10 s to 1 h.
+
+The app reads the list again at every poll, so a change needs no relaunch. A list that turns unreadable disarms as an ordinary disarm, "no watched agent is busy", which ends the lid-closed session, so if it turns readable again with the lid still shut, the battery cap starts over. It takes a hand edit to get there, so this is accepted.
+
 ## Consequences
 
 - **The two kinds of error cost very different amounts.** A false idle with the lid closed sleeps the Mac and strands the agent; that is the failure this app exists to prevent. A false busy keeps the Mac awake a little longer, bounded by the battery cap, battery floor and hot bag rule. The hold-offs lean toward busy for that reason.

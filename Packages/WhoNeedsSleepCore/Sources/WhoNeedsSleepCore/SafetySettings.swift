@@ -52,17 +52,50 @@ public struct SafetySettings: Sendable, Equatable, Codable {
         } catch {
             throw Unreadable()
         }
-        guard settings.makesSense else { throw Unreadable() }
+        guard settings.isInBounds else { throw Unreadable() }
         return settings
     }
 
+    /// A value outside the bounds, which `store(_:in:)` refuses to write.
+    public struct OutOfBounds: Error, Equatable {}
+
+    /// Refuses a value outside the bounds, so the Settings window can't
+    /// write one that would then read as unreadable.
     public static func store(_ settings: SafetySettings, in store: any SettingsStore) throws {
+        guard settings.isInBounds else { throw OutOfBounds() }
         store.set(try JSONEncoder().encode(settings), forKey: key)
     }
 
-    /// A floor above 0 and at most 100, and every duration above 0. Tighter
-    /// bounds are the settings window's job (#19).
-    private var makesSense: Bool {
-        (1...100).contains(batteryFloor) && [batteryCap, thermalDebounce, hotBagDuration].allSatisfy { $0 > 0 }
+    /// The Settings window's save: re-reads the stored value first, and
+    /// refuses rather than write over it with `StoredSettingChanged` if it
+    /// changed since the window read it as `loaded`, or with
+    /// `StoredSettingUnreadable` if it can't be read. Out of bounds, refuses
+    /// with `OutOfBounds`.
+    public static func save(
+        _ settings: SafetySettings, in store: any SettingsStore, over loaded: StoredSettingVersion
+    ) throws {
+        try loaded.checkUnchanged(key, in: store)
+        do {
+            _ = try stored(in: store)
+        } catch {
+            throw StoredSettingUnreadable()
+        }
+        try Self.store(settings, in: store)
+    }
+
+    /// The bounds (#19, D19-2), checked on decode and used by the Settings
+    /// window's controls, so the two can't drift. A switched-off rule's
+    /// duration is checked too.
+    public static let batteryCapRange: ClosedRange<TimeInterval> = (5 * 60)...(12 * 3600)
+    public static let batteryFloorRange: ClosedRange<Int> = 1...100
+    public static let thermalDebounceRange: ClosedRange<TimeInterval> = 5...(10 * 60)
+    public static let hotBagDurationRange: ClosedRange<TimeInterval> = 60...(2 * 3600)
+
+    /// Every value within its bounds. Anything else stored is nonsense and
+    /// fails closed.
+    public var isInBounds: Bool {
+        Self.batteryCapRange.contains(batteryCap) && Self.batteryFloorRange.contains(batteryFloor)
+            && Self.thermalDebounceRange.contains(thermalDebounce)
+            && Self.hotBagDurationRange.contains(hotBagDuration)
     }
 }

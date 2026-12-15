@@ -19,7 +19,7 @@ struct HeldOffArmingTests {
 
     func agentArming(awaitingLaunch: Bool = false) -> AgentArming {
         AgentArming(
-            watched: WatchedAgent.defaults,
+            watching: InMemorySettingsStore(),
             controller: ArmingController(
                 lidGuard: FakeLidGuard(calls), keepAwake: FakeKeepAwake(calls), journal: FakeJournal(calls)),
             watchdog: .healthy, bootTime: FakeBootTime(booted: Recorded.start - 86400), sensors: sensors,

@@ -237,7 +237,7 @@ struct CLIRequestHandlerTests {
     func throughAgentArming() {
         let calls = CallLog()
         let arming = AgentArming(
-            watched: WatchedAgent.defaults,
+            watching: InMemorySettingsStore(),
             controller: ArmingController(
                 lidGuard: FakeLidGuard(calls), keepAwake: FakeKeepAwake(calls), journal: FakeJournal(calls)),
             watchdog: .healthy, bootTime: FakeBootTime(booted: Recorded.start - 86400))
@@ -275,7 +275,7 @@ struct CLIRequestHandlerTests {
     func recheckEndsAnExpiredOverride() {
         let calls = CallLog()
         let arming = AgentArming(
-            watched: WatchedAgent.defaults,
+            watching: InMemorySettingsStore(),
             controller: ArmingController(
                 lidGuard: FakeLidGuard(calls), keepAwake: FakeKeepAwake(calls), journal: FakeJournal(calls)),
             watchdog: .healthy, bootTime: FakeBootTime(booted: Recorded.start - 86400))

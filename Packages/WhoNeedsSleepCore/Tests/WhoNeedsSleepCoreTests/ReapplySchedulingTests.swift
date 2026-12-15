@@ -205,7 +205,7 @@ struct ReapplyHealthPolicyTests {
         let calls = calls
         lidGuard = FakeLidGuard(calls)
         arming = AgentArming(
-            watched: WatchedAgent.defaults,
+            watching: InMemorySettingsStore(),
             controller: ArmingController(lidGuard: lidGuard, keepAwake: FakeKeepAwake(calls), journal: FakeJournal(calls)),
             watchdog: .healthy, bootTime: FakeBootTime(booted: Recorded.start - 86400))
         arming.update(

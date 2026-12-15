@@ -22,7 +22,7 @@ struct SessionRecordingTests {
 
     func agentArming(bootedAt: Date? = Recorded.start - 86400) -> AgentArming {
         AgentArming(
-            watched: WatchedAgent.defaults,
+            watching: InMemorySettingsStore(),
             controller: ArmingController(lidGuard: FakeLidGuard(calls), keepAwake: FakeKeepAwake(calls), journal: journal),
             watchdog: .healthy, bootTime: FakeBootTime(booted: bootedAt), sensors: sensors,
             latchJournal: FakeSafetyLatchJournal(), sessionLog: sessionLog, openSessionJournal: openSession)

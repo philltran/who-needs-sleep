@@ -50,7 +50,7 @@ struct RecoveryReadingTests {
         let dying = FakeLidGuard(calls)
         let opener = GuardOpener([dying, nil, nil] + later)
         let arming = AgentArming(
-            watched: WatchedAgent.defaults,
+            watching: InMemorySettingsStore(),
             controller: ArmingController(
                 lidGuard: ReconnectingLidGuard(open: opener.open), keepAwake: FakeKeepAwake(calls), journal: journal),
             watchdog: .healthy, bootTime: FakeBootTime(booted: start - 3600), sensors: sensors,
@@ -237,7 +237,7 @@ struct FirstOpenRecoveryTests {
     ) -> (ReconnectingLidGuard, AgentArming, WarningEpisode) {
         let lidGuard = ReconnectingLidGuard(open: GuardOpener([nil, nil] + later).open)
         let arming = AgentArming(
-            watched: WatchedAgent.defaults,
+            watching: InMemorySettingsStore(),
             controller: ArmingController(lidGuard: lidGuard, keepAwake: FakeKeepAwake(calls), journal: journal),
             watchdog: .unhealthy(.notResponding), bootTime: FakeBootTime(booted: start - 3600),
             sensors: FakeSafetySensors(), latchJournal: FakeSafetyLatchJournal(), sessionLog: FakeSessionLog(),
@@ -326,7 +326,7 @@ struct FirstOpenRecoveryTests {
     func launchPassOpenWaits() {
         let lidGuard = ReconnectingLidGuard(open: GuardOpener([nil, FakeLidGuard(calls)]).open)
         let arming = AgentArming(
-            watched: WatchedAgent.defaults,
+            watching: InMemorySettingsStore(),
             controller: ArmingController(lidGuard: lidGuard, keepAwake: FakeKeepAwake(calls), journal: journal),
             watchdog: .unhealthy(.notResponding), bootTime: FakeBootTime(booted: start - 3600),
             sensors: FakeSafetySensors(), latchJournal: FakeSafetyLatchJournal(), sessionLog: FakeSessionLog(),

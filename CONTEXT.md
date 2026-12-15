@@ -38,7 +38,7 @@ Why the app last stopped being armed (agent finished, override expired, a safety
 ### Agents
 
 **Watched agent**:
-A coding-agent program on the user's list whose activity can arm the app (by default the Claude Code and Codex command-line tools).
+A coding-agent program on the user's list whose activity can arm the app (by default the Claude Code and Codex command-line tools). The list holds the built-in agents checked in Settings, each resolved against the app's current definition, and any full definition added by hand (ADR-0009).
 _Avoid_: tracked app, trigger app
 
 **Busy**:
@@ -57,7 +57,7 @@ _Avoid_: child process (helpers are children too), subprocess
 The per-agent rule in a watched agent's definition that tells its tool commands from its long-lived helpers: either the commands to count (Claude Code's `sh`/`bash`/`zsh -c` shells) or every child of a named process except known helpers (everything under Codex's `codex app-server` but its own helpers). Agents and their processes are matched by executable path and arguments, never by a substring of the command line.
 
 **Hold-off**:
-How long a watched agent must show no keep-awake request and no tool command before it stops counting as busy; set per agent.
+How long a watched agent must show no keep-awake request and no tool command before it stops counting as busy; set per agent, from 10 seconds to 1 hour.
 _Avoid_: grace period, timeout, debounce
 
 ### Sessions

@@ -6,11 +6,14 @@ import AppKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
+    private let firstRun = FirstRunWindow()
     private var signalSources: [any DispatchSourceSignal] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         handleTerminationSignals()
         model.start()
+        // After start, which ends a second copy before it shows anything.
+        firstRun.showIfNeeded(model: model)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
