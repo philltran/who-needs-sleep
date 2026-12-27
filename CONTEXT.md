@@ -112,7 +112,7 @@ What keeps the app from arming, for any arming reason, after a safety rule (othe
 _Avoid_: lockout, cooldown
 
 **Fail closed**:
-The principle that when the app cannot read a condition it depends on, or can no longer keep itself armed, it disarms. The one deliberate exception is a display that won't turn off, which warns instead.
+The principle that when the app cannot read a condition it depends on, or can no longer keep itself armed, it disarms. Which agents are busy counts as unreadable at once when the reading fails, and after 2 minutes of uptime when readings stop finishing; until then the last answer stands (ADR-0009). The one deliberate exception is a display that won't turn off, which warns instead.
 _Avoid_: fail safe (ambiguous about direction)
 
 **Guard failure**:
@@ -133,7 +133,7 @@ The separate companion that keeps watch over the app and, if the app stops respo
 _Avoid_: helper, daemon, backstop
 
 **Heartbeat**:
-The regular signal the app sends the watchdog, armed or not, saying whether it is armed; while armed, it proves the app is alive, not that macOS is answering, so a slow reading of the watchdog's registration doesn't hold it up. It waits for the first such reading since launch, and for the lid guard's first open, so an app that can't reach macOS power management stays silent and the watchdog's grace disarm still clears the flag. Silence from an app that says it isn't armed counts too when the journal says it armed (or can't be read), since the journal is written before the flag.
+The regular signal the app sends the watchdog, armed or not, saying whether it is armed; while armed, it proves the app is alive, not that macOS is answering, so a slow reading of the watchdog's registration doesn't hold it up. It waits for the first such reading since launch, and before that for the first reading of the running processes, and for the lid guard's first open, so an app that can't reach macOS power management stays silent and the watchdog's grace disarm still clears the flag. Silence from an app that says it isn't armed counts too when the journal says it armed (or can't be read), since the journal is written before the flag.
 
 **Healthy watchdog**:
 A watchdog that is registered and enabled, is unchanged since it was turned on (the same code identity macOS pinned), has answered a heartbeat within the last 25 seconds, checked at each heartbeat round, so a lost watchdog is noticed about 30 seconds after its last answer, and can still reach macOS power management to disarm. Whether it's registered and unchanged is read at every round. If those readings stop finishing, the last completed one counts for 2 minutes of uptime; after that the watchdog isn't healthy, because the app can't read its registration, until a reading finishes (ADR-0003). The app refuses to arm, and disarms, without a healthy watchdog.

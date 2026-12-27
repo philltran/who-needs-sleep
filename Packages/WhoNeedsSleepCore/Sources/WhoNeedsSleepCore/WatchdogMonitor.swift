@@ -37,17 +37,11 @@ public struct WatchdogMonitor: Sendable {
     public static let replyWait: Uptime = 5
     /// How long health waits for a reading in flight before going by the last
     /// one. A reading that takes this long is logged.
-    public static let readWait: Uptime = 5
+    public static let readWait: Uptime = ReadingSlot.slowAfter
     /// How long health may go by a completed reading while later ones don't
     /// finish. Long enough that a brief macOS stall doesn't put a lid-closed
     /// Mac to sleep; the watchdog's replies are checked throughout.
     public static let readingLimit: Uptime = 2 * 60
-
-    /// A reading that has started and not finished.
-    private struct ReadingInFlight {
-        var startedAt: Uptime
-        var slowLogged = false
-    }
 
     /// The last completed reading that counts.
     private struct CompletedReading {
@@ -82,7 +76,7 @@ public struct WatchdogMonitor: Sendable {
     /// flag with its own connection.
     private var awaitingLidGuard: Bool
     /// At most one: a stalled reading isn't started again (#86).
-    private var inFlight: ReadingInFlight?
+    private var slot = ReadingSlot()
     private var completed: CompletedReading?
     /// A reading has completed since launch, counted or not.
     private var hasRead = false
@@ -99,9 +93,6 @@ public struct WatchdogMonitor: Sendable {
     private var round: Round?
     private var pace = HeartbeatPace()
     private var events: [LogEvent] = []
-    /// The longest slow reading logged since one last finished within
-    /// `readWait`; nil when none has been.
-    private var longestSlowReading: Uptime?
     private var lastReply: WatchdogReply?
     /// When the app last heard that the watchdog isn't enabled. A reply to a
     /// heartbeat sent before that came from a watchdog that has stopped.
@@ -170,9 +161,7 @@ public struct WatchdogMonitor: Sendable {
     /// Whether to start a reading now: false while one is in flight, so a
     /// stalled one isn't piled onto. True counts it as started.
     public mutating func startReading(at now: Uptime) -> Bool {
-        guard inFlight == nil else { return false }
-        inFlight = ReadingInFlight(startedAt: now)
-        return true
+        slot.start(at: now)
     }
 
     /// The reading in flight finished at `finishedAt` on its own queue, and
@@ -183,11 +172,10 @@ public struct WatchdogMonitor: Sendable {
     public mutating func readingFinished(
         _ reading: WatchdogReading, recorded: WatchdogIdentity?, finishedAt: Uptime, at now: Uptime
     ) -> Bool {
-        guard let started = inFlight else { return false }
-        inFlight = nil
+        guard let finished = slot.finish(at: finishedAt) else { return false }
         hasRead = true
-        noteFinished(started, took: finishedAt - started.startedAt)
-        guard started.startedAt >= readingsCountFrom else { return false }
+        if let took = finished.slowTook { events.append(.registrationReadFinished(after: took)) }
+        guard finished.startedAt >= readingsCountFrom else { return false }
         completed = CompletedReading(reading: reading, recorded: recorded, at: finishedAt)
         expectsWatchdog = reading.registration == .enabled
         // A watchdog read as not enabled has stopped, so its replies mustn't
@@ -199,16 +187,6 @@ public struct WatchdogMonitor: Sendable {
             lastFoundOff = now
         }
         return true
-    }
-
-    /// Logs how long a slow reading took: always when its start was logged,
-    /// and otherwise unless one as slow already was.
-    private mutating func noteFinished(_ reading: ReadingInFlight, took: Uptime) {
-        let slow = took > Self.readWait
-        if reading.slowLogged || (slow && took > longestSlowReading ?? 0) {
-            events.append(.registrationReadFinished(after: took))
-        }
-        longestSlowReading = slow ? max(took, longestSlowReading ?? 0) : nil
     }
 
     /// What this round's heartbeat says, once a round, when it's due: at
@@ -301,7 +279,7 @@ public struct WatchdogMonitor: Sendable {
     /// for a reply to a heartbeat that hasn't gone out.
     public func health(at now: Uptime) -> WatchdogHealth? {
         guard hasRead else { return nil }
-        if let inFlight, now < max(inFlight.startedAt, readingsCountFrom) + Self.readWait { return nil }
+        if let startedAt = slot.startedAt, now < max(startedAt, readingsCountFrom) + Self.readWait { return nil }
         // A watchdog that isn't enabled has no reply to wait for.
         if expectsWatchdog, let sent = round?.heartbeatSentAt, now < sent + Self.replyWait,
             (lastReply?.at ?? -.infinity) < sent
@@ -343,12 +321,7 @@ public struct WatchdogMonitor: Sendable {
     /// late heartbeat. While readings go on being slow, only one that takes
     /// longer than any logged is logged.
     public mutating func takeEvents(at now: Uptime) -> [LogEvent] {
-        if let reading = inFlight, !reading.slowLogged, now >= reading.startedAt + Self.readWait,
-            now - reading.startedAt > longestSlowReading ?? 0
-        {
-            inFlight?.slowLogged = true
-            events.append(.registrationReadSlow(after: now - reading.startedAt))
-        }
+        if let sofar = slot.slowSoFar(at: now) { events.append(.registrationReadSlow(after: sofar)) }
         defer { events = [] }
         return events
     }

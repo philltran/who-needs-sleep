@@ -39,6 +39,13 @@ final class FakeSafetySensors: SafetySensors {
 }
 
 extension AgentArming {
+    /// A launch pass right after its only reading.
+    @discardableResult
+    func launch(with snapshot: SystemSnapshot?, watchdog: WatchdogHealth, at now: Date) -> Decision {
+        readAgents(from: snapshot, at: now)
+        return launch(watchdog: watchdog, at: now)
+    }
+
     /// Arming with calm safety readings, for tests about the other inputs.
     convenience init(
         watching store: any SettingsStore, controller: ArmingController, watchdog: WatchdogHealth, bootTime: any BootTime

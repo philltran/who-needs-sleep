@@ -9,8 +9,6 @@ import WhoNeedsSleepCore
 @MainActor
 @Observable
 final class AppModel {
-    /// "Arms within a few seconds" of an agent getting busy.
-    private static let pollInterval: Duration = .seconds(2)
     private nonisolated static let logger = Logger(subsystem: "dev.who-needs-sleep.app", category: "arming")
 
     private(set) var state: Decision = .disarmed(.noBusyAgent)
@@ -73,6 +71,9 @@ final class AppModel {
     }
 
     @ObservationIgnored private var arming: AgentArming?
+    /// Reads the running processes and drives `arming` from them; `loop` only
+    /// calls it every 2 s.
+    @ObservationIgnored private var polling: AgentPolling?
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var reapplyTimer: Task<Void, Never>?
     @ObservationIgnored private let events = ReapplyEventSources()
@@ -91,9 +92,18 @@ final class AppModel {
     @ObservationIgnored private let launchAgent = WatchdogLaunchAgent()
     /// Off the main actor and off the shared pool, since macOS can stall
     /// these reads (#86).
-    @ObservationIgnored private let registrationReader = WatchdogRegistrationReader {
+    @ObservationIgnored private let registrationReader = OwnQueueReader(name: "watchdog-registration") {
         let launchAgent = WatchdogLaunchAgent()
         return WatchdogReading(registration: launchAgent.registration(), bundled: launchAgent.bundledIdentity())
+    }
+    /// Reads the process list and keep-awake requests, likewise (#92).
+    @ObservationIgnored private let snapshotReader = OwnQueueReader<SystemSnapshot?>(name: "system-snapshot") {
+        do {
+            return try LiveSystemSnapshot.read()
+        } catch {
+            AppModel.logger.error("can't read the system snapshot: \(String(describing: error), privacy: .public)")
+            return nil
+        }
     }
     /// How many callers are waiting for a round's health now. While any is, a
     /// reading that finishes is theirs to judge.
@@ -216,32 +226,12 @@ final class AppModel {
         }
         publish()
 
-        loop = Task { [weak self] in
+        let polling = AgentPolling(arming: arming, reader: snapshotReader, app: self)
+        self.polling = polling
+        loop = Task {
             while !Task.isCancelled {
-                let snapshot = await Self.readSnapshot()
-                guard let self, !Task.isCancelled else { return }
-                // Settings take effect without relaunching (#19).
-                self.readSettings()
-                if self.launched {
-                    arming.update(with: snapshot, at: Date())
-                } else {
-                    // Waits for the watchdog's reply first, so an app it
-                    // relaunched doesn't disarm before hearing back.
-                    // It also waits for the first reading, however long
-                    // that takes, and sends no heartbeat until then.
-                    guard let health = await self.watchdogRound(), !Task.isCancelled else { return }
-                    self.watchdogHealth = health
-                    Self.logger.notice("watchdog at launch: \(String(describing: health), privacy: .public)")
-                    // Launch-time cleanup: resume armed, or clear whatever an
-                    // earlier run left behind.
-                    arming.launch(with: snapshot, watchdog: health, at: Date())
-                    self.watchdog.launched()
-                    self.launched = true
-                    self.starting = false
-                    self.startHeartbeat()
-                }
-                self.publish()
-                try? await Task.sleep(for: Self.pollInterval)
+                polling.poll()
+                try? await Task.sleep(for: AgentPolling.interval)
             }
         }
     }
@@ -251,6 +241,7 @@ final class AppModel {
         let firstStop = !stopped
         stopped = true
         cliSocket?.stop()
+        polling?.stop()
         loop?.cancel()
         loop = nil
         heartbeatTimer?.cancel()
@@ -345,7 +336,7 @@ final class AppModel {
     /// Reads the settings the arming path doesn't read for itself: the
     /// watched agents, handed to the detector, and the override durations,
     /// for the menu. The safety settings are read fresh by every decision.
-    private func readSettings() {
+    func readSettings() {
         if let arming {
             arming.watch(from: UserDefaults.standard)
             if arming.watchedAgentsUnreadable != watchedAgentsUnreadable {
@@ -494,10 +485,13 @@ final class AppModel {
 
     /// Slow readings and late heartbeats, in both logs.
     private func recordWatchdogEvents() {
-        for event in watchdog.takeEvents(at: UptimeClock.now()) {
-            Self.logger.notice("\(event.text, privacy: .public)")
-            eventLog.record(event)
-        }
+        for event in watchdog.takeEvents(at: UptimeClock.now()) { record(event) }
+    }
+
+    /// In both logs.
+    func record(_ event: LogEvent) {
+        Self.logger.notice("\(event.text, privacy: .public)")
+        eventLog.record(event)
     }
 
     /// Tells the watchdog the arming state now, outside a round.
@@ -633,18 +627,7 @@ final class AppModel {
         publish()
     }
 
-    /// Reads the process list and keep-awake requests off the main actor.
-    @concurrent
-    private nonisolated static func readSnapshot() async -> SystemSnapshot? {
-        do {
-            return try LiveSystemSnapshot.read()
-        } catch {
-            logger.error("can't read the system snapshot: \(String(describing: error), privacy: .public)")
-            return nil
-        }
-    }
-
-    private func publish() {
+    func publish() {
         guard let arming else { return }
         noteLidGuardOpened()
         let controller = arming.controller
@@ -742,6 +725,29 @@ final class AppModel {
             self.displayOff.checkIfDue(
                 armed: self.isArmed, lidClosed: ClamshellFlagLidGuard.readLidClosed(), at: Date())
             self.publish()
+        }
+    }
+}
+
+/// The polling's launch pass; it uses `readSettings()`, `publish()` and
+/// `record(_:)` as they are.
+extension AppModel: AgentPollingApp {
+    /// The launch pass waits for the watchdog's reply first, so an app it
+    /// relaunched doesn't disarm before hearing back. No heartbeat goes out
+    /// before this, however long the first reading takes.
+    func firstReadingCompleted() {
+        Task {
+            guard let health = await watchdogRound(), !stopped, let polling else { return }
+            watchdogHealth = health
+            Self.logger.notice("watchdog at launch: \(String(describing: health), privacy: .public)")
+            // Launch-time cleanup: resume armed, or clear whatever an earlier
+            // run left behind.
+            polling.launch(watchdog: health)
+            watchdog.launched()
+            launched = true
+            starting = false
+            startHeartbeat()
+            publish()
         }
     }
 }

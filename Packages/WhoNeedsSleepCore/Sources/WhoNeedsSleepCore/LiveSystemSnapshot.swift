@@ -110,7 +110,7 @@ public enum LiveSystemSnapshot {
 
     /// Whether the path leads into `/Volumes` or `/Network`, where a network
     /// volume that has stopped answering would stall any lookup, and so the
-    /// poll. The startup disk ignores case, and shows its own `/Volumes` under
+    /// reading. The startup disk ignores case, and shows its own `/Volumes` under
     /// `/System/Volumes/Data` too.
     private static func leadsToAnotherVolume(_ components: [Substring]) -> Bool {
         var top = components.prefix(4).map { $0.lowercased() }

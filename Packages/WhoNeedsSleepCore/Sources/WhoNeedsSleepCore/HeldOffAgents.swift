@@ -117,6 +117,15 @@ struct HeldOffAgents: Sendable, Equatable {
         return events
     }
 
+    /// Releases each held process whose agent is no longer watched, by name,
+    /// when there's no new reading to do it (#92). As at a reading, that's
+    /// because it no longer reads busy.
+    mutating func releaseUnwatched(watching names: Set<String>) -> [HeldOffEvent] {
+        let unwatched = held.filter { !names.contains($0.name) }
+        held.removeAll { !names.contains($0.name) }
+        return unwatched.map { .released($0, because: .idle) }
+    }
+
     /// A safety reading of the lid, nil when it can't be read, which counts
     /// as closed.
     mutating func lid(closed: Bool?) -> [HeldOffEvent] {

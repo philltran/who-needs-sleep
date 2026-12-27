@@ -27,6 +27,13 @@ public enum LogEvent: Sendable, Equatable {
     case registrationReadSlow(after: Uptime)
     /// A slow reading finished, this long after it started.
     case registrationReadFinished(after: Uptime)
+    /// A reading of the running processes is still going, this long after it
+    /// started.
+    case agentReadSlow(after: Uptime)
+    /// A slow reading of them finished, this long after it started.
+    case agentReadFinished(after: Uptime)
+    /// None has completed for `AgentPolling.readingLimit`.
+    case agentReadLimitPassed
     /// Nil when it can't be read.
     case lidAtLaunch(closed: Bool?)
     case lidClosed
@@ -77,6 +84,11 @@ public enum LogEvent: Sendable, Equatable {
         case .registrationReadSlow(let sofar):
             "still reading the watchdog's registration after \(Int(sofar.rounded())) s"
         case .registrationReadFinished(let took): "reading the watchdog's registration took \(Int(took.rounded())) s"
+        case .agentReadSlow(let sofar): "still reading the running processes after \(Int(sofar.rounded())) s"
+        case .agentReadFinished(let took): "reading the running processes took \(Int(took.rounded())) s"
+        case .agentReadLimitPassed:
+            "no reading of the running processes has finished for \(Duration.seconds(AgentPolling.readingLimit).spoken); "
+                + "can't read which agents are running"
         case .lidAtLaunch(closed: true?): "lid closed at launch"
         case .lidAtLaunch(closed: false?): "lid open at launch"
         case .lidAtLaunch(closed: nil): "lid state at launch can't be read"

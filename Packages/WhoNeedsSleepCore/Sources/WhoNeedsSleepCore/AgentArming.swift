@@ -3,9 +3,10 @@ import os
 
 /// The arming path: a system snapshot goes through AgentDetector and Policy,
 /// with the user's manual override or disarm and the safety rules' readings,
-/// and the decision drives the ArmingController. Between snapshots, every
-/// re-apply while armed runs Policy again on the last agent activity first, so
-/// an override that has ended disarms instead of setting the flag again, and
+/// and the decision drives the ArmingController. A poll whose reading is still
+/// in flight decides on the last agent activity (#92). Between polls, every
+/// re-apply while armed runs Policy again on that activity first, so an
+/// override that has ended disarms instead of setting the flag again, and
 /// Policy runs again whenever the guard's health changes, so an unhealthy guard
 /// disarms at once; a change in the watchdog's health, or the user's choice,
 /// does the same. A reading whose disarm reopens the lid guard's lost
@@ -112,7 +113,7 @@ public final class AgentArming {
     /// and the open session, so its clocks carry on. A journaled session that
     /// doesn't carry on is recorded as ended when the app stopped, unless it
     /// journaled a disarm that isn't fail closed, which gives its true end.
-    /// `awaitingLaunch` says `launch(with:watchdog:at:)` will run first, as
+    /// `awaitingLaunch` says `launch(watchdog:at:)` will run first, as
     /// the app's does; until then nothing applies a decision.
     /// `awaitingLidGuard` says the lid guard hasn't opened yet, so heartbeats
     /// are held and the watchdog's health is stale until it does.
@@ -194,9 +195,10 @@ public final class AgentArming {
     /// The first pass after launch: resumes armed if there's a valid arming
     /// reason now, and otherwise clears whatever an earlier run left behind.
     /// `watchdog` is the first reading of its health, waited for so that an
-    /// app the watchdog relaunched doesn't disarm before it hears back.
+    /// app the watchdog relaunched doesn't disarm before it hears back. The
+    /// agent activity is what `readAgents(from:at:)` has read meanwhile.
     @discardableResult
-    public func launch(with snapshot: SystemSnapshot?, watchdog: WatchdogHealth, at now: Date) -> Decision {
+    public func launch(watchdog: WatchdogHealth, at now: Date) -> Decision {
         self.watchdog = watchdog
         let stale = controller.readJournalAtLaunch()
         let bootedAt = bootTime.bootedAt()
@@ -206,7 +208,8 @@ public final class AgentArming {
         if heldOff == nil {
             override = activeOverride(at: now) ?? stale.unexpiredOverride(at: now, bootedAt: bootedAt)
         }
-        let decision = decide(snapshot, at: now)
+        forgetUnwatchedAgents()
+        let decision = policyDecision(at: now)
         let healthBefore = controller.health
         controller.launch(
             decision, override: activeOverride(at: now), sessionStart: clocks.sessionStart, bootedAt: bootedAt,
@@ -220,7 +223,8 @@ public final class AgentArming {
 
     /// Pass nil when the snapshot couldn't be read; that disarms (fail
     /// closed). Returns what the app is now doing. Before the launch pass,
-    /// which reads its own snapshot, it only sets or ends the safety latch.
+    /// which goes by `readAgents(from:at:)`, it only sets or ends the safety
+    /// latch.
     @discardableResult
     public func update(with snapshot: SystemSnapshot?, at now: Date) -> Decision {
         if awaitingLaunch {
@@ -228,8 +232,22 @@ public final class AgentArming {
             return controller.state
         }
         // Agent activity is read, for the decision once the watchdog is heard.
-        let decision = decide(snapshot, at: now)
+        readAgents(from: snapshot, at: now)
+        let decision = policyDecision(at: now)
         guard !awaitingWatchdog else { return controller.state }
+        return apply(decision, at: now)
+    }
+
+    /// A poll whose reading is still in flight (#92): Policy runs again on the
+    /// last agent activity, with fresh safety readings, and applies. The
+    /// detector doesn't run, so no hold-off starts again or runs out, and no
+    /// agent still watched is released from the user's disarm as idle or gone.
+    /// Before the launch pass, it only sets or ends the safety latch.
+    @discardableResult
+    public func updateWithoutReading(at now: Date) -> Decision {
+        forgetUnwatchedAgents()
+        let decision = policyDecision(at: now)
+        guard !deferring else { return controller.state }
         return apply(decision, at: now)
     }
 
@@ -427,7 +445,11 @@ public final class AgentArming {
         if activeOverride(at: now) == nil { override = nil }
     }
 
-    private func decide(_ snapshot: SystemSnapshot?, at now: Date) -> Decision {
+    /// Reads agent activity from `snapshot`, nil when it couldn't be read, and
+    /// decides nothing: what comes next goes by it. While the launch pass waits
+    /// for the watchdog, every reading comes here, so each agent's hold-off
+    /// counts from the reading that last saw it active (#92).
+    public func readAgents(from snapshot: SystemSnapshot?, at now: Date) {
         agents = if let snapshot { .read(detector.busyAgents(in: snapshot, at: now)) } else { .unreadable }
         alsoKeepingAwake =
             snapshot.map {
@@ -436,8 +458,18 @@ public final class AgentArming {
         if let snapshot, case .read(let busy) = agents {
             agentsRead = true
             heldOffLog += heldOff?.read(busy: busy, processes: snapshot.processes) ?? []
+        } else {
+            forgetUnwatchedAgents()
         }
-        return policyDecision(at: now)
+    }
+
+    /// Without a new reading, an agent no longer on the watched list stops
+    /// counting as busy, and being held off, as it would at one. One added to
+    /// the list waits for a reading.
+    private func forgetUnwatchedAgents() {
+        let watched = Set(detector.watched.map(\.name))
+        if case .read(let busy) = agents { agents = .read(busy.filter { watched.contains($0.name) }) }
+        heldOffLog += heldOff?.releaseUnwatched(watching: watched) ?? []
     }
 
     /// Reads the safety inputs fresh for each decision, folds them into the

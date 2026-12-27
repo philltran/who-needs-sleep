@@ -4,16 +4,17 @@ import Synchronization
 import Testing
 import WhoNeedsSleepCore
 
-/// Where the reads of the watchdog's registration run (#86): on a thread of
-/// their own, so one that stalls holds up nothing else.
-@Suite("Watchdog registration reader")
-struct WatchdogRegistrationReaderTests {
+/// Where the reads of the watchdog's registration (#86) and of the running
+/// processes (#92) run: on a thread of their own, so one that stalls holds up
+/// nothing else.
+@Suite("Reader with its own queue")
+struct OwnQueueReaderTests {
     let enabled = WatchdogReading(registration: .enabled, bundled: .cdhash("5f1c0e2a"))
 
     @Test("a reading comes back on the main actor with when it finished")
     func finishes() async {
         let before = UptimeClock.now()
-        let reader = WatchdogRegistrationReader { [enabled] in enabled }
+        let reader = OwnQueueReader(name: "test") { [enabled] in enabled }
 
         let (reading, finishedAt) = await withCheckedContinuation { done in
             reader.start { reading, finishedAt in
@@ -34,7 +35,7 @@ struct WatchdogRegistrationReaderTests {
         let count = ProcessInfo.processInfo.activeProcessorCount * 2
         let started = DispatchSemaphore(value: 0)
         let readers = (0..<count).map { _ in
-            WatchdogRegistrationReader { [enabled] in
+            OwnQueueReader(name: "test") { [enabled] in
                 started.signal()
                 release.wait()
                 return enabled
