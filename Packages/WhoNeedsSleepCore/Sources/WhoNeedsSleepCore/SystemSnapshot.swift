@@ -7,7 +7,11 @@ public struct ProcessRecord: Sendable, Equatable {
     /// Together with `pid`, identifies the process across snapshots: a reused
     /// pid has a later start time.
     public var startTime: Date
-    /// The resolved path of the running executable, not `argv[0]`.
+    /// The resolved path of the running executable, not `argv[0]`. Once its file
+    /// has been deleted, it's the path the process was started by, with links
+    /// resolved. Empty when the first can't be read and the second can't be
+    /// read or placed: it's relative, its links lead in a circle or can't be
+    /// read, or it leads to another volume.
     public var executablePath: String
     /// The command-line arguments after `argv[0]`.
     public var arguments: [String]

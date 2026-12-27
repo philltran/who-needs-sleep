@@ -12,7 +12,10 @@ public protocol WatchdogProcesses: Sendable {
     func sigkill(_ pid: Int32) -> Int32?
 }
 
-/// The real processes, through `proc_pidpath` and `kill(2)`.
+/// The real processes, through `proc_pidpath` and `kill(2)`. Unlike the
+/// snapshot's, this path never falls back to the one a process was started by:
+/// that's what the process was started as, not proof of what it is, and a
+/// process is heard or killed only on proof.
 public struct SystemProcesses: WatchdogProcesses {
     public init() {}
 

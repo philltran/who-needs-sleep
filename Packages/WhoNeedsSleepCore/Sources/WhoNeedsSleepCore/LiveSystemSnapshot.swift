@@ -3,9 +3,10 @@ import Foundation
 import IOKit.pwr_mgt
 
 /// Reads a SystemSnapshot from the running system: every process from
-/// `libproc`, its arguments from `KERN_PROCARGS2`, its reaped children's
-/// elapsed time from `proc_pid_rusage`, and the power assertions by owning
-/// process from IOKit. Read-only; it changes nothing.
+/// `libproc`, its arguments from `KERN_PROCARGS2` (and its executable path,
+/// once its file has been deleted), its reaped children's elapsed time from
+/// `proc_pid_rusage`, and the power assertions by owning process from IOKit.
+/// Read-only; it changes nothing.
 public enum LiveSystemSnapshot {
     public enum ReadError: Error, Equatable {
         case processListUnreadable
@@ -36,9 +37,11 @@ public enum LiveSystemSnapshot {
         guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
         let startTime = Date(
             timeIntervalSince1970: TimeInterval(info.pbi_start_tvsec) + TimeInterval(info.pbi_start_tvusec) / 1_000_000)
+        let started = processArguments(pid)
         return ProcessRecord(
             pid: pid, parentPID: pid_t(info.pbi_ppid), startTime: startTime,
-            executablePath: executablePath(pid), arguments: arguments(pid),
+            executablePath: executablePath(pid) ?? started.flatMap { startedPath($0.executablePath) } ?? "",
+            arguments: started?.arguments ?? [],
             reapedChildrenElapsed: reapedChildrenElapsed(of: pid))
     }
 
@@ -53,23 +56,96 @@ public enum LiveSystemSnapshot {
         return result == 0 ? usage.ri_child_elapsed_abstime : nil
     }
 
-    private static func executablePath(_ pid: pid_t) -> String {
+    /// The kernel's path of the running executable, or nil when it has none:
+    /// the process is exiting, or its file was deleted while it keeps running,
+    /// for days in some cases (#84). An app update can do that, by moving the
+    /// old file aside and then deleting it. A file only moved, or replaced
+    /// where it is, still has its path.
+    private static func executablePath(_ pid: pid_t) -> String? {
         // PROC_PIDPATHINFO_MAXSIZE is a macro Swift doesn't import.
         var buffer = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
         let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
-        guard length > 0 else { return "" }
+        guard length > 0 else { return nil }
         return String(decoding: buffer.prefix(Int(length)), as: UTF8.self)
     }
 
-    /// The arguments after `argv[0]`, or none when they can't be read (another
-    /// user's process).
-    private static func arguments(_ pid: pid_t) -> [String] {
+    /// The exec path with its links resolved, or nil when it can't stand in for
+    /// the kernel's path. Used only once the kernel can't name the running
+    /// file, because it was deleted, so part of the path may be missing: each
+    /// link is followed on its own, as it is now, and what's missing stays as
+    /// written.
+    ///
+    /// Links are resolved so a link into an app bundle can't hide the bundle
+    /// from a pattern that leaves bundles out. A relative path is no use for
+    /// the same reason: the folder it started from may have changed since. Nor
+    /// is one with a link that can't be read, or that leads to another volume.
+    static func startedPath(_ execPath: String, readLink: (String) -> LinkReading = readLink) -> String? {
+        guard execPath.hasPrefix("/") else { return nil }
+        var resolved: [Substring] = []
+        var pending = Array(execPath.split(separator: "/").reversed())
+        var linksFollowed = 0
+        while let component = pending.popLast() {
+            switch component {
+            case ".": continue
+            case "..": _ = resolved.popLast()
+            default:
+                resolved.append(component)
+                // Checked before the lookup, which has no time limit.
+                guard !leadsToAnotherVolume(resolved) else { return nil }
+                let target: String
+                switch readLink("/" + resolved.joined(separator: "/")) {
+                case .leads(let to): target = to
+                case .notALink: continue
+                case .unreadable: return nil
+                }
+                linksFollowed += 1
+                // The kernel's own limit; links can lead back to themselves.
+                guard linksFollowed <= MAXSYMLINKS else { return nil }
+                if target.hasPrefix("/") { resolved = [] } else { resolved.removeLast() }
+                pending += target.split(separator: "/").reversed()
+            }
+        }
+        return "/" + resolved.joined(separator: "/")
+    }
+
+    /// Whether the path leads into `/Volumes` or `/Network`, where a network
+    /// volume that has stopped answering would stall any lookup, and so the
+    /// poll. The startup disk ignores case, and shows its own `/Volumes` under
+    /// `/System/Volumes/Data` too.
+    private static func leadsToAnotherVolume(_ components: [Substring]) -> Bool {
+        var top = components.prefix(4).map { $0.lowercased() }
+        if top.starts(with: ["system", "volumes", "data"]) { top.removeFirst(3) }
+        return top.first == "volumes" || top.first == "network"
+    }
+
+    /// What one lookup of a possible symbolic link shows.
+    enum LinkReading {
+        case leads(to: String)
+        /// Something other than a link, or nothing at all.
+        case notALink
+        /// There may be a link, but it can't be read.
+        case unreadable
+    }
+
+    private static func readLink(_ path: String) -> LinkReading {
+        var buffer = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
+        let length = readlink(path, &buffer, buffer.count)
+        guard length < 0 else { return .leads(to: String(decoding: buffer.prefix(length), as: UTF8.self)) }
+        switch errno {
+        case EINVAL, ENOENT, ENOTDIR: return .notALink
+        default: return .unreadable
+        }
+    }
+
+    /// The exec path and arguments the process was started with, or nil when
+    /// they can't be read (another user's process).
+    private static func processArguments(_ pid: pid_t) -> ProcessArguments? {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
-        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0 else { return [] }
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0 else { return nil }
         var buffer = [UInt8](repeating: 0, count: size)
-        guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0 else { return [] }
-        return ProcessArguments(procargs2: Array(buffer.prefix(size)))?.arguments ?? []
+        guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0 else { return nil }
+        return ProcessArguments(procargs2: Array(buffer.prefix(size)))
     }
 
     static func assertions() throws(ReadError) -> [PowerAssertion] {
