@@ -95,6 +95,13 @@ body:
         Only when the problem involves a lid-closed session. It lists when your recent lid-closed sessions started and ended, which shows when your Mac was closed and on the move, and why the app armed and disarmed. Check it for anything you'd rather not share before pasting, and cut it down to the sessions that matter.
       render: json
   - type: textarea
+    id: event-log
+    attributes:
+      label: Lines from the event log
+      description: |
+        The lines around the time of the problem, from both `app-events.log` and `watchdog-events.log` in `~/Library/Application Support/who-needs-sleep`. [The event log](https://github.com/philltran/who-needs-sleep/blob/main/docs/user/how-it-works.md#the-event-log) explains what they hold; times are in UTC. They show when your Mac was open, closed, asleep and in use. Check them for anything you'd rather not share before pasting, and leave out the days that don't matter.
+      render: text
+  - type: textarea
     id: anything-else
     attributes:
       label: Anything else

@@ -48,6 +48,8 @@ public final class WatchdogRunner {
     /// process it hears from or kills.
     private let appExecutable: URL?
     private let processes: any WatchdogProcesses
+    /// Never waits for the disk, so it can't delay a kill or a disarm.
+    private let events: EventLog
     private let listener = NSXPCListener(machServiceName: WatchdogService.machServiceName)
     private var listenerDelegate: ListenerDelegate?
     private var exitSource: (any DispatchSourceProcess)?
@@ -58,9 +60,10 @@ public final class WatchdogRunner {
     /// found from the bundle around it.
     public init(
         journal: any ArmingJournal, openLidGuard: @escaping @Sendable () -> (any LidGuard)?, watchdogExecutable: URL,
-        processes: any WatchdogProcesses = SystemProcesses()
+        events: EventLog, processes: any WatchdogProcesses = SystemProcesses()
     ) {
         self.journal = journal
+        self.events = events
         self.processes = processes
         appBundle = Self.appBundle(containing: watchdogExecutable)
         appExecutable = Self.appExecutable(forWatchdogAt: watchdogExecutable)
@@ -78,7 +81,8 @@ public final class WatchdogRunner {
             return opened
         }
         return WatchdogRunner(
-            journal: FileArmingJournal.standard(), openLidGuard: openLidGuard, watchdogExecutable: executable)
+            journal: FileArmingJournal.standard(), openLidGuard: openLidGuard, watchdogExecutable: executable,
+            events: .watchdog())
     }
 
     /// The `.app` around an executable in its `Contents/MacOS`, or nil.
@@ -176,6 +180,9 @@ public final class WatchdogRunner {
 
     /// Listens and runs until launchd stops it.
     public func run() -> Never {
+        let version = BundleVersion.main
+        events.record(.watchdogStarted(version: version.version, build: version.build, pid: getpid()))
+        events.startTrimming()
         if !lidGuard.canDisarm {
             Self.logger.error("can't reach macOS power management; heartbeats will say the watchdog can't disarm")
         }
@@ -260,6 +267,7 @@ public final class WatchdogRunner {
     /// Kills the hung app; a kill that finds it gone is its exit.
     private func killApp(_ pid: Int32) -> [Watchdog.Event] {
         let outcome = Self.kill(pid, appExecutable: appExecutable, processes: processes)
+        events.record(.appKill(pid: pid, outcome))
         switch outcome {
         case .notTheApp:
             Self.logger.notice("the app (\(pid)) is gone; counting it as exited")
@@ -286,6 +294,7 @@ public final class WatchdogRunner {
         } else {
             Self.logger.notice("relaunching the app")
         }
+        events.record(.relaunch(retry: retry))
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
         // Never a second copy: one would exit while the dying app holds the
@@ -297,8 +306,10 @@ public final class WatchdogRunner {
         // The grace's retry covers a relaunch that started nothing.
         // `@Sendable`, so it doesn't inherit the main actor: LaunchServices
         // calls it on a queue of its own.
-        NSWorkspace.shared.openApplication(at: appBundle, configuration: configuration) { @Sendable app, error in
+        NSWorkspace.shared.openApplication(at: appBundle, configuration: configuration) { @Sendable [events] app, error in
             if let error {
+                let code = error as NSError
+                events.record(.relaunchFailed(domain: code.domain, code: code.code))
                 Self.logger.error("couldn't relaunch the app: \(String(describing: error), privacy: .public)")
             } else if let app {
                 Self.logger.notice("relaunch opened the app as \(app.processIdentifier), terminated: \(app.isTerminated)")
@@ -310,7 +321,9 @@ public final class WatchdogRunner {
 
     /// Clears the flag unconditionally (ADR-0007).
     private func disarm(_ cause: Watchdog.DisarmCause) -> [Watchdog.Event] {
-        guard lidGuard.disarm() else {
+        let cleared = lidGuard.disarm()
+        if let event = LogEvent.watchdogDisarm(cause, cleared: cleared) { events.record(event) }
+        guard cleared else {
             Self.logger.error("\(Self.clearFailedLine(cause), privacy: .public)")
             return [.disarmFailed]
         }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// The app's own folder in Application Support. The journals and the `wns`
+/// The app's own folder in Application Support. The journals, the logs and the `wns`
 /// socket all live here, so the CLI and the app agree on where to look.
 enum AppSupport {
     /// `~/Library/Application Support/who-needs-sleep/`.

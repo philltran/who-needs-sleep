@@ -72,6 +72,10 @@ The short account shown when the lid opens after a lid-closed session: how long 
 **Session log**:
 The record of the last 50 lid-closed sessions, each with its start, end, arming reason, disarm reason, battery used, peak thermal state and network events (the first 10 and last 90 of them). Desk-mode sessions are recorded too, and so is a session the app stopped during (a crash, quit or restart): one dropped at launch ends at its open session's last journaling, and one resumed that ends before the launch pass has decided ends at that reading. If its open session journaled a disarm that isn't fail closed, it's recorded instead as the running app would have recorded it, ending at that disarm with its reason and when the Mac slept. Left out are start-unknown sessions, resumed from an open-session or arming journal that couldn't be read, since nothing true is known of them but that they ran; a session with no open session journaled, when the launch finds the lid open or no arming in this boot; and a session resumed from an open-session journal that couldn't be cleared after its session was recorded complete, as that record stays.
 
+**Event log**:
+The record of what the app and the watchdog did (launches and quits, arming and disarming, the lid, sleep and wake, warnings, safety rules, the watchdog's health and its kills, relaunches and disarms), kept so a problem can be explained days later. The app and the watchdog each write their own file, holding 30 days and 5 MB between them, with nothing private in it. No decision reads it (ADR-0015). It isn't the session log, which records lid-closed sessions for the user.
+_Avoid_: log (unqualified), history
+
 **Open session**:
 The lid-closed session in progress, journaled when it starts and whenever one of its fields changes, so a relaunch in the same boot carries its clocks on (ADR-0013). Its fields include its latest battery reading and the disarmed stretch in effect, so a session the app stops during keeps its battery used, and after a disarm its true record.
 

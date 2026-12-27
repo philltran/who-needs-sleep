@@ -45,7 +45,7 @@ public struct MenuBarIndicator: Sendable, Equatable {
 
     /// A warning by what it is, not by its words: a guard failure's clock
     /// time follows the time zone.
-    enum Warning: Sendable, Equatable {
+    public enum Warning: Sendable, Equatable {
         case disarmReason(DisarmReason)
         case flagMayBeSet
         case guardFailure(GuardFailure)

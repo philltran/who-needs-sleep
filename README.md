@@ -31,7 +31,7 @@ Download [`WhoNeedsSleep.zip`](https://github.com/philltran/who-needs-sleep/rele
 - [The menu-bar icon](docs/user/menu-bar-icon.md).
 - [The `wns` command](docs/user/cli.md).
 - [Safety](docs/user/safety.md).
-- [How it works without root](docs/user/how-it-works.md), and checking the state yourself.
+- [How it works without root](docs/user/how-it-works.md), checking the state yourself, and the event log.
 - [Recommended macOS settings](docs/user/settings.md).
 - [Known limitations](docs/user/limitations.md).
 - [Uninstall](docs/user/uninstall.md).

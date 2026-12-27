@@ -105,6 +105,14 @@ final class AppModel {
     @ObservationIgnored private var warningEpisode = WarningEpisode()
     /// Read by the History window and `wns log` even when the app can't arm.
     @ObservationIgnored private let sessionLog = FileSessionLog.standard()
+    /// What the app did, on disk for a bug report days later (ADR-0015). It
+    /// never waits for the disk, and nothing here reads it.
+    @ObservationIgnored private let eventLog = EventLog.app()
+    /// Which published changes the event log records.
+    @ObservationIgnored private var eventChanges = EventLogChanges(lidClosedAtLaunch: nil, latchAtLaunch: nil)
+    @ObservationIgnored private var heartbeatPace = HeartbeatPace()
+    /// How long quitting waits, once disarmed, for the last entries.
+    private static let quitFlushLimit: TimeInterval = 1
     /// Only one copy of the app runs (ADR-0014). Held until the process
     /// exits: the model lives as long as the app delegate, and the lock
     /// isn't released when its object goes.
@@ -121,6 +129,9 @@ final class AppModel {
         // First, before anything touches the socket, the flag, the journal
         // or the watchdog: a second copy must touch none of them.
         exitIfAnotherCopyRuns()
+        let version = BundleVersion.main
+        eventLog.record(.launched(version: version.version, build: version.build, pid: getpid()))
+        eventLog.startTrimming()
         startCLISocket()
         notifications.becomeDelegate()
 
@@ -176,7 +187,11 @@ final class AppModel {
 
         // Read once, before the lid source registers. Unreadable, the first
         // closed event counts as a lid close.
-        lidEvents = LidEventFilter(launchReading: ClamshellFlagLidGuard.readLidClosed())
+        let lidClosed = ClamshellFlagLidGuard.readLidClosed()
+        lidEvents = LidEventFilter(launchReading: lidClosed)
+        eventChanges = EventLogChanges(lidClosedAtLaunch: lidClosed, latchAtLaunch: arming.latch)
+        // The lid can have moved while the app was down.
+        eventLog.record(.lidAtLaunch(closed: lidClosed))
         let unwatched = events.start(
             onEvent: { [weak self] event in self?.handle(event) },
             onWillSleep: { [weak self] in self?.systemWillSleep() })
@@ -224,6 +239,7 @@ final class AppModel {
 
     /// Disarms and stops polling and re-applying. Safe to call more than once.
     func stop() {
+        let firstStop = !stopped
         stopped = true
         cliSocket?.stop()
         loop?.cancel()
@@ -245,6 +261,10 @@ final class AppModel {
         // Best effort: the watchdog tells a quit from a crash by the cleared
         // journal, not by this.
         reportToWatchdog()
+        // Last, so a stuck disk can't hold up the disarm or the report.
+        guard firstStop else { return }
+        eventLog.record(.quit)
+        eventLog.flush(within: Self.quitFlushLimit)
     }
 
     /// The user's "Turn On Watchdog". The registrar acts only while the
@@ -397,6 +417,7 @@ final class AppModel {
         if registration.offersTurnOff != watchdogRegistered { watchdogRegistered = registration.offersTurnOff }
         if registration != watchdogRegistration { watchdogRegistration = registration }
         noteLidGuardOpened()
+        if let late = heartbeatPace.round(at: UptimeClock.now()) { eventLog.record(late) }
         if let armed = watchdog.beginRound(
             registration: registration, recorded: watchdogRegistrar.recordedIdentity, bundled: bundled,
             armed: isArmed, disarmFailed: armDisarmFailed, at: UptimeClock.now())
@@ -461,6 +482,7 @@ final class AppModel {
     private func handle(_ event: ReapplyEventSources.Event) {
         guard let arming else { return }
         logLidEvent(event)
+        if event == .wake { eventLog.record(.woke) }
         if case .armed = arming.controller.state {
             Self.logger.debug("re-applying after \(event.rawValue, privacy: .public)")
         }
@@ -480,6 +502,7 @@ final class AppModel {
         case .lidOpened: closed = false
         default: return
         }
+        if let change = eventChanges.lid(closed: closed) { eventLog.record(change) }
         switch lidEvents.lidEvent(closed: closed) {
         case .freshClose:
             let causesSleep = ClamshellFlagLidGuard.readObservedState()
@@ -522,6 +545,7 @@ final class AppModel {
 
     private func systemWillSleep() {
         guard let arming else { return }
+        eventLog.record(.goingToSleep)
         let lidClosed = ClamshellFlagLidGuard.readLidClosed()
         if lidClosed == nil {
             Self.logger.error("can't read the lid state at will-sleep")
@@ -597,7 +621,13 @@ final class AppModel {
         }
         scheduleReapply()
         scheduleDisplayCheck()
-        notifyIfWarningEpisodeChanged()
+        let indicator = indicator
+        for event in eventChanges.observe(
+            state: state, indicator: indicator, latch: arming.latch, watchdog: watchdogHealth)
+        {
+            eventLog.record(event)
+        }
+        notifyIfWarningEpisodeChanged(to: indicator)
     }
 
     /// Posts a notification when the warning episode says to, with the
@@ -605,7 +635,7 @@ final class AppModel {
     /// the episode decides afterwards what's still due, in the current
     /// warning's words. When permission is denied, the menu still shows the
     /// warning.
-    private func notifyIfWarningEpisodeChanged() {
+    private func notifyIfWarningEpisodeChanged(to indicator: MenuBarIndicator) {
         guard let decided = warningEpisode.update(to: indicator) else { return }
         Self.logger.notice("warning notification: \(decided.body, privacy: .public)")
         Task { [weak self, notifications] in

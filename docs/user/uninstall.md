@@ -11,7 +11,7 @@
    ```sh
    rm -rf /Applications/WhoNeedsSleep.app                    # or ~/Applications
    [ -L ~/.local/bin/wns ] && rm ~/.local/bin/wns            # the wns link, if you installed it
-   rm -rf ~/Library/Application\ Support/who-needs-sleep     # the journal and wns's socket
+   rm -rf ~/Library/Application\ Support/who-needs-sleep     # the journal, the logs and wns's socket
    defaults delete dev.who-needs-sleep.app                   # the app's settings
    ```
 
