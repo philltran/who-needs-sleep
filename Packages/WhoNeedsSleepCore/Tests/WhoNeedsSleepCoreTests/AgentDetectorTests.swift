@@ -166,6 +166,190 @@ struct AgentDetectorTests {
         #expect(detector.busyAgents(in: snapshot, at: Recorded.start + 600) == [])
     }
 
+    // MARK: Claude Code's helper shells (#83)
+
+    @Test("an idle Claude Code with only its git fsmonitor helper isn't busy")
+    func idleWithFsmonitorHelper() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let snapshot = SystemSnapshot(
+            processes: [Recorded.loginShell, Recorded.claudeCode]
+                + Recorded.fsmonitorHelper(parent: Recorded.claudeCode),
+            assertions: [])
+
+        #expect(detector.busyAgents(in: snapshot, at: Recorded.start) == [])
+    }
+
+    @Test("an idle Claude Code with only T3 Code's supervisor shell isn't busy")
+    func idleWithT3SupervisorShell() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let snapshot = SystemSnapshot(
+            processes: [
+                Recorded.loginShell, Recorded.claudeCode, Recorded.t3SupervisorShell(parent: Recorded.claudeCode),
+            ],
+            assertions: [])
+
+        #expect(detector.busyAgents(in: snapshot, at: Recorded.start) == [])
+    }
+
+    @Test("a tool command next to both helper shells is busy, and its hold-off runs out with the helpers still there")
+    func toolCommandNextToHelpers() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let idle =
+            [Recorded.loginShell, Recorded.claudeCode, Recorded.t3SupervisorShell(parent: Recorded.claudeCode)]
+            + Recorded.fsmonitorHelper(parent: Recorded.claudeCode)
+        let working = idle + [Recorded.claudeShell(parent: Recorded.claudeCode, command: "make test")]
+        let claudeCode = [BusyAgent(name: "Claude Code", pid: 48962)]
+
+        #expect(detector.busyAgents(in: SystemSnapshot(processes: working, assertions: []), at: Recorded.start) == claudeCode)
+        let after = SystemSnapshot(processes: idle, assertions: [])
+        #expect(detector.busyAgents(in: after, at: Recorded.start + 89) == claudeCode)
+        #expect(detector.busyAgents(in: after, at: Recorded.start + 91) == [])
+        #expect(detector.busyAgents(in: after, at: Recorded.start + 3600) == [])
+    }
+
+    @Test(
+        "a tool command next to one helper shell is busy, whichever helper it is and whichever comes first",
+        arguments: [false, true], [false, true])
+    func toolCommandNextToOneHelper(isT3: Bool, helperFirst: Bool) {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let helper =
+            isT3
+            ? [Recorded.t3SupervisorShell(parent: Recorded.claudeCode)]
+            : Recorded.fsmonitorHelper(parent: Recorded.claudeCode)
+        let command = [Recorded.claudeShell(parent: Recorded.claudeCode, command: "make test")]
+        let snapshot = SystemSnapshot(
+            processes: [Recorded.loginShell, Recorded.claudeCode] + (helperFirst ? helper + command : command + helper),
+            assertions: [])
+
+        #expect(detector.busyAgents(in: snapshot, at: Recorded.start) == [BusyAgent(name: "Claude Code", pid: 48962)])
+    }
+
+    @Test(
+        "a tool command that mentions or runs what the helpers run still counts",
+        arguments: [
+            "git fsmonitor--daemon run", "git fsmonitor--daemon status", "grep -rn fsmonitor--daemon .",
+            "fsmonitor--daemon", "pgrep -fl t3-claude", "t3-claude", "claude -p t3-claude",
+            "open -a \"T3 Code (Beta)\"",
+            // The helpers' own command lines, quoted into a tool command.
+            "/bin/sh -c '\(Recorded.fsmonitorScript)' sh \(Recorded.fsmonitorGit.joined(separator: " "))",
+            "/bin/sh -c '\(Recorded.t3SupervisorScript)' t3-claude /tmp claude",
+        ])
+    func toolCommandMentioningHelpers(command: String) {
+        for shell in [
+            Recorded.claudeShell(parent: Recorded.claudeCode, command: command),
+            Recorded.npmClaudeShell(parent: Recorded.claudeCode, command: command),
+            Recorded.claudeBackgroundShell(parent: Recorded.claudeCode, command: command),
+            // The bare command as the whole script, with no snapshot preamble.
+            Recorded.process(37763, parent: Recorded.claudeCode.pid, "/bin/bash", ["-c", command]),
+        ] {
+            var detector = AgentDetector(watched: WatchedAgent.defaults)
+            let snapshot = SystemSnapshot(processes: [Recorded.loginShell, Recorded.claudeCode, shell], assertions: [])
+            #expect(
+                detector.busyAgents(in: snapshot, at: Recorded.start) == [BusyAgent(name: "Claude Code", pid: 48962)],
+                "\(shell.arguments)")
+        }
+    }
+
+    @Test(
+        "a shell that has only part of a helper's shape still counts",
+        arguments: [
+            // The git wrapper's script around something else.
+            ["-c", Recorded.fsmonitorScript, "sh", "/usr/bin/make", "test"],
+            ["-c", Recorded.fsmonitorScript, "sh", "/opt/homebrew/bin/git", "fetch"],
+            ["-c", Recorded.fsmonitorScript, "sh", "/opt/homebrew/bin/git", "fsmonitor--daemon", "status"],
+            ["-c", Recorded.fsmonitorScript, "sh", "/usr/bin/pgrep", "fsmonitor--daemon", "run"],
+            // Another script given the git wrapper's arguments.
+            ["-c", "\"$@\"; make test", "sh"] + Recorded.fsmonitorGit,
+            ["-c", Recorded.fsmonitorScript + "; make test", "sh"] + Recorded.fsmonitorGit,
+            // T3 Code's script under another name, and its name on another script.
+            ["-c", Recorded.t3SupervisorScript, "sh", "/tmp", "claude"],
+            ["-c", Recorded.t3SupervisorScript, "t3-claude-tool", "/tmp", "claude"],
+            ["-c", "make test", "t3-claude", "/tmp", "claude"],
+        ])
+    func partialHelperShape(arguments: [String]) {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let shell = Recorded.process(37763, parent: Recorded.claudeCode.pid, "/bin/bash", arguments)
+        let snapshot = SystemSnapshot(processes: [Recorded.loginShell, Recorded.claudeCode, shell], assertions: [])
+
+        #expect(detector.busyAgents(in: snapshot, at: Recorded.start) == [BusyAgent(name: "Claude Code", pid: 48962)])
+    }
+
+    @Test("a tool command that starts a Claude Code session with helpers of its own is busy; that idle session isn't")
+    func toolCommandStartingAgent() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let shell = Recorded.claudeShell(parent: Recorded.claudeCode, command: "claude -p hello")
+        var inner = Recorded.claudeCode
+        inner.pid = 60000
+        inner.parentPID = shell.pid
+        let snapshot = SystemSnapshot(
+            processes: [
+                Recorded.loginShell, Recorded.claudeCode, shell, inner, Recorded.t3SupervisorShell(parent: inner),
+            ] + Recorded.fsmonitorHelper(parent: inner),
+            assertions: [])
+
+        #expect(detector.busyAgents(in: snapshot, at: Recorded.start) == [BusyAgent(name: "Claude Code", pid: 48962)])
+    }
+
+    @Test("a shell whose arguments can't be read isn't a tool command, helper or not, and doesn't hide one")
+    func unreadableHelperArguments() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        let unreadable = Recorded.process(50100, parent: Recorded.claudeCode.pid, "/bin/bash", [])
+        let base = [Recorded.loginShell, Recorded.claudeCode, unreadable]
+
+        #expect(detector.busyAgents(in: SystemSnapshot(processes: base, assertions: []), at: Recorded.start) == [])
+        let working = base + [Recorded.claudeShell(parent: Recorded.claudeCode, command: "make")]
+        #expect(
+            detector.busyAgents(in: SystemSnapshot(processes: working, assertions: []), at: Recorded.start + 2)
+                == [BusyAgent(name: "Claude Code", pid: 48962)])
+    }
+
+    @Test("a keep-awake request next to the helper shells, or held under one, still makes Claude Code busy")
+    func requestWithHelpers() {
+        let fsmonitor = Recorded.fsmonitorHelper(parent: Recorded.claudeCode)
+        let supervisor = Recorded.t3SupervisorShell(parent: Recorded.claudeCode)
+        for holder in [Recorded.claudeCode, fsmonitor[0], supervisor] {
+            var detector = AgentDetector(watched: WatchedAgent.defaults)
+            let caffeinate = Recorded.caffeinate(parent: holder)
+            let snapshot = SystemSnapshot(
+                processes: [Recorded.loginShell, Recorded.claudeCode, supervisor, caffeinate] + fsmonitor,
+                assertions: [PowerAssertion(pid: caffeinate.pid, type: "PreventUserIdleSystemSleep")])
+            #expect(
+                detector.busyAgents(in: snapshot, at: Recorded.start) == [BusyAgent(name: "Claude Code", pid: 48962)],
+                "under \(holder.pid)")
+        }
+    }
+
+    @Test("helper shells that start and end between snapshots add no activity")
+    func helpersComingAndGoing() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        var claudeCode = Recorded.claudeCode
+        claudeCode.reapedChildrenElapsed = 1_000
+        let without = SystemSnapshot(processes: [Recorded.loginShell, claudeCode], assertions: [])
+        let with = SystemSnapshot(
+            processes: [Recorded.loginShell, claudeCode, Recorded.t3SupervisorShell(parent: claudeCode)]
+                + Recorded.fsmonitorHelper(parent: claudeCode),
+            assertions: [])
+        claudeCode.reapedChildrenElapsed = 900_000
+        let after = SystemSnapshot(processes: [Recorded.loginShell, claudeCode], assertions: [])
+
+        for (step, snapshot) in [without, with, without, with, after].enumerated() {
+            #expect(detector.busyAgents(in: snapshot, at: Recorded.start + TimeInterval(step * 2)) == [], "step \(step)")
+        }
+    }
+
+    @Test("an idle Claude Code session in an idle T3 Code, with both helper shells, leaves neither busy")
+    func idleSessionInT3Code() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        var session = Recorded.claudeCode
+        session.parentPID = Recorded.t3CodeServer.pid
+        let snapshot = SystemSnapshot(
+            processes: Recorded.idleT3Code + [session, Recorded.t3SupervisorShell(parent: session)]
+                + Recorded.fsmonitorHelper(parent: session),
+            assertions: [])
+
+        #expect(detector.busyAgents(in: snapshot, at: Recorded.start) == [])
+    }
+
     @Test("desktop agent apps' long-lived requests and embedded agents don't count")
     func desktopAppsExcluded() {
         var detector = AgentDetector(watched: WatchedAgent.defaults)

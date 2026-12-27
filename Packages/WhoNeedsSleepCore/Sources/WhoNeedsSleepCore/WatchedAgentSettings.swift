@@ -150,16 +150,22 @@ public enum WatchedAgentSettings {
         /// A full definition has a process pattern; a selection doesn't, and
         /// has nothing but a name and a hold-off. A key neither shape has is
         /// unreadable rather than ignored: a mistyped `proces`, or a mistyped
-        /// `requestSignature`, which would otherwise count any request.
+        /// `requestSignature`, which would otherwise count any request. The
+        /// same goes for its command signature.
         init(from decoder: any Decoder) throws {
-            let keys = Set(try decoder.container(keyedBy: AnyKey.self).allKeys.map(\.stringValue))
+            let container = try decoder.container(keyedBy: AnyKey.self)
+            let keys = Set(container.allKeys.map(\.stringValue))
             if keys.contains("process") {
                 guard keys.allSatisfy({ WatchedAgent.CodingKeys(stringValue: $0) != nil }) else {
                     throw DecodingError.dataCorrupted(
                         DecodingError.Context(
                             codingPath: decoder.codingPath, debugDescription: "a full definition has an unknown key"))
                 }
-                self = .full(try WatchedAgent(from: decoder))
+                let agent = try WatchedAgent(from: decoder)
+                try Self.checkKeys(
+                    ofCommandSignature: container.nestedContainer(
+                        keyedBy: AnyKey.self, forKey: AnyKey(stringValue: "commandSignature")))
+                self = .full(agent)
                 return
             }
             guard keys.isSubset(of: ["name", "holdOff"]) else {
@@ -174,6 +180,26 @@ public enum WatchedAgentSettings {
             }
             agent.holdOff = selection.holdOff
             self = .builtIn(agent)
+        }
+
+        /// A command signature has one key, its kind, and `namedCommands` has
+        /// no key but its own. A mistyped `helpers`, or one beside the kind
+        /// instead of in it, would otherwise be ignored, so the helpers would
+        /// count as tool commands, and the next save would drop them.
+        private static func checkKeys(ofCommandSignature signature: KeyedDecodingContainer<AnyKey>) throws {
+            guard signature.allKeys.count == 1 else {
+                throw DecodingError.dataCorrupted(
+                    DecodingError.Context(
+                        codingPath: signature.codingPath, debugDescription: "a command signature has only its kind"))
+            }
+            let namedCommands = AnyKey(stringValue: "namedCommands")
+            guard signature.contains(namedCommands) else { return }
+            let keys = try signature.nestedContainer(keyedBy: AnyKey.self, forKey: namedCommands).allKeys
+            guard keys.allSatisfy({ CommandSignature.NamedCommandsCodingKeys(stringValue: $0.stringValue) != nil }) else {
+                throw DecodingError.dataCorrupted(
+                    DecodingError.Context(
+                        codingPath: signature.codingPath, debugDescription: "namedCommands has an unknown key"))
+            }
         }
 
         func encode(to encoder: any Encoder) throws {

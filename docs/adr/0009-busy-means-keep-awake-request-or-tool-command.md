@@ -56,6 +56,27 @@ Amended in #88 (2026-12-27): T3 Code, a desktop app that runs several coding age
 - **Older saved lists are unchanged.** A stored list holds only the checked agents, so anyone who saved one before sees T3 Code unchecked until they check it. It isn't turned on behind their back.
 - **Known limitations.** With T3 Code's setting off, or if a later version stops using `caffeinate` this way, T3 Code reads idle, the expensive direction; only the Claude Code sessions in it are still detected, by their own signature. Pending checks and background work can hold the request long after the last run, bounded by the safety rules. A T3 Code server started from the command line instead of the app isn't matched. The other channels' apps, macOS 26 and the request with the setting off haven't been checked.
 
+Amended in #83 (2026-12-27): two long-lived shells of Claude Code's have the same `sh -c` shape as a tool command, so an idle session that had one read busy for as long as that shell ran, days in some cases. The "name the commands to count" form can now also list **helpers** to leave out, as the "every child except known helpers" form already did, and Claude Code's leaves out these two:
+
+- **The git fsmonitor wrapper,** which Claude Code starts in some sessions (2.1.346 to 2.1.358 so far): a fixed script whose arguments are a `git … fsmonitor--daemon run` command. The whole script must match, as well as a path ending in `/git`, `fsmonitor--daemon` and `run`, each as an argument of its own. All 22 shells running it on one Mac had the same script.
+- **T3 Code's supervisor shell,** in the Claude Code sessions T3 Code starts: a script whose first line is `read -r _ <&4 || exit 1`, with `t3-claude` as an argument of its own. Only the first line has to match, since the rest holds timings that T3 Code may tune.
+
+What follows from it:
+
+- **A tool command that mentions these words still counts.** Claude Code passes a tool command as one script argument, so `fsmonitor--daemon` or `t3-claude` inside it is never an argument of its own. A shell with only part of a helper's shape counts too.
+- **Only the helper shell itself is left out.** The processes under it never counted as tool commands, because only the agent's own children do. A keep-awake request held anywhere in the tree, under a helper included, still counts. Helpers starting and ending add nothing, since Claude Code's reaped children aren't read (the #42 amendment).
+- **A shell whose arguments can't be read isn't a tool command,** as before, whichever kind it is.
+- **If either helper's script changes, it counts again:** the false busy comes back, the safe direction, until its pattern is updated.
+- **Not chosen: counting only shells that source a shell snapshot,** as every recorded tool command does. It's simpler, but a Claude Code release that changed that wrapper would turn every tool command into a false idle.
+- **Stored definitions.** `helpers` is an optional key of `namedCommands`. A full definition stored without it leaves nothing out, as it always did, so a hand-edited copy of Claude Code's definition keeps this false busy until the helpers are added to it. A built-in stored by name and hold-off gets the new rule at once. Any key of `namedCommands` other than `commands` and `helpers`, and any key beside `namedCommands` or `everyChildExceptHelpers`, now makes the list unreadable, for the reason in the #88 amendment: a mistyped or misplaced `helpers` would otherwise be ignored, and dropped by the next save.
+- **Sessions with no keep-awake request of their own lose cover this bug gave them.** They're busy only while a poll catches a tool command running, and for the hold-off after it. A command that starts and ends between two polls isn't seen, since Claude Code's reaped children aren't read. So a wait on the model that outlasts the hold-off reads idle, the expensive direction.
+  - **In T3 Code,** where sessions hold no request, T3 Code's own request covers that wait. T3 Code has to be watched, with its own setting on.
+  - **Run by an editor such as VS Code, or headless,** sessions seem to hold no request either, and nothing else covers them. This isn't confirmed on a working session. A longer hold-off in Settings is the workaround.
+- **A disarm may not last through a run in such a session.** The bug kept the session busy, so a manual disarm held it off for the whole run. A disarm holds off only the processes busy at it, each until it's idle (ADR-0010), so now:
+  - **In T3 Code, a disarm while the model thinks** can find only T3 Code busy, through its request, and the session itself idle. T3 Code is held off, but the same run's next tool command makes the session busy, and the app arms again as Claude Code, perhaps seconds later.
+  - **A disarm while a tool command runs** holds off the session too. If the model then thinks for longer than the hold-off, the session reads idle and is released, and its next tool command arms the app again. This can happen in any session with no request of its own.
+- **Known limitation:** background shells still read busy (below). What decides whether a session gets the fsmonitor wrapper isn't known.
+
 ## Consequences
 
 - **The two kinds of error cost very different amounts.** A false idle with the lid closed sleeps the Mac and strands the agent; that is the failure this app exists to prevent. A false busy keeps the Mac awake a little longer, bounded by the battery cap, battery floor and hot bag rule. The hold-offs lean toward busy for that reason.

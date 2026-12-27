@@ -130,8 +130,10 @@ public struct AgentDetector: Sendable {
 
     private func runsToolCommand(_ signature: CommandSignature, agentPID: Int32, in tree: ProcessTree) -> Bool {
         switch signature {
-        case .namedCommands(let commands):
-            tree.children(of: agentPID).contains { child in commands.contains { $0.matches(child) } }
+        case .namedCommands(let commands, let helpers):
+            tree.children(of: agentPID).contains { child in
+                commands.contains { $0.matches(child) } && helpers?.contains { $0.matches(child) } != true
+            }
         case .everyChildExceptHelpers(let host, let helpers):
             tree.family(of: agentPID)
                 .filter { host.matches($0) }

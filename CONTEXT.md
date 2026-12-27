@@ -54,7 +54,7 @@ A command a watched agent has launched to do work for it (a build, a test run, a
 _Avoid_: child process (helpers are children too), subprocess
 
 **Command signature**:
-The per-agent rule in a watched agent's definition that tells its tool commands from its long-lived helpers: either the commands to count (Claude Code's `sh`/`bash`/`zsh -c` shells) or every child of a named process except known helpers (everything under Codex's `codex app-server` but its own helpers). Agents and their processes are matched by executable path and arguments, never by a substring of the command line.
+The per-agent rule in a watched agent's definition that tells its tool commands from its long-lived helpers: either the commands to count except known helpers (Claude Code's `sh`/`bash`/`zsh -c` shells, but not its known long-lived helper shells, such as the git fsmonitor wrapper) or every child of a named process except known helpers (everything under Codex's `codex app-server` but its own helpers). Agents and their processes are matched by executable path and arguments, never by a substring of the command line.
 
 **Request signature**:
 The optional rule in a watched agent's definition that names the one keep-awake request that shows it working, for an agent whose process tree holds others that don't (T3 Code's `caffeinate` waiting on its own server process). Without one, any request held by the agent or anything it launched counts (ADR-0009).

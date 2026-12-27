@@ -374,4 +374,79 @@ struct WatchedAgentSelectionTests {
 
         #expect(try WatchedAgentSettings.watchedAgents(in: store) == [.t3Code])
     }
+
+    // MARK: Definitions stored before helpers could be left out (#83)
+
+    /// Claude Code's full definition as the builds before #83 wrote it.
+    private static let olderClaudeCode = #"""
+        {"name":"Claude Code","holdOff":90,
+         "process":{"executablePaths":["*/.local/share/claude/versions/*"],"excludedExecutablePaths":["*.app/*"],
+           "requiredArguments":[],"forbiddenArguments":[]},
+         "commandSignature":{"namedCommands":{"commands":[
+           {"executablePaths":["*/sh","*/bash","*/zsh"],"excludedExecutablePaths":[],"requiredArguments":["-c"],
+            "forbiddenArguments":[]}]}}}
+        """#
+
+    /// An idle Claude Code with both helper shells.
+    private var idleWithHelpers: SystemSnapshot {
+        SystemSnapshot(
+            processes: [Recorded.claudeCode, Recorded.t3SupervisorShell(parent: Recorded.claudeCode)]
+                + Recorded.fsmonitorHelper(parent: Recorded.claudeCode),
+            assertions: [])
+    }
+
+    @Test("a full Claude Code definition stored before #83 still counts every matching shell, and saving it adds no key")
+    func olderClaudeCodeKeepsItsMeaning() throws {
+        let store = store(json: "[\(Self.olderClaudeCode)]")
+
+        let agents = try WatchedAgentSettings.watchedAgents(in: store)
+        let shells = ProcessPattern(executablePaths: ["*/sh", "*/bash", "*/zsh"], requiredArguments: ["-c"])
+        #expect(agents.map(\.commandSignature) == [.namedCommands(commands: [shells])])
+        var detector = AgentDetector(watched: agents)
+        #expect(detector.busyAgents(in: idleWithHelpers, at: Recorded.start).map(\.name) == ["Claude Code"])
+
+        try WatchedAgentSettings.store(rows: try WatchedAgentSettings.rows(in: store), in: store)
+        #expect(try WatchedAgentSettings.watchedAgents(in: store) == agents)
+        let json = try #require(store.object(forKey: WatchedAgentSettings.key) as? Data)
+        let entries = try #require(try JSONSerialization.jsonObject(with: json) as? [[String: Any]])
+        let signature = try #require(entries.first?["commandSignature"] as? [String: [String: Any]])
+        #expect(signature.mapValues { Set($0.keys) } == ["namedCommands": ["commands"]])
+    }
+
+    @Test("Claude Code stored by name and hold-off before #83 leaves the helper shells out")
+    func olderSelectionGetsHelpers() throws {
+        let agents = try WatchedAgentSettings.watchedAgents(in: store(json: #"[{"name":"Claude Code","holdOff":120}]"#))
+
+        #expect(agents.map(\.holdOff) == [120])
+        var detector = AgentDetector(watched: agents)
+        #expect(detector.busyAgents(in: idleWithHelpers, at: Recorded.start) == [])
+    }
+
+    @Test("a mistyped helpers key in a named-commands signature is unreadable, not ignored")
+    func namedCommandsWithUnknownKeyIsUnreadable() throws {
+        let encoded = String(decoding: try JSONEncoder().encode([WatchedAgent.claudeCode]), as: UTF8.self)
+        let mistyped = encoded.replacingOccurrences(of: #""helpers""#, with: #""helper""#)
+        try #require(mistyped != encoded)
+
+        #expect(throws: WatchedAgentSettings.Unreadable.self) {
+            try WatchedAgentSettings.watchedAgents(in: store(json: mistyped))
+        }
+    }
+
+    @Test(
+        "a key beside a command signature's kind, such as misplaced helpers, is unreadable, and saving can't strip it",
+        arguments: [(WatchedAgent.claudeCode, "namedCommands"), (.codex, "everyChildExceptHelpers")])
+    func keyBesideCommandSignatureIsUnreadable(agent: WatchedAgent, kind: String) throws {
+        let encoded = String(decoding: try JSONEncoder().encode([agent]), as: UTF8.self)
+        let misplaced = encoded.replacingOccurrences(of: #""\#(kind)":"#, with: #""helpers":[],"\#(kind)":"#)
+        try #require(misplaced != encoded)
+        let store = store(json: misplaced)
+
+        #expect(throws: WatchedAgentSettings.Unreadable.self) { try WatchedAgentSettings.watchedAgents(in: store) }
+        #expect(throws: StoredSettingUnreadable.self) {
+            try WatchedAgentSettings.save(
+                rows: [], in: store, over: StoredSettingVersion.read(WatchedAgentSettings.key, in: store))
+        }
+        #expect(store.object(forKey: WatchedAgentSettings.key) as? Data == Data(misplaced.utf8))
+    }
 }

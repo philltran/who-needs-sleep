@@ -37,15 +37,23 @@ public struct WatchedAgent: Sendable, Equatable, Codable {
 
 /// How to tell a watched agent's tool commands from its long-lived helpers.
 public enum CommandSignature: Sendable, Equatable, Codable {
-    /// Only the agent's own children that match one of `commands` count.
-    /// Claude Code runs each tool command as a `sh`/`bash`/`zsh -c` child.
-    case namedCommands(commands: [ProcessPattern])
+    /// Only the agent's own children that match one of `commands`, and none of
+    /// `helpers`, count. Claude Code runs each tool command as a
+    /// `sh`/`bash`/`zsh -c` child, and some helpers have that shape too. Nil
+    /// helpers, as in every definition stored before #83, leave none out.
+    case namedCommands(commands: [ProcessPattern], helpers: [ProcessPattern]? = nil)
     /// Every child of a `host` process counts, except `helpers`. Hosts are
     /// found by pattern anywhere in the agent's tree, not by position. Codex
     /// runs tool commands bare under its `codex app-server`, which a self-update
     /// moves under its update loop. A child of a host that ended since the last
     /// snapshot counts too, read from the host's reaped-children time.
     case everyChildExceptHelpers(host: ProcessPattern, helpers: [ProcessPattern])
+
+    /// Every key a stored `namedCommands` can have; WatchedAgentSettings
+    /// refuses any other.
+    enum NamedCommandsCodingKeys: String, CodingKey {
+        case commands, helpers
+    }
 }
 
 /// How to tell the one keep-awake request that shows a watched agent working
@@ -117,10 +125,32 @@ extension WatchedAgent {
                 "*/claude",
             ],
             excludedExecutablePaths: ["*.app/*"]),
-        commandSignature: .namedCommands(commands: [
-            ProcessPattern(executablePaths: ["*/sh", "*/bash", "*/zsh"], requiredArguments: ["-c"])
-        ]),
+        commandSignature: .namedCommands(
+            commands: [ProcessPattern(executablePaths: shells, requiredArguments: ["-c"])],
+            // Its known long-lived helper shells (ADR-0009's #83
+            // amendment). Each pattern needs the helper's own script and, as
+            // whole arguments of their own, the words after it. A tool command
+            // is one script argument, so one that only mentions those words
+            // still counts. A helper whose script changes counts again, the
+            // safe direction.
+            helpers: [
+                // The wrapper around Claude Code's git fsmonitor daemon.
+                ProcessPattern(
+                    executablePaths: shells,
+                    requiredArguments: [
+                        "-c",
+                        #"exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!; wait $watcher; kill $stopper"#,
+                        "*/git", "fsmonitor--daemon", "run",
+                    ]),
+                // T3 Code's supervisor shell, in the sessions it starts. Only
+                // its script's first line is matched, since the rest holds
+                // timings T3 Code may tune.
+                ProcessPattern(
+                    executablePaths: shells, requiredArguments: ["-c", "read -r _ <&4 || exit 1\n*", "t3-claude"]),
+            ]),
         holdOff: 90)
+
+    private static let shells = ["*/sh", "*/bash", "*/zsh"]
 
     public static let codex = WatchedAgent(
         name: "Codex",

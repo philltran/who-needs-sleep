@@ -2,7 +2,7 @@ import Foundation
 import WhoNeedsSleepCore
 
 /// Process shapes recorded on the dev Macs (#3 tests 7 and 7b, and live
-/// `ps`/`lsof` captures for issues #7, #22 and #88), with home directories
+/// `ps`/`lsof` captures for issues #7, #22, #83 and #88), with home directories
 /// replaced by `/Users/dev` and temporary paths shortened.
 enum Recorded {
     static let start = Date(timeIntervalSince1970: 1_800_000_000)
@@ -63,6 +63,54 @@ enum Recorded {
                     + " && { \\builtin unalias -- 'which'; \\builtin unset -f -- 'which'; } >/dev/null 2>&1 || true"
                     + " && { \\builtin unalias -- 'unsetenv'; \\builtin unset -f -- 'unsetenv'; } >/dev/null 2>&1 || true"
                     + " && eval '\(command)' < /dev/null && pwd -P >| /tmp/claude-bg40-cwd",
+            ])
+    }
+
+    // MARK: Claude Code's helper shells (issue #83, macOS 15.7.4)
+
+    /// The script Claude Code wraps its git fsmonitor daemon in, the same in
+    /// every copy recorded.
+    static let fsmonitorScript =
+        #"exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!; wait $watcher; kill $stopper"#
+
+    /// The git command the wrapper runs. Most of its `-c` settings are left out.
+    static let fsmonitorGit = [
+        "/opt/homebrew/bin/git", "-c", "protocol.ext.allow=never", "-c", "core.safecrlf=false",
+        "fsmonitor--daemon", "run",
+    ]
+
+    /// Claude Code's long-lived git fsmonitor wrapper: the `/bin/sh` child,
+    /// which runs as `/bin/bash`, then its own children, the daemon and the
+    /// fork that waits to stop it.
+    static func fsmonitorHelper(parent: ProcessRecord, pid: Int32 = 50100) -> [ProcessRecord] {
+        let arguments = ["-c", fsmonitorScript, "sh"] + fsmonitorGit
+        return [
+            process(pid, parent: parent.pid, "/bin/bash", arguments),
+            process(pid + 1, parent: pid, fsmonitorGit[0], Array(fsmonitorGit.dropFirst())),
+            process(pid + 2, parent: pid, "/bin/bash", arguments),
+        ]
+    }
+
+    /// The script T3 Code starts a Claude Code session with, in its `sh`.
+    static let t3SupervisorScript = #"""
+        read -r _ <&4 || exit 1
+        exec 4<&-
+        { trap '' TERM; PATH=/usr/bin:/bin${PATH:+:$PATH}; read -r _ <&3; kill -TERM 0; sleep 5; kill -KILL 0; } </dev/null >/dev/null 2>&1 &
+        cd -P -- "$1" || exit 125
+        shift
+        exec "$@" 3<&-
+        """#
+
+    /// T3 Code's supervisor shell in a Claude Code session it started. The
+    /// shell that ran the script became `claude` itself, so this, its
+    /// background fork with the same arguments, is `claude`'s child, for as
+    /// long as the session lasts. Some of the session's options are left out.
+    static func t3SupervisorShell(parent: ProcessRecord, pid: Int32 = 50200) -> ProcessRecord {
+        process(
+            pid, parent: parent.pid, "/bin/bash",
+            [
+                "-c", t3SupervisorScript, "t3-claude", "\(home)/src/site", "claude", "--output-format", "stream-json",
+                "--verbose", "--input-format", "stream-json", "--permission-prompt-tool=stdio",
             ])
     }
 
