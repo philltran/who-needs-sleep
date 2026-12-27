@@ -7,11 +7,17 @@ public struct BusyAgent: Sendable, Equatable {
     /// Together with `pid`, identifies the process across readings: a reused
     /// pid has a later start time.
     public var startTime: Date
+    /// The busy agents that can cover the agents they run
+    /// (`RequestSignature.coversAgentsItRuns`), such as T3 Code, that this
+    /// process was running under at the same reading, however far down. While
+    /// the user's disarm holds one of them off, it covers this agent (#90).
+    public var runBy: [BusyAgent]
 
-    public init(name: String, pid: Int32, startTime: Date) {
+    public init(name: String, pid: Int32, startTime: Date, runBy: [BusyAgent] = []) {
         self.name = name
         self.pid = pid
         self.startTime = startTime
+        self.runBy = runBy
     }
 
     /// Whether `other` is the same process, by pid and start time.
@@ -59,6 +65,8 @@ public struct AgentDetector: Sendable {
     public mutating func busyAgents(in snapshot: SystemSnapshot, at now: Date) -> [BusyAgent] {
         let tree = ProcessTree(snapshot.processes)
         var busy: [BusyAgent] = []
+        // The busy agents that can cover the agents they run.
+        var covering: [BusyAgent] = []
         var stillRunning: [ProcessID: Date] = [:]
         var reaped: [ProcessID: UInt64] = [:]
         for agent in watched {
@@ -81,8 +89,16 @@ public struct AgentDetector: Sendable {
                 // The hold-off only starts once activity stops.
                 let holdingOff = !active && lastActive[id].map { now.timeIntervalSince($0) < agent.holdOff } == true
                 if active || holdingOff {
-                    busy.append(BusyAgent(name: agent.name, pid: process.pid, startTime: process.startTime))
+                    let found = BusyAgent(name: agent.name, pid: process.pid, startTime: process.startTime)
+                    busy.append(found)
+                    if agent.requestSignature?.coversAgentsItRuns == true { covering.append(found) }
                 }
+            }
+        }
+        for runner in covering {
+            let below = Set(tree.descendants(of: runner.pid))
+            for index in busy.indices where below.contains(busy[index].pid) {
+                busy[index].runBy.append(runner)
             }
         }
         // Agents and hosts that have exited are forgotten, so a reused pid

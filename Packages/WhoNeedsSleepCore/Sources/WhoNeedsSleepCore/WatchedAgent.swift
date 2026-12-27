@@ -63,6 +63,15 @@ public enum RequestSignature: Sendable, Equatable, Codable {
     /// child and waits on that same process, `caffeinate -w <its pid>`. How
     /// T3 Code's server says its agents are working.
     case caffeinateWaitingOnAgent
+
+    /// Whether the request says the agents this one runs are working, so a
+    /// disarm that holds it off also covers the watched agents running under
+    /// it (#90, ADR-0010).
+    var coversAgentsItRuns: Bool {
+        switch self {
+        case .caffeinateWaitingOnAgent: true
+        }
+    }
 }
 
 /// Matches a process by its executable path and arguments, never by a

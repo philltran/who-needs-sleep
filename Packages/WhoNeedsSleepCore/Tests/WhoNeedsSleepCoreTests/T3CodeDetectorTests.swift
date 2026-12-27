@@ -124,6 +124,28 @@ struct T3CodeDetectorTests {
                 == [BusyAgent(name: "Claude Code", pid: session.pid)])
     }
 
+    @Test("a busy session anywhere under a busy T3 Code says which T3 Code runs it, and one outside doesn't")
+    func sessionRunByT3Code() {
+        var detector = AgentDetector(watched: WatchedAgent.defaults)
+        var session = Recorded.claudeCode
+        session.pid = 74100
+        session.parentPID = Recorded.t3CodeServer.pid
+        var inTerminal = session
+        inTerminal.pid = 74200
+        inTerminal.parentPID = Recorded.t3CodeTerminal.pid
+        let sessions = [session, inTerminal, Recorded.claudeCode]
+        let commands = sessions.enumerated().map { index, agent in
+            Recorded.claudeShell(parent: agent, command: "make", pid: 37763 + Int32(index))
+        }
+
+        let busy = detector.busyAgents(
+            in: snapshot(sessions + commands + [Recorded.t3CodeRequest], holding: [Recorded.t3CodeRequest.pid]),
+            at: Recorded.start)
+
+        #expect(busy.map(\.pid) == [74100, 74200, Recorded.claudeCode.pid, Recorded.t3CodeServer.pid])
+        #expect(busy.map(\.runBy) == [t3Code, t3Code, [], []])
+    }
+
     @Test("a request held by the app, the server, a dev server or an orphaned helper leaves T3 Code idle")
     func otherRequestsInTree() {
         var detector = AgentDetector(watched: WatchedAgent.defaults)

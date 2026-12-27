@@ -63,8 +63,10 @@ extension BusyAgent {
 /// those busy at the disarm's reading, each released once a reading shows it
 /// idle or gone, and all of them once a reading shows the lid open after one
 /// showed it closed or unknown, or the user chooses "Allow Agents Again".
-/// Nothing else releases them: not the lid closing, and not time. In memory
-/// only, as a disarm clears the arming journal.
+/// Nothing else releases them: not the lid closing, and not time. While a
+/// T3 Code process is held off, it covers the watched agents running under it
+/// (#90): they have no hold here, as Policy works the cover out from `held`
+/// and each reading. In memory only, as a disarm clears the arming journal.
 struct HeldOffAgents: Sendable, Equatable {
     /// The processes still held off.
     private(set) var held: [BusyAgent] = []

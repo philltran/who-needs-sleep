@@ -87,6 +87,41 @@ struct HeldOffPolicyTests {
         #expect(decide(busy: [], holdingOff: [claudeCode]) == .disarmed(.userDisarmed))
     }
 
+    /// Claude Code running under T3 Code.
+    let t3Code = BusyAgent(name: "T3 Code", pid: 74010)
+    var covered: BusyAgent {
+        BusyAgent(name: "Claude Code", pid: 74100, startTime: now, runBy: [t3Code])
+    }
+
+    @Test("an agent running under a held-off T3 Code doesn't arm, and the reason names only T3 Code")
+    func coveredAgentDoesntArm() {
+        #expect(
+            decide(busy: [covered, t3Code], holdingOff: [t3Code])
+                == .disarmed(.userDisarmedHoldingOff(agents: ["T3 Code"])))
+    }
+
+    @Test("an agent running under a T3 Code that isn't held off arms, as does one under a new T3 Code on a held one's pid")
+    func coverNeedsTheHold() {
+        #expect(
+            decide(busy: [covered, claudeCode, t3Code], holdingOff: [claudeCode])
+                == .armed(.agent(name: "Claude Code", pid: 74100)))
+        let earlier = BusyAgent(name: "T3 Code", pid: 74010, startTime: now - 86400)
+        #expect(
+            decide(busy: [covered, t3Code], holdingOff: [earlier]) == .armed(.agent(name: "Claude Code", pid: 74100)))
+    }
+
+    @Test("an agent outside the held-off T3 Code arms, and an override outranks one that's only covered")
+    func coveredAgentBesideOtherReasons() {
+        let override = ManualOverride(until: now + 3600)
+
+        #expect(
+            decide(busy: [covered, codex, t3Code], holdingOff: [t3Code], override: override)
+                == .armed(.agent(name: "Codex", pid: 81000)))
+        #expect(
+            decide(busy: [covered, t3Code], holdingOff: [t3Code], override: override)
+                == .armed(.manualOverride(until: now + 3600)))
+    }
+
     @Test("an override chosen while agents are held off arms while only held agents are busy")
     func overrideArmsBehindHeldAgents() {
         let override = ManualOverride(until: now + 3600)

@@ -25,11 +25,11 @@ Armed because the user chose to be, for a chosen duration that always ends on it
 _Avoid_: manual mode, force on
 
 **Manual disarm**:
-The user choosing "Disarm": the app disarms whatever the arming reason, ends any manual override, and holds off the watched agent processes busy at that moment, so they can't arm it until released; any other one that gets busy arms. A manual override chosen meanwhile still arms (ADR-0010). A disarm chosen while the app is starting up takes effect once the app has started (at the launch pass, or at the watchdog's reply after the lid guard first opens), over a journaled override.
+The user choosing "Disarm": the app disarms whatever the arming reason, ends any manual override, and holds off the watched agent processes busy at that moment, so they can't arm it until released; any other one that gets busy arms, unless it's running under a held-off T3 Code. A manual override chosen meanwhile still arms (ADR-0010). A disarm chosen while the app is starting up takes effect once the app has started (at the launch pass, or at the watchdog's reply after the lid guard first opens), over a journaled override.
 _Avoid_: pause, turn off
 
 **Held-off agent**:
-A watched agent process, told apart by its pid and start time, that was busy when the user disarmed and so can't arm the app. It's released once a reading shows it no longer busy or no longer running, and every one is released when a reading shows the lid open after one showed it closed or unknown, or when the user chooses "Allow Agents Again". Neither the lid closing nor time releases it. It's kept in memory only (ADR-0010).
+A watched agent process, told apart by its pid and start time, that was busy when the user disarmed and so can't arm the app. It's released once a reading shows it no longer busy or no longer running, and every one is released when a reading shows the lid open after one showed it closed or unknown, or when the user chooses "Allow Agents Again". Neither the lid closing nor time releases it. It's kept in memory only. A held-off T3 Code also **covers** the watched agents running under it, whenever they started: they can't arm the app until T3 Code is released. An agent that's only covered isn't listed as held off, since T3 Code's entry stands for it; one that was busy at the disarm has its own hold as well (ADR-0010).
 _Avoid_: suppressed agent; "hold-off" (a watched agent's wait before it stops counting as busy)
 
 **Disarm reason**:
@@ -57,7 +57,7 @@ _Avoid_: child process (helpers are children too), subprocess
 The per-agent rule in a watched agent's definition that tells its tool commands from its long-lived helpers: either the commands to count except known helpers (Claude Code's `sh`/`bash`/`zsh -c` shells, but not its known long-lived helper shells, such as the git fsmonitor wrapper) or every child of a named process except known helpers (everything under Codex's `codex app-server` but its own helpers). Agents and their processes are matched by executable path and arguments, never by a substring of the command line.
 
 **Request signature**:
-The optional rule in a watched agent's definition that names the one keep-awake request that shows it working, for an agent whose process tree holds others that don't (T3 Code's `caffeinate` waiting on its own server process). Without one, any request held by the agent or anything it launched counts (ADR-0009).
+The optional rule in a watched agent's definition that names the one keep-awake request that shows it working, for an agent whose process tree holds others that don't (T3 Code's `caffeinate` waiting on its own server process). Without one, any request held by the agent or anything it launched counts (ADR-0009). It also decides which agent covers others: while one with T3 Code's request signature is held off, it covers the watched agents running under it (ADR-0010).
 
 **Hold-off**:
 How long a watched agent must show no keep-awake request that counts and no tool command before it stops counting as busy; set per agent, from 10 seconds to 1 hour.

@@ -69,9 +69,9 @@ public struct PolicySnapshot: Sendable, Equatable {
 /// again for an agent that's still busy.
 public struct UserDisarm: Sendable, Equatable {
     /// The watched processes busy at the disarm that are still held off
-    /// (#80): none of them arms, but any other busy one does. Empty once
-    /// each has been released, when "you disarmed" stays the reason until
-    /// something arms.
+    /// (#80): none of them arms, and nor does an agent one of them covers
+    /// (#90), but any other busy one does. Empty once each has been released,
+    /// when "you disarmed" stays the reason until something arms.
     public var heldOff: [BusyAgent]
     /// The app has armed since the disarm, for another agent or an override,
     /// so the session log records its next end as "no watched agent is busy"
@@ -83,9 +83,17 @@ public struct UserDisarm: Sendable, Equatable {
         self.armedSince = armedSince
     }
 
-    /// Whether the disarm holds `agent` off.
+    /// Whether the disarm holds off `agent`'s own process.
     public func holdsOff(_ agent: BusyAgent) -> Bool {
         heldOff.contains { $0.isSameProcess(as: agent) }
+    }
+
+    /// Whether `agent` can't arm: it's held off itself, or was running under
+    /// a held-off T3 Code at the reading that found it busy (#90). The cover
+    /// isn't kept anywhere, so it lasts between readings and ends with the
+    /// hold it comes from.
+    public func keepsFromArming(_ agent: BusyAgent) -> Bool {
+        holdsOff(agent) || agent.runBy.contains(where: holdsOff)
     }
 }
 
@@ -222,9 +230,9 @@ public enum Policy {
         if let rule = firingRule(snapshot) { return .disarmed(lidMayBeClosed ? .latched(rule) : .safetyRule(rule)) }
         // A busy agent outranks the override, so hotspot failover still runs
         // for it; the override takes over with no gap when the agent finishes.
-        // One the user's disarm holds off doesn't arm.
+        // One the user's disarm holds off, or covers, doesn't arm.
         if case .read(let busy) = snapshot.agents,
-            let first = busy.first(where: { snapshot.userDisarm?.holdsOff($0) != true })
+            let first = busy.first(where: { snapshot.userDisarm?.keepsFromArming($0) != true })
         {
             return .armed(.agent(name: first.name, pid: first.pid))
         }
@@ -236,7 +244,8 @@ public enum Policy {
         // after it and is the newer reason.
         if let end = snapshot.override?.end { return .disarmed(.overrideExpired(at: end)) }
         if let userDisarm = snapshot.userDisarm {
-            // The held processes still busy.
+            // The held processes still busy. One that's only covered isn't
+            // named: the T3 Code that covers it is.
             let held = busy.filter(userDisarm.holdsOff).map(\.name)
             return .disarmed(
                 held.isEmpty ? .userDisarmed : .userDisarmedHoldingOff(agents: held, armedSince: userDisarm.armedSince))

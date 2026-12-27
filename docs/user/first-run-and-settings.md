@@ -34,10 +34,11 @@ T3 Code counts as busy while it's keeping the Mac awake for its own agents, whic
 - **Leave its own setting on.** That's "Keep awake while agents work" in T3 Code's settings, which is on by default. With it off, the app can't tell that T3 Code is working. T3 Code says closing the lid still puts the Mac to sleep; this app covers that part.
 - **It covers more than runs.** T3 Code also keeps the Mac awake while background tasks are pending, and while a pull request it's watching has checks pending. The app stays armed for those too, within the [safety rules](safety.md).
 - **It lets go slowly.** T3 Code waits about a minute after its last run, and then its hold-off here starts.
-- **Disarm holds off all of T3 Code.** If T3 Code is busy when you choose **Disarm**, runs it starts later don't arm the app as T3 Code either, and runs that overlap can keep it held off for hours. It's released once T3 Code is idle or has quit, when the lid opens after being closed, or when you choose **Allow Agents Again** in the menu.
-- **A Claude Code run in T3 Code can arm the app again after you disarm,** even the run you disarmed during, because its session is also watched on its own:
-  - If you disarm while the model is thinking, the session itself may not count as busy, so only T3 Code is held off. The run's next command arms the app again as Claude Code, perhaps seconds later.
-  - If you disarm while a command is running, the session is held off too. But if the model then thinks for longer than Claude Code's hold-off, the session counts as idle and is released, and its next command arms the app again.
+- **Disarm holds off all of T3 Code.** If T3 Code is busy when you choose **Disarm**, nothing running in it arms the app until T3 Code is released: not the run you disarmed during, and not a new session you start there later, a Claude Code one included.
+  - **When it's released.** Once T3 Code is idle or has quit, when the lid opens after being closed, when you choose **Allow Agents Again** in the menu, or if you uncheck T3 Code here. Runs that overlap can keep it held off for hours.
+  - **A session that was running a command when you disarmed** is also held off on its own, so it can stay held off after T3 Code is released, until it's idle too.
+  - **A long hold-off can arm the app after the run has ended.** If an agent running in T3 Code has a hold-off more than about a minute longer than T3 Code's, such as Codex in one of its terminals or Claude Code with its hold-off raised, it can still count as busy when T3 Code is released, and the app then arms until that hold-off runs out.
+  - **Claude Code and Codex outside T3 Code** still arm the app as usual.
 - **If you changed the watched agents before T3 Code was added,** it's unchecked. Check it to turn it on. Watching Claude Code alone doesn't cover its sessions in T3 Code while they wait on the model for longer than the hold-off.
 
 ### Safety
