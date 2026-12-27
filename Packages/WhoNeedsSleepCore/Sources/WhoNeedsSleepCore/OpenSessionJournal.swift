@@ -72,8 +72,9 @@ public struct OpenSessionDisarm: Sendable, Equatable, Codable {
     /// that's a safety rule, when it began and when the Mac was seen
     /// sleeping.
     public var stretch: SessionDisarm
-    /// When the app took on its current reason: the session's end, unless
-    /// that reason is fail closed.
+    /// When the app took on its current reason, or first did for a safety
+    /// latch's that a failure interrupted: the session's end, unless that
+    /// reason is fail closed.
     public var since: Date
     /// The current reason is fail closed, which doesn't end the session, so
     /// its true end isn't known if the app stops during it.

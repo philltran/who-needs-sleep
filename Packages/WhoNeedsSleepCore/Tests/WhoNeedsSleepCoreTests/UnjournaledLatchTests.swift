@@ -257,4 +257,166 @@ struct UnjournaledLatchTests {
         #expect(openSession.session == nil)
         #expect(sessionLog.sessions.map(\.end) == [start + 7202])
     }
+
+    // MARK: Another failure interrupts the latch (#82)
+
+    let watchdogSilent = Decision.disarmed(.watchdogUnhealthy(.notResponding))
+
+    /// The watchdog stops responding, with the battery now at `battery`.
+    func watchdogFails(_ arming: AgentArming, battery: Int, at seconds: TimeInterval) {
+        sensors.powerReading = PowerReading(onAC: false, batteryPercent: battery)
+        #expect(arming.watchdogHealthChanged(.unhealthy(.notResponding), at: start + seconds) == watchdogSilent)
+    }
+
+    /// The lid-closed session the battery cap ended at +7202, with the
+    /// battery reading then.
+    var capRecord: LidClosedSession {
+        LidClosedSession(
+            start: start + 2, end: start + 7202, armingReason: .agent(name: "Claude Code", pid: 48962),
+            disarm: SessionDisarm(.latched(capRule), at: start + 7202), batteryAtStart: 80, batteryAtEnd: 80,
+            peakThermal: .nominal, deskMode: false)
+    }
+
+    @Test("a failure that interrupts the latch and recovers leaves the session ending at the latch's disarm")
+    func interruptedLatchKeepsEnd() {
+        let arming = capFires()
+        watchdogFails(arming, battery: 75, at: 8000)
+        sensors.powerReading = PowerReading(onAC: false, batteryPercent: 70)
+        #expect(arming.watchdogHealthChanged(.healthy, at: start + 8500) == cap)
+
+        sensors.lid = false
+        arming.update(with: working, at: start + 9000)
+
+        #expect(sessionLog.sessions == [capRecord])
+    }
+
+    @Test("two interruptions, one of them passing from one failure to another, leave the session ending at the latch's disarm")
+    func interruptedTwiceKeepsEnd() {
+        let arming = capFires()
+        watchdogFails(arming, battery: 75, at: 8000)
+        #expect(arming.watchdogHealthChanged(.healthy, at: start + 8100) == cap)
+        watchdogFails(arming, battery: 72, at: 8200)
+        sensors.safetySettings = nil
+        #expect(arming.watchdogHealthChanged(.healthy, at: start + 8300) == .disarmed(.safetySettingsUnreadable))
+        sensors.safetySettings = .defaults
+        #expect(arming.update(with: working, at: start + 8500) == cap)
+
+        sensors.lid = false
+        arming.update(with: working, at: start + 9000)
+
+        #expect(sessionLog.sessions == [capRecord])
+    }
+
+    @Test("the latch write landing during the interruption still ends the session at the latch's disarm, once it recovers")
+    func writeLandsDuringInterruption() {
+        let arming = capFires()
+        watchdogFails(arming, battery: 75, at: 8000)
+        latchJournal.failsWrite = false
+        #expect(arming.update(with: working, at: start + 8200) == watchdogSilent)
+        #expect(latchJournal.latch == SafetyLatch(rule: capRule, setAt: start + 7202))
+        // The watchdog's failure is fail closed, so it keeps the session.
+        #expect(sessionLog.sessions.isEmpty)
+
+        #expect(arming.watchdogHealthChanged(.healthy, at: start + 8500) == cap)
+        arming.update(with: working, at: start + 8502)
+
+        #expect(sessionLog.sessions == [capRecord])
+        #expect(openSession.session == nil)
+    }
+
+    @Test("a relaunch once the latch's reason has returned keeps the session ending at the latch's disarm")
+    func relaunchAfterInterruption() {
+        let crashed = capFires()
+        watchdogFails(crashed, battery: 75, at: 8000)
+        #expect(crashed.watchdogHealthChanged(.healthy, at: start + 8500) == cap)
+
+        let relaunched = agentArming()
+        #expect(relaunched.launch(with: working, watchdog: .healthy, at: start + 8700) == cap)
+        sensors.lid = false
+        relaunched.update(with: working, at: start + 9000)
+
+        #expect(sessionLog.sessions == [capRecord])
+    }
+
+    @Test("a relaunch into the interruption keeps the session ending at the latch's disarm once the same rule's latch is back")
+    func relaunchIntoInterruption() {
+        _ = capFires()
+
+        let relaunched = agentArming()
+        sensors.powerReading = PowerReading(onAC: false, batteryPercent: 75)
+        #expect(
+            relaunched.launch(with: working, watchdog: .unhealthy(.notResponding), at: start + 8000) == watchdogSilent)
+        #expect(relaunched.watchdogHealthChanged(.healthy, at: start + 8500) == cap)
+        sensors.lid = false
+        relaunched.update(with: working, at: start + 9000)
+
+        #expect(sessionLog.sessions == [capRecord])
+    }
+
+    /// The journaled stretch is fail closed then, and one of those ends the
+    /// session at the relaunch (ADR-0013).
+    @Test("a relaunch during the interruption ends the session at the relaunch, where the cap fires again")
+    func relaunchDuringInterruption() {
+        let crashed = capFires()
+        watchdogFails(crashed, battery: 75, at: 8000)
+
+        let relaunched = agentArming()
+        #expect(relaunched.launch(with: working, watchdog: .healthy, at: start + 8200) == cap)
+        watchdogFails(relaunched, battery: 72, at: 8300)
+        #expect(relaunched.watchdogHealthChanged(.healthy, at: start + 8500) == cap)
+        sensors.lid = false
+        relaunched.update(with: working, at: start + 9000)
+
+        #expect(sessionLog.sessions.map(\.end) == [start + 8200])
+        #expect(sessionLog.sessions.map(\.batteryAtEnd) == [75])
+        #expect(sessionLog.sessions.map(\.disarm) == [SessionDisarm(.latched(capRule), at: start + 7202)])
+    }
+
+    @Test("a failure that gives way to a different rule's latch ends the session when that latch's reason took over")
+    func differentLatchReturns() {
+        sensors.thermalLevel = .fair
+        let crashed = agentArming()
+        // The hot bag fires at +302, unjournaled, and the Mac cools.
+        for seconds in stride(from: 0.0, through: 302, by: 2) { crashed.update(with: working, at: start + seconds) }
+        #expect(crashed.controller.state == hotBag)
+        sensors.thermalLevel = .nominal
+
+        // The relaunch finds no latch, and the battery cap latches behind the
+        // watchdog's failure.
+        let relaunched = agentArming()
+        #expect(
+            relaunched.launch(with: working, watchdog: .unhealthy(.notResponding), at: start + 3000) == watchdogSilent)
+        #expect(relaunched.update(with: working, at: start + 7202) == watchdogSilent)
+        #expect(relaunched.latch == .rule(capRule))
+        #expect(relaunched.watchdogHealthChanged(.healthy, at: start + 8500) == cap)
+        sensors.lid = false
+        relaunched.update(with: working, at: start + 9000)
+
+        #expect(sessionLog.sessions.map(\.end) == [start + 8500])
+        #expect(sessionLog.sessions.first?.disarm?.rule == capRule)
+    }
+
+    @Test("the same rule latching in a later session ends that one at its own disarm")
+    func laterSessionHasItsOwnEnd() {
+        let arming = agentArming()
+        let critical = Decision.disarmed(.latched(.thermal(.critical)))
+        arming.update(with: working, at: start)
+        arming.update(with: working, at: start + 2)
+        sensors.thermalLevel = .critical
+        #expect(arming.update(with: working, at: start + 100) == critical)
+        watchdogFails(arming, battery: 75, at: 110)
+        #expect(arming.watchdogHealthChanged(.healthy, at: start + 120) == critical)
+        // Back at the Mac, which cools: the app arms, and the lid closes again.
+        sensors.lid = false
+        sensors.thermalLevel = .nominal
+        #expect(arming.update(with: working, at: start + 200) == claudeCode)
+        sensors.lid = true
+        #expect(arming.update(with: working, at: start + 202) == claudeCode)
+        sensors.thermalLevel = .critical
+        #expect(arming.update(with: working, at: start + 300) == critical)
+        sensors.lid = false
+        arming.update(with: working, at: start + 400)
+
+        #expect(sessionLog.sessions.map(\.end) == [start + 100, start + 300])
+    }
 }

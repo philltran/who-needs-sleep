@@ -28,10 +28,16 @@ struct SessionRecorder {
     /// decided.
     private var state: Decision?
     /// The current disarmed stretch: since when, why, when the Mac was seen
-    /// sleeping, since when the app has had its current reason, and the
-    /// session's battery reading then; nil while armed. A resumed session's journaled one carries through to the
-    /// launch pass. Journaled with the open session.
+    /// sleeping, since when the app has had its current reason (for a safety
+    /// latch's, since before any failure that interrupted it), and the
+    /// session's battery reading then; nil while armed. A resumed session's
+    /// journaled one carries through to the launch pass. Journaled with the
+    /// open session.
     private var disarm: OpenSessionDisarm?
+    /// The disarmed stretch as it was under its latest safety rule, for when
+    /// a failure interrupts the safety latch and the same one's reason
+    /// returns (#82); nil while armed. Not journaled.
+    private var ruleDisarm: OpenSessionDisarm?
     /// How a resumed session ended if it ends before the launch pass has
     /// decided: the app stopped at about its last journaling, unless it
     /// journaled a disarm that isn't fail closed, which gives its true end.
@@ -61,8 +67,10 @@ struct SessionRecorder {
     /// the stretch a resumed session journaled, through the launch pass's
     /// decision, which then also keeps when it took on its reason, and the
     /// battery reading then, unless that was fail closed: the relaunch
-    /// doesn't move the session's end. Otherwise a new reason stamps the
-    /// session's latest battery reading with its time.
+    /// doesn't move the session's end. Nor does a failure that interrupts
+    /// a safety latch, once the same latch is the reason again (#82).
+    /// Otherwise a new reason stamps the session's latest battery reading
+    /// with its time.
     /// The open session is journaled with the stretch, or without it once
     /// the app arms.
     mutating func observe(_ state: Decision, at now: Date) -> [Effect] {
@@ -70,14 +78,25 @@ struct SessionRecorder {
         let launchPass = self.state == nil
         self.state = state
         if case .disarmed(let reason) = state {
+            let stretch = disarm?.stretch.withReason(reason) ?? SessionDisarm(reason, at: now)
+            if let disarm, disarm.stretch.rule != nil { ruleDisarm = disarm }
             // The launch pass keeps a journaled end, and its battery reading.
-            let kept: OpenSessionDisarm? = if launchPass, let disarm, !disarm.failClosed { disarm } else { nil }
+            // So does the latch's own reason, back after a failure.
+            let kept: OpenSessionDisarm? =
+                if launchPass, let disarm, !disarm.failClosed {
+                    disarm
+                } else if let rule = stretch.rule, ruleDisarm?.stretch.rule == rule {
+                    ruleDisarm
+                } else {
+                    nil
+                }
             let batteryAtSince = if let kept { kept.batteryAtSince } else { open?.batteryAtEnd }
             disarm = OpenSessionDisarm(
-                stretch: disarm?.stretch.withReason(reason) ?? SessionDisarm(reason, at: now), since: kept?.since ?? now,
-                failClosed: reason.isFailure, batteryAtSince: batteryAtSince)
+                stretch: stretch, since: kept?.since ?? now, failClosed: reason.isFailure,
+                batteryAtSince: batteryAtSince)
         } else {
             disarm = nil
+            ruleDisarm = nil
         }
         return journalingDisarm(at: now)
     }
