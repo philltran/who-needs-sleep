@@ -74,6 +74,11 @@ public enum WatchdogProblem: Sendable, Equatable, CustomStringConvertible {
     /// The bundled watchdog isn't the one macOS registered, as after an
     /// ad-hoc rebuild, so launchd can't start it.
     case changedSinceTurnedOn
+    /// Reads of the watchdog's registration have stopped finishing, and the
+    /// last one is too old to go by (`WatchdogMonitor.readingLimit`), or none
+    /// has finished since the watchdog was turned on (#86). It may be fine;
+    /// macOS isn't saying.
+    case cannotReadRegistration
 
     public var description: String {
         switch self {
@@ -82,6 +87,7 @@ public enum WatchdogProblem: Sendable, Equatable, CustomStringConvertible {
         case .notResponding: "the watchdog isn't responding"
         case .cannotReachPowerManagement: "the watchdog can't reach macOS power management"
         case .changedSinceTurnedOn: "the watchdog changed since it was turned on"
+        case .cannotReadRegistration: "can't read the watchdog's registration"
         }
     }
 }
@@ -111,7 +117,8 @@ extension Decision {
         case .notRegistered: return .turnOn
         case .needsApproval: return .openLoginItemsSettings
         case .changedSinceTurnedOn, .notResponding: return .turnOnAgain
-        case .cannotReachPowerManagement: return nil
+        // Registering again wouldn't get macOS to answer.
+        case .cannotReachPowerManagement, .cannotReadRegistration: return nil
         }
     }
 }

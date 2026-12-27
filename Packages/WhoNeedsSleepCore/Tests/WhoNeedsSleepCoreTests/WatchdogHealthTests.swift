@@ -142,6 +142,7 @@ struct WatchdogFixTests {
         (.changedSinceTurnedOn, .turnOnAgain),
         (.notResponding, .turnOnAgain),
         (.cannotReachPowerManagement, nil),
+        (.cannotReadRegistration, nil),
     ])
     func problemFix(problem: WatchdogProblem, fix: WatchdogFix?) {
         #expect(Decision.disarmed(.watchdogUnhealthy(problem)).watchdogFix == fix)

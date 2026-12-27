@@ -349,6 +349,25 @@ extension WatchdogMonitor {
         replied(canDisarm: canDisarm, heartbeatSentAt: now, at: now)
     }
 
+    /// A reading that reaches the app the moment it finishes.
+    mutating func readingFinished(_ reading: WatchdogReading, recorded: WatchdogIdentity?, at now: Uptime) -> Bool {
+        readingFinished(reading, recorded: recorded, finishedAt: now, at: now)
+    }
+
+    /// A round whose reading finishes at once, before its heartbeat. Returns
+    /// what the heartbeat says, or nil when none goes out.
+    mutating func beginRound(
+        registration: WatchdogRegistration, recorded: WatchdogIdentity?, bundled: WatchdogIdentity?,
+        armed: Bool, disarmFailed: Bool, at now: Uptime
+    ) -> Bool? {
+        beginRound()
+        if startReading(at: now) {
+            _ = readingFinished(
+                WatchdogReading(registration: registration, bundled: bundled), recorded: recorded, at: now)
+        }
+        return heartbeatDue(armed: armed, disarmFailed: disarmFailed, at: now)
+    }
+
     /// A round with no identity recorded and none read.
     mutating func beginRound(
         registration: WatchdogRegistration, armed: Bool, disarmFailed: Bool, at now: Uptime

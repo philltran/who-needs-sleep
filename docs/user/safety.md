@@ -2,7 +2,7 @@
 
 **What ships today:**
 
-- **It needs the watchdog.** The app won't arm, and disarms, unless its watchdog is turned on and answering. The watchdog is a small companion that runs separately from the app. If the app crashes or hangs while armed, the watchdog relaunches it. If the relaunched app doesn't answer within 20 seconds, or the app would need a 4th relaunch within 5 minutes, the watchdog disarms on its own. **Turn Off Watchdog**, in the menu and in Settings > Permissions, is greyed out while the app is armed, so the app can't take the watchdog away from an armed Mac; turning it off in System Settings instead disarms.
+- **It needs the watchdog.** The app won't arm, and disarms, unless its watchdog is turned on and answering, and macOS confirms that it's turned on. The watchdog is a small companion that runs separately from the app. If the app crashes or hangs while armed, the watchdog relaunches it. If the relaunched app doesn't answer within 20 seconds, or the app would need a 4th relaunch within 5 minutes, the watchdog disarms on its own. **Turn Off Watchdog**, in the menu and in Settings > Permissions, is greyed out while the app is armed, so the app can't take the watchdog away from an armed Mac; turning it off in System Settings instead disarms.
 - **Safety rules end a session early.** Whatever the reason for arming, the app disarms, and with the lid shut the Mac sleeps. The numbers below are the defaults:
   - **Battery cap:** after 2 hours lid-closed on battery, per lid-closed session. When the agent finishes and the app disarms normally, the session ends, so a later arming with the lid still shut starts a new 2 hours. The clock counts time asleep too, so a Mac woken hours later can go straight to "battery cap, until the lid opens". Connecting power, or opening the lid, starts the 2 hours again.
   - **Battery floor:** at or below 15% on battery power, the app disarms and won't arm. On power it's ignored.
@@ -21,6 +21,7 @@
   - the display couldn't be turned off with the lid closed (the app stays armed rather than strand the agent, and keeps trying);
   - the lid-sleep flag couldn't be cleared (the app keeps retrying);
   - the watchdog is off or not answering, so the app can't arm;
+  - the app can't read the watchdog's registration: macOS has stopped telling it whether the watchdog is still turned on. The app stays armed for the first 2 minutes of that, as long as the watchdog goes on answering, then disarms until macOS answers again. If that doesn't clear, quit and reopen the app. Turning the watchdog on again wouldn't help, so the menu doesn't offer it;
   - the watched-agent setting can't be read, so no agent is watched;
   - the app can't read which agents are running, the battery or power source, the thermal state or the safety settings;
   - the app can't read its record that a safety rule fired with the lid closed, so it won't arm until you open the lid;

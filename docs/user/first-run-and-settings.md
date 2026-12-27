@@ -58,7 +58,7 @@ Switching off the thermal rule only stops the app disarming when the Mac runs se
 The status of each approval the app uses, with a button to fix one that's missing:
 
 - **Start at login:** on or off. **Turn On** turns it on, or **Open Login Items Settings** opens System Settings > General > Login Items & Extensions when macOS needs you to approve it.
-- **Watchdog (crash protection):** whether it's on and answering. The button is the menu's own fix: **Turn On Watchdog**, **Turn On Watchdog Again** or **Open Login Items Settings**. **Turn Off Watchdog** is here too, as in the menu, and greyed out in the same cases: see [Uninstall](uninstall.md).
+- **Watchdog (crash protection):** whether it's on and answering. The button is the menu's own fix: **Turn On Watchdog**, **Turn On Watchdog Again** or **Open Login Items Settings**. There's no button for "Can't read the watchdog's registration", which clears when macOS answers again. If it doesn't clear, quit and reopen the app: see [Safety](safety.md). **Turn Off Watchdog** is here too, as in the menu, and greyed out in the same cases: see [Uninstall](uninstall.md).
 - **Notifications:** on, off or not asked yet. The app asks for permission the first time it has a lid-open summary or a warning to post, never before. If it's off, **Open Notification Settings** opens the app's page in System Settings > Notifications. Without it, summaries and warnings still show in the menu.
 
 ## A setting that can't be read

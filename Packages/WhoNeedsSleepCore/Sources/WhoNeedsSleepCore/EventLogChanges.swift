@@ -80,10 +80,13 @@ public struct EventLogChanges: Sendable {
 /// heartbeat was due to go out. Times are `UptimeClock` seconds, so a sleep
 /// never looks like a late round.
 public struct HeartbeatPace: Sendable {
-    /// A round normally follows the last by the heartbeat interval, plus the
-    /// reply wait when the watchdog didn't answer; 2 s more is timer slack.
-    /// The watchdog calls 25 s without one a hang.
-    public static let lateAfter: Uptime = Watchdog.heartbeatInterval + WatchdogMonitor.replyWait + 2
+    /// A round follows the last by about the heartbeat interval, so a gap of
+    /// more than this is late. The watchdog calls 25 s without one a hang.
+    public static let lateAfter: Uptime = 15
+    /// After a heartbeat that got no answer, the round waited out the reply
+    /// wait as well, so the schedule alone takes 15 s; 2 s more is timer
+    /// slack. A watchdog that isn't answering doesn't make the app late.
+    public static let lateAfterUnanswered: Uptime = Watchdog.heartbeatInterval + WatchdogMonitor.replyWait + 2
 
     private var last: Uptime?
     /// The longest gap recorded since a round was last on time.
@@ -91,11 +94,12 @@ public struct HeartbeatPace: Sendable {
 
     public init() {}
 
-    /// A round is sending its heartbeat now. While rounds go on being late,
-    /// only one later still is an event.
-    public mutating func round(at now: Uptime) -> LogEvent? {
+    /// A round is sending its heartbeat now; `afterUnanswered` when the last
+    /// one's got no answer in time. While rounds go on being late, only one
+    /// later still is an event.
+    public mutating func round(at now: Uptime, afterUnanswered: Bool) -> LogEvent? {
         defer { last = now }
-        guard let last, now - last >= Self.lateAfter else {
+        guard let last, now - last > (afterUnanswered ? Self.lateAfterUnanswered : Self.lateAfter) else {
             longest = 0
             return nil
         }

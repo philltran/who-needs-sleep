@@ -22,6 +22,11 @@ public enum LogEvent: Sendable, Equatable {
     case watchdogHealth(WatchdogHealth)
     /// A heartbeat round came this long after the one before it.
     case heartbeatLate(after: Uptime)
+    /// A reading of the watchdog's registration is still going, this long
+    /// after it started.
+    case registrationReadSlow(after: Uptime)
+    /// A slow reading finished, this long after it started.
+    case registrationReadFinished(after: Uptime)
     /// Nil when it can't be read.
     case lidAtLaunch(closed: Bool?)
     case lidClosed
@@ -56,7 +61,7 @@ public enum LogEvent: Sendable, Equatable {
     }
 
     /// What happened, in the glossary's words.
-    var text: String {
+    public var text: String {
         switch self {
         case .launched(let version, let build, let pid): "launched: version \(version) (\(build)), pid \(pid)"
         case .quit: "quit"
@@ -69,6 +74,9 @@ public enum LogEvent: Sendable, Equatable {
         case .watchdogHealth(.healthy): "watchdog: healthy"
         case .watchdogHealth(.unhealthy(let problem)): "watchdog: \(problem)"
         case .heartbeatLate(let gap): "heartbeat round late: \(Int(gap.rounded())) s after the one before"
+        case .registrationReadSlow(let sofar):
+            "still reading the watchdog's registration after \(Int(sofar.rounded())) s"
+        case .registrationReadFinished(let took): "reading the watchdog's registration took \(Int(took.rounded())) s"
         case .lidAtLaunch(closed: true?): "lid closed at launch"
         case .lidAtLaunch(closed: false?): "lid open at launch"
         case .lidAtLaunch(closed: nil): "lid state at launch can't be read"

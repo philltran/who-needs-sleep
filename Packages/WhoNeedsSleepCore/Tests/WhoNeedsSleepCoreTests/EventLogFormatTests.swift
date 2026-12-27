@@ -67,6 +67,19 @@ struct EventLogFormatTests {
                 == "2027-01-15T08:00:00.000Z couldn't relaunch the app: NSCocoaErrorDomain 256\n")
     }
 
+    @Test("a slow reading of the watchdog's registration, and a late heartbeat, say how long")
+    func slowReading() {
+        #expect(
+            line(.registrationReadSlow(after: 5.05))
+                == "2027-01-15T08:00:00.000Z still reading the watchdog's registration after 5 s\n")
+        #expect(
+            line(.registrationReadFinished(after: 42.4))
+                == "2027-01-15T08:00:00.000Z reading the watchdog's registration took 42 s\n")
+        #expect(
+            line(.heartbeatLate(after: 18.2))
+                == "2027-01-15T08:00:00.000Z heartbeat round late: 18 s after the one before\n")
+    }
+
     @Test("text with a line break still makes one line")
     func oneLine() {
         #expect(

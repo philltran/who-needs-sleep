@@ -33,10 +33,10 @@ final class AppModel {
     private(set) var turningWatchdogOn = false
     /// A "Turn Off Watchdog" click is running.
     private(set) var turningWatchdogOff = false
-    /// The last round read the watchdog as registered, enabled or awaiting
+    /// The last reading found the watchdog registered, enabled or awaiting
     /// approval, so the menu offers Turn Off Watchdog.
     private(set) var watchdogRegistered = false
-    /// The registration the last round read, for the first-run window's
+    /// The registration at the last reading, for the first-run window's
     /// Done (enabled only once the watchdog is registered and enabled).
     private(set) var watchdogRegistration: WatchdogRegistration = .notRegistered
     /// The watchdog's health as the last round read it, for the Settings
@@ -89,6 +89,15 @@ final class AppModel {
     /// The arming path's lid guard, whose first open lets heartbeats start.
     @ObservationIgnored private var lidGuard: ReconnectingLidGuard?
     @ObservationIgnored private let launchAgent = WatchdogLaunchAgent()
+    /// Off the main actor and off the shared pool, since macOS can stall
+    /// these reads (#86).
+    @ObservationIgnored private let registrationReader = WatchdogRegistrationReader {
+        let launchAgent = WatchdogLaunchAgent()
+        return WatchdogReading(registration: launchAgent.registration(), bundled: launchAgent.bundledIdentity())
+    }
+    /// How many callers are waiting for a round's health now. While any is, a
+    /// reading that finishes is theirs to judge.
+    @ObservationIgnored private var roundsWaiting = 0
     @ObservationIgnored private let watchdogRegistrar = WatchdogRegistrar(
         service: WatchdogLaunchAgent(), defaults: UserDefaults.standard)
     /// The launch pass has run.
@@ -110,7 +119,6 @@ final class AppModel {
     @ObservationIgnored private let eventLog = EventLog.app()
     /// Which published changes the event log records.
     @ObservationIgnored private var eventChanges = EventLogChanges(lidClosedAtLaunch: nil, latchAtLaunch: nil)
-    @ObservationIgnored private var heartbeatPace = HeartbeatPace()
     /// How long quitting waits, once disarmed, for the last entries.
     private static let quitFlushLimit: TimeInterval = 1
     /// Only one copy of the app runs (ADR-0014). Held until the process
@@ -219,8 +227,9 @@ final class AppModel {
                 } else {
                     // Waits for the watchdog's reply first, so an app it
                     // relaunched doesn't disarm before hearing back.
-                    let health = await self.watchdogRound()
-                    guard !Task.isCancelled else { return }
+                    // It also waits for the first reading, however long
+                    // that takes, and sends no heartbeat until then.
+                    guard let health = await self.watchdogRound(), !Task.isCancelled else { return }
                     self.watchdogHealth = health
                     Self.logger.notice("watchdog at launch: \(String(describing: health), privacy: .public)")
                     // Launch-time cleanup: resume armed, or clear whatever an
@@ -393,42 +402,102 @@ final class AppModel {
         heartbeatTimer?.cancel()
         heartbeatTimer = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(Watchdog.heartbeatInterval))
+                guard let wait = self?.untilNextRound else { return }
+                try? await Task.sleep(for: .seconds(wait))
                 guard let self, !Task.isCancelled else { return }
                 await self.checkWatchdog()
             }
         }
     }
 
+    private var untilNextRound: Uptime {
+        let now = UptimeClock.now()
+        return max(0, watchdog.nextRoundDue(at: now) - now)
+    }
+
     private func checkWatchdog() async {
-        let health = await watchdogRound()
-        guard let arming, !Task.isCancelled, health != watchdogHealth else { return }
+        applyWatchdogHealth(await watchdogRound())
+    }
+
+    /// Nothing is applied once the app is quitting: it has disarmed, and
+    /// health changing after that could arm it again.
+    private func applyWatchdogHealth(_ health: WatchdogHealth?) {
+        guard let health, let arming, !Task.isCancelled, !stopped, health != watchdogHealth else { return }
         Self.logger.notice("watchdog: \(String(describing: health), privacy: .public)")
         watchdogHealth = health
         arming.watchdogHealthChanged(health, at: Date())
         publish()
     }
 
-    /// One round: reads the registration and the bundled watchdog's
-    /// identity, sends the heartbeat the monitor says to, and waits (briefly,
-    /// bounded by the monitor) for the round's health.
-    private func watchdogRound() async -> WatchdogHealth {
-        let (registration, bundled) = await Self.readRegistration(from: launchAgent)
-        if registration.offersTurnOff != watchdogRegistered { watchdogRegistered = registration.offersTurnOff }
-        if registration != watchdogRegistration { watchdogRegistration = registration }
+    /// One round: starts reading the registration and the bundled watchdog's
+    /// identity, unless a read is still in flight, and sends the heartbeat
+    /// beside it, never waiting for it (#86). Nil when cancelled or quitting.
+    private func watchdogRound() async -> WatchdogHealth? {
         noteLidGuardOpened()
-        if let late = heartbeatPace.round(at: UptimeClock.now()) { eventLog.record(late) }
-        if let armed = watchdog.beginRound(
-            registration: registration, recorded: watchdogRegistrar.recordedIdentity, bundled: bundled,
-            armed: isArmed, disarmFailed: armDisarmFailed, at: UptimeClock.now())
-        {
-            sendHeartbeat(armed: armed)
-        }
-        while !Task.isCancelled {
+        watchdog.beginRound()
+        startReading()
+        return await roundHealth()
+    }
+
+    /// Sends the heartbeat the monitor says is due, and waits (briefly,
+    /// bounded by the monitor, except for the first reading since launch) for
+    /// health.
+    private func roundHealth() async -> WatchdogHealth? {
+        roundsWaiting += 1
+        defer { roundsWaiting -= 1 }
+        while !Task.isCancelled, !stopped {
+            if let armed = watchdog.heartbeatDue(armed: isArmed, disarmFailed: armDisarmFailed, at: UptimeClock.now()) {
+                sendHeartbeat(armed: armed)
+            }
+            recordWatchdogEvents()
             if let health = watchdog.health(at: UptimeClock.now()) { return health }
             try? await Task.sleep(for: .milliseconds(100))
         }
-        return .unhealthy(.notResponding)
+        return nil
+    }
+
+    /// Starts a reading unless one is in flight. Nothing waits for it to
+    /// return: a stalled one leaves only its own queue stuck.
+    private func startReading() {
+        guard watchdog.startReading(at: UptimeClock.now()) else { return }
+        registrationReader.start { [weak self] reading, finishedAt in
+            self?.readingFinished(reading, at: finishedAt)
+        }
+    }
+
+    /// A reading is used as soon as it arrives, however late. One that a
+    /// turn-on or turn-off flow overtook isn't, so another starts at once.
+    /// Between rounds it's judged on the last reply, or by a round of its own
+    /// when that's too old because the timer is late.
+    private func readingFinished(_ reading: WatchdogReading, at finishedAt: Uptime) {
+        guard !stopped else { return }
+        let counts = watchdog.readingFinished(
+            reading, recorded: watchdogRegistrar.recordedIdentity, finishedAt: finishedAt, at: UptimeClock.now())
+        if counts {
+            let registration = reading.registration
+            if registration.offersTurnOff != watchdogRegistered { watchdogRegistered = registration.offersTurnOff }
+            if registration != watchdogRegistration { watchdogRegistration = registration }
+        } else {
+            startReading()
+        }
+        recordWatchdogEvents()
+        // A round that's waiting picks it up; the launch pass has its own.
+        guard launched, roundsWaiting == 0 else { return }
+        Task {
+            if watchdog.needsRound(at: UptimeClock.now()) {
+                await checkWatchdog()
+            } else {
+                applyWatchdogHealth(await roundHealth())
+            }
+        }
+    }
+
+    /// Slow readings and late heartbeats, in both logs.
+    private func recordWatchdogEvents() {
+        for event in watchdog.takeEvents(at: UptimeClock.now()) {
+            Self.logger.notice("\(event.text, privacy: .public)")
+            eventLog.record(event)
+        }
     }
 
     /// Tells the watchdog the arming state now, outside a round.
@@ -453,8 +522,7 @@ final class AppModel {
     }
 
     private func roundAfterLidGuardOpened() async {
-        let health = await watchdogRound()
-        guard let arming, !Task.isCancelled, !stopped else { return }
+        guard let health = await watchdogRound(), let arming, !stopped else { return }
         Self.logger.notice("watchdog after the lid guard opened: \(String(describing: health), privacy: .public)")
         watchdogHealth = health
         arming.watchdogHeard(health, at: Date())
@@ -470,13 +538,6 @@ final class AppModel {
 
     private var armDisarmFailed: Bool {
         arming?.controller.disarmFailed ?? false
-    }
-
-    @concurrent
-    private nonisolated static func readRegistration(
-        from launchAgent: WatchdogLaunchAgent
-    ) async -> (registration: WatchdogRegistration, bundled: WatchdogIdentity?) {
-        (launchAgent.registration(), launchAgent.bundledIdentity())
     }
 
     private func handle(_ event: ReapplyEventSources.Event) {
@@ -696,8 +757,11 @@ extension AppModel: WatchdogTurnOnLink {
         watchdog.discardReplies()
     }
 
+    /// No earlier reading counts, so another starts at once: a round that's
+    /// waiting would otherwise find none to go by.
     func registered() {
         watchdog.registered(at: UptimeClock.now())
+        startReading()
     }
 
     func sendHeartbeat() {
@@ -714,6 +778,7 @@ extension AppModel: WatchdogTurnOnLink {
     func turnOnEnded() {
         turningWatchdogOn = false
         watchdog.turnOnEnded(at: UptimeClock.now())
+        startReading()
         guard launched else { return }
         Task { await checkWatchdog() }
     }
@@ -754,8 +819,11 @@ extension AppModel: WatchdogTurnOffLink {
         if unregistered {
             watchdogRegistered = false
             watchdogRegistration = .notRegistered
+            watchdog.turnedOff(at: UptimeClock.now())
+        } else {
+            watchdog.turnOnEnded(at: UptimeClock.now())
+            startReading()
         }
-        watchdog.turnOnEnded(at: UptimeClock.now())
         guard launched else { return }
         Task { await checkWatchdog() }
     }

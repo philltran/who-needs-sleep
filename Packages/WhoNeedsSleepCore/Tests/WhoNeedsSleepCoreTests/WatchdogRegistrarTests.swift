@@ -697,7 +697,9 @@ final class MonitorLink: WatchdogTurnOnLink {
 extension MonitorLink: WatchdogTurnOffLink {
     var needsWatchdog: Bool { false }
     func turnOffStarted() { discardReplies() }
-    func turnOffEnded(unregistered: Bool) { turnOnEnded() }
+    func turnOffEnded(unregistered: Bool) {
+        if unregistered { monitor.turnedOff(at: now) } else { turnOnEnded() }
+    }
 }
 
 final class FakeLaunchService: WatchdogLaunchService {

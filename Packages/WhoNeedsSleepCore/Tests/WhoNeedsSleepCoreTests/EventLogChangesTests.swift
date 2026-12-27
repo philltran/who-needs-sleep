@@ -231,20 +231,29 @@ struct EventLogChangesTests {
 /// Which heartbeat rounds ran late enough to record (#85).
 @Suite("Late heartbeat rounds")
 struct HeartbeatPaceTests {
-    /// The events from rounds this many seconds apart.
-    func events(gaps: [Uptime]) -> [LogEvent?] {
+    /// The events from rounds this many seconds apart, each after a
+    /// heartbeat that was answered in time, or wasn't.
+    func events(gaps: [Uptime], afterUnanswered: Bool = false) -> [LogEvent?] {
         var pace = HeartbeatPace()
         var now: Uptime = 100
-        #expect(pace.round(at: now) == nil)
+        #expect(pace.round(at: now, afterUnanswered: false) == nil)
         return gaps.map { gap in
             now += gap
-            return pace.round(at: now)
+            return pace.round(at: now, afterUnanswered: afterUnanswered)
         }
     }
 
-    @Test("rounds on time aren't events, nor are rounds that waited their full 5 s for a reply")
+    @Test("rounds on time aren't events, up to 15 s apart")
     func onTime() {
-        #expect(events(gaps: [10, 10.2, 15.3, 15.2, 3]) == [nil, nil, nil, nil, nil])
+        #expect(events(gaps: [10, 10.2, 15, 3]) == [nil, nil, nil, nil])
+        #expect(events(gaps: [15.5]) == [.heartbeatLate(after: 15.5)])
+    }
+
+    @Test("a round that waited its full 5 s for a reply that never came doesn't make the next one late")
+    func afterUnanswered() {
+        #expect(events(gaps: [15.3, 15.2, 16.9], afterUnanswered: true) == [nil, nil, nil])
+        #expect(events(gaps: [18], afterUnanswered: true) == [.heartbeatLate(after: 18)])
+        #expect(HeartbeatPace.lateAfterUnanswered < Watchdog.missedHeartbeat)
     }
 
     @Test("a late round is an event with how long it had been, before the watchdog would call it a hang")
