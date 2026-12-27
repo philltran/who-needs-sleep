@@ -23,9 +23,19 @@ Choose **Settings…** in the menu (⌘, while the menu is open). Every change i
 
 ### Agents
 
-A checkbox for each watched agent the app knows, Claude Code and Codex, and its hold-off: how long it stays busy after it stops asking macOS to stay awake and stops running tool commands. Hold-offs run from 10 seconds to 1 hour; by default they're 90 seconds for Claude Code and 5 minutes for Codex. Unchecking an agent stops it arming the app. With every agent unchecked, only a manual override arms it.
+A checkbox for each watched agent the app knows, Claude Code, Codex and T3 Code, and its hold-off: how long it stays busy after it stops asking macOS to stay awake and stops running tool commands. Hold-offs run from 10 seconds to 1 hour; by default they're 90 seconds for Claude Code and T3 Code, and 5 minutes for Codex. Unchecking an agent stops it arming the app. With every agent unchecked, only a manual override arms it.
 
 The app keeps each agent's own detection rules, so an update that improves them applies even after you change its hold-off. An agent added to the settings by hand, rather than in this window, is listed as "set outside Settings", each on its own row, even when two share a name. Unchecking one removes only that one.
+
+#### T3 Code
+
+T3 Code counts as busy while it's keeping the Mac awake for its own agents, whichever agent it's running, and not just because it's open.
+
+- **Leave its own setting on.** That's "Keep awake while agents work" in T3 Code's settings, which is on by default. With it off, the app can't tell that T3 Code is working. T3 Code says closing the lid still puts the Mac to sleep; this app covers that part.
+- **It covers more than runs.** T3 Code also keeps the Mac awake while background tasks are pending, and while a pull request it's watching has checks pending. The app stays armed for those too, within the [safety rules](safety.md).
+- **It lets go slowly.** T3 Code waits about a minute after its last run, and then its hold-off here starts.
+- **Disarm holds off all of T3 Code.** If T3 Code is busy when you choose **Disarm**, runs it starts later don't arm the app either, and runs that overlap can keep it held off for hours. It's released once T3 Code is idle or has quit, when the lid opens after being closed, or when you choose **Allow Agents Again** in the menu. A Claude Code session in T3 Code is also watched on its own, so one that gets busy later still arms the app.
+- **If you changed the watched agents before T3 Code was added,** it's unchecked. Check it to turn it on.
 
 ### Safety
 

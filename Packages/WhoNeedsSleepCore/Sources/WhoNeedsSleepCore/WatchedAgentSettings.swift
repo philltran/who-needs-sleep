@@ -17,7 +17,7 @@ public enum WatchedAgentSettings {
     public static let holdOffRange: ClosedRange<TimeInterval> = 10...3600
 
     /// A stored list that can't be decoded, names a built-in that doesn't
-    /// exist, or has a hold-off out of bounds. Callers must not fall back to
+    /// exist, or has an unknown key or a hold-off out of bounds. Callers must not fall back to
     /// the defaults: watching nothing is the fail-closed reading.
     public struct Unreadable: Error, Equatable {}
 
@@ -148,11 +148,17 @@ public enum WatchedAgentSettings {
         }
 
         /// A full definition has a process pattern; a selection doesn't, and
-        /// has nothing but a name and a hold-off, so a mistyped key such as
-        /// `proces` is unreadable rather than ignored.
+        /// has nothing but a name and a hold-off. A key neither shape has is
+        /// unreadable rather than ignored: a mistyped `proces`, or a mistyped
+        /// `requestSignature`, which would otherwise count any request.
         init(from decoder: any Decoder) throws {
             let keys = Set(try decoder.container(keyedBy: AnyKey.self).allKeys.map(\.stringValue))
             if keys.contains("process") {
+                guard keys.allSatisfy({ WatchedAgent.CodingKeys(stringValue: $0) != nil }) else {
+                    throw DecodingError.dataCorrupted(
+                        DecodingError.Context(
+                            codingPath: decoder.codingPath, debugDescription: "a full definition has an unknown key"))
+                }
                 self = .full(try WatchedAgent(from: decoder))
                 return
             }

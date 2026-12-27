@@ -6,14 +6,14 @@ import WhoNeedsSleepCore
 /// read from settings.
 @Suite("Watched-agent settings")
 struct WatchedAgentSettingsTests {
-    @Test("with nothing stored, the defaults are Claude Code (90 s) and Codex (5 min)")
+    @Test("with nothing stored, the defaults are Claude Code (90 s), Codex (5 min) and T3 Code (90 s)")
     func defaultsWhenUnset() throws {
         let store = InMemorySettingsStore()
 
         let agents = try WatchedAgentSettings.watchedAgents(in: store)
 
-        #expect(agents.map(\.name) == ["Claude Code", "Codex"])
-        #expect(agents.map(\.holdOff) == [90, 300])
+        #expect(agents.map(\.name) == ["Claude Code", "Codex", "T3 Code"])
+        #expect(agents.map(\.holdOff) == [90, 300, 90])
         #expect(agents == WatchedAgent.defaults)
     }
 
@@ -130,6 +130,7 @@ struct WatchedAgentSelectionTests {
             rows == [
                 WatchedAgentRow(name: "Claude Code", isWatched: true, holdOff: 90, source: .builtIn),
                 WatchedAgentRow(name: "Codex", isWatched: true, holdOff: 300, source: .builtIn),
+                WatchedAgentRow(name: "T3 Code", isWatched: true, holdOff: 90, source: .builtIn),
             ])
     }
 
@@ -141,6 +142,7 @@ struct WatchedAgentSelectionTests {
             rows == [
                 WatchedAgentRow(name: "Claude Code", isWatched: false, holdOff: 90, source: .builtIn),
                 WatchedAgentRow(name: "Codex", isWatched: true, holdOff: 120, source: .builtIn),
+                WatchedAgentRow(name: "T3 Code", isWatched: false, holdOff: 90, source: .builtIn),
             ])
     }
 
@@ -158,6 +160,7 @@ struct WatchedAgentSelectionTests {
                 WatchedAgentRow(name: "Claude Code", isWatched: false, holdOff: 90, source: .builtIn),
                 WatchedAgentRow(
                     name: "Codex", isWatched: true, holdOff: 300, source: .setOutsideSettings(handEditedCodex)),
+                WatchedAgentRow(name: "T3 Code", isWatched: false, holdOff: 90, source: .builtIn),
                 WatchedAgentRow(name: "Aider", isWatched: true, holdOff: 60, source: .setOutsideSettings(aider)),
             ])
     }
@@ -177,6 +180,7 @@ struct WatchedAgentSelectionTests {
                 WatchedAgentRow(name: "Claude Code", isWatched: false, holdOff: 90, source: .builtIn),
                 WatchedAgentRow(name: "Codex", isWatched: true, holdOff: 300, source: .setOutsideSettings(first)),
                 WatchedAgentRow(name: "Codex", isWatched: true, holdOff: 600, source: .setOutsideSettings(second)),
+                WatchedAgentRow(name: "T3 Code", isWatched: false, holdOff: 90, source: .builtIn),
             ])
 
         rows[0].isWatched = true
@@ -281,5 +285,93 @@ struct WatchedAgentSelectionTests {
         try WatchedAgentSettings.store(rows: rows, in: store)
 
         #expect(try WatchedAgentSettings.watchedAgents(in: store) == [])
+    }
+
+    // MARK: Lists stored before T3 Code was built in (#88)
+
+    @Test("a list saved before T3 Code was built in still watches only what it did, with T3 Code unchecked")
+    func olderSelectionLeavesT3CodeUnchecked() throws {
+        let store = store(json: #"[{"name":"Claude Code","holdOff":90},{"name":"Codex","holdOff":300}]"#)
+
+        #expect(try WatchedAgentSettings.watchedAgents(in: store) == [.claudeCode, .codex])
+        var rows = try WatchedAgentSettings.rows(in: store)
+        #expect(rows.map(\.name) == ["Claude Code", "Codex", "T3 Code"])
+        #expect(rows.map(\.isWatched) == [true, true, false])
+
+        // Saving something else doesn't turn it on; checking it does.
+        rows[1].holdOff = 600
+        try WatchedAgentSettings.store(rows: rows, in: store)
+        #expect(try WatchedAgentSettings.watchedAgents(in: store).map(\.name) == ["Claude Code", "Codex"])
+        rows[2].isWatched = true
+        try WatchedAgentSettings.store(rows: rows, in: store)
+        #expect(try WatchedAgentSettings.watchedAgents(in: store).last == .t3Code)
+    }
+
+    /// A full definition as the builds before #88 wrote it.
+    private static let olderFullDefinition = #"""
+        {"name":"NAME","holdOff":60,
+         "process":{"executablePaths":["*/aider"],"excludedExecutablePaths":[],"requiredArguments":[],"forbiddenArguments":[]},
+         "commandSignature":{"namedCommands":{"commands":[
+           {"executablePaths":["*/sh"],"excludedExecutablePaths":[],"requiredArguments":["-c"],"forbiddenArguments":[]}]}}}
+        """#
+
+    @Test("a full definition stored before #88 still counts any request in its tree, and saving it adds nothing")
+    func olderFullDefinitionKeepsItsMeaning() throws {
+        let store = store(json: "[\(Self.olderFullDefinition.replacingOccurrences(of: "NAME", with: "Aider"))]")
+
+        #expect(try WatchedAgentSettings.watchedAgents(in: store) == [aider])
+        #expect(aider.requestSignature == nil)
+
+        try WatchedAgentSettings.store(rows: try WatchedAgentSettings.rows(in: store), in: store)
+        let json = try #require(store.object(forKey: WatchedAgentSettings.key) as? Data)
+        let entries = try #require(try JSONSerialization.jsonObject(with: json) as? [[String: Any]])
+        #expect(entries.map { Set($0.keys) } == [["name", "holdOff", "process", "commandSignature"]])
+    }
+
+    @Test("a hand-written definition already named T3 Code passes through, in place of the built-in's row")
+    func olderHandWrittenT3Code() throws {
+        let store = store(json: "[\(Self.olderFullDefinition.replacingOccurrences(of: "NAME", with: "T3 Code"))]")
+        var handWritten = aider
+        handWritten.name = "T3 Code"
+
+        #expect(try WatchedAgentSettings.watchedAgents(in: store) == [handWritten])
+        #expect(
+            try WatchedAgentSettings.rows(in: store).filter { $0.name == "T3 Code" } == [
+                WatchedAgentRow(name: "T3 Code", isWatched: true, holdOff: 60, source: .setOutsideSettings(handWritten))
+            ])
+    }
+
+    @Test("a full definition with a key the app doesn't know is unreadable, and saving can't strip the key")
+    func fullDefinitionWithUnknownKeyIsUnreadable() throws {
+        let encoded = String(decoding: try JSONEncoder().encode([WatchedAgent.t3Code]), as: UTF8.self)
+        let mistyped = encoded.replacingOccurrences(of: "requestSignature", with: "requestSignatur")
+        try #require(mistyped != encoded)
+        let store = store(json: mistyped)
+
+        #expect(throws: WatchedAgentSettings.Unreadable.self) { try WatchedAgentSettings.watchedAgents(in: store) }
+        #expect(throws: StoredSettingUnreadable.self) {
+            try WatchedAgentSettings.save(
+                rows: [], in: store, over: StoredSettingVersion.read(WatchedAgentSettings.key, in: store))
+        }
+        #expect(store.object(forKey: WatchedAgentSettings.key) as? Data == Data(mistyped.utf8))
+    }
+
+    @Test("a full definition with a request signature the app doesn't know is unreadable")
+    func unknownRequestSignatureIsUnreadable() throws {
+        let encoded = String(decoding: try JSONEncoder().encode([WatchedAgent.t3Code]), as: UTF8.self)
+        let mistyped = encoded.replacingOccurrences(of: "caffeinateWaitingOnAgent", with: "caffeinateWaiting")
+        try #require(mistyped != encoded)
+
+        #expect(throws: WatchedAgentSettings.Unreadable.self) {
+            try WatchedAgentSettings.watchedAgents(in: store(json: mistyped))
+        }
+    }
+
+    @Test("a full definition keeps its request signature when stored")
+    func requestSignatureRoundTrips() throws {
+        let store = InMemorySettingsStore()
+        try WatchedAgentSettings.store([.t3Code], in: store)
+
+        #expect(try WatchedAgentSettings.watchedAgents(in: store) == [.t3Code])
     }
 }

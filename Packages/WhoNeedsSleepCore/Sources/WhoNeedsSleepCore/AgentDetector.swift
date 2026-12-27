@@ -64,8 +64,8 @@ public struct AgentDetector: Sendable {
         for agent in watched {
             for process in snapshot.processes where agent.process.matches(process) {
                 let id = ProcessID(process)
-                let family = Set(tree.descendants(of: process.pid) + [process.pid])
-                let holdsRequest = snapshot.assertions.contains { $0.isKeepAwakeRequest && family.contains($0.pid) }
+                let holders = requestHolders(agent.requestSignature, agentPID: process.pid, in: tree)
+                let holdsRequest = snapshot.assertions.contains { $0.isKeepAwakeRequest && holders.contains($0.pid) }
                 // Called ahead of the short-circuiting checks so every host's
                 // reading is kept as the next baseline.
                 let finishedCommand = finishedToolCommand(
@@ -110,6 +110,22 @@ public struct AgentDetector: Sendable {
             return KeepAwakeHolder(pid: pid, name: name.isEmpty ? "process \(pid)" : name, agent: launchedBy?.name)
         }
         .sorted { ($0.description.lowercased(), $0.pid) < ($1.description.lowercased(), $1.pid) }
+    }
+
+    /// The processes whose keep-awake request shows the agent working.
+    private func requestHolders(_ signature: RequestSignature?, agentPID: Int32, in tree: ProcessTree) -> Set<Int32> {
+        switch signature {
+        case nil:
+            Set(tree.descendants(of: agentPID) + [agentPID])
+        case .caffeinateWaitingOnAgent:
+            Set(
+                tree.children(of: agentPID)
+                    .filter {
+                        $0.executablePath == "/usr/bin/caffeinate"
+                            && CaffeinateArguments.waitedPID(in: $0.arguments) == agentPID
+                    }
+                    .map(\.pid))
+        }
     }
 
     private func runsToolCommand(_ signature: CommandSignature, agentPID: Int32, in tree: ProcessTree) -> Bool {

@@ -38,11 +38,11 @@ Why the app last stopped being armed (agent finished, override expired, a safety
 ### Agents
 
 **Watched agent**:
-A coding-agent program on the user's list whose activity can arm the app (by default the Claude Code and Codex command-line tools). The list holds the built-in agents checked in Settings, each resolved against the app's current definition, and any full definition added by hand (ADR-0009).
+A coding-agent program on the user's list whose activity can arm the app (by default the Claude Code and Codex command-line tools, and T3 Code, a desktop app that runs coding agents). The list holds the built-in agents checked in Settings, each resolved against the app's current definition, and any full definition added by hand (ADR-0009).
 _Avoid_: tracked app, trigger app
 
 **Busy**:
-A watched agent is busy while it, or anything it launched, is asking macOS to stay awake or is running a tool command or has just finished one, and until its hold-off has passed after all of them stop.
+A watched agent is busy while it, or anything it launched, is asking macOS to stay awake or is running a tool command or has just finished one, and until its hold-off has passed after all of them stop. An agent with a request signature counts only that one request: T3 Code is busy while it holds its own "agents are working" request, whichever agent it's running, and not because of its terminals, its dev servers or the agents' own requests.
 _Avoid_: running (an agent can be running yet idle at a prompt)
 
 **Keep-awake request**:
@@ -56,8 +56,11 @@ _Avoid_: child process (helpers are children too), subprocess
 **Command signature**:
 The per-agent rule in a watched agent's definition that tells its tool commands from its long-lived helpers: either the commands to count (Claude Code's `sh`/`bash`/`zsh -c` shells) or every child of a named process except known helpers (everything under Codex's `codex app-server` but its own helpers). Agents and their processes are matched by executable path and arguments, never by a substring of the command line.
 
+**Request signature**:
+The optional rule in a watched agent's definition that names the one keep-awake request that shows it working, for an agent whose process tree holds others that don't (T3 Code's `caffeinate` waiting on its own server process). Without one, any request held by the agent or anything it launched counts (ADR-0009).
+
 **Hold-off**:
-How long a watched agent must show no keep-awake request and no tool command before it stops counting as busy; set per agent, from 10 seconds to 1 hour.
+How long a watched agent must show no keep-awake request that counts and no tool command before it stops counting as busy; set per agent, from 10 seconds to 1 hour.
 _Avoid_: grace period, timeout, debounce
 
 ### Sessions

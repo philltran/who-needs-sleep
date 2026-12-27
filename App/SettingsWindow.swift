@@ -188,7 +188,7 @@ private struct AgentSettings: View {
             } header: {
                 Text("Watched Agents")
             } footer: {
-                Text("A watched agent arms the app while it's busy: asking macOS to stay awake, or running a tool command. Its hold-off is how long it stays busy after both stop.")
+                Text("A watched agent arms the app while it's busy: asking macOS to stay awake, or running a tool command. Its hold-off is how long it stays busy after both stop. T3 Code is busy only while its own setting, “Keep awake while agents work”, is keeping the Mac awake.")
                     .settingsFooter()
             }
         }

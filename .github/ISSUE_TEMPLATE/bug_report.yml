@@ -57,6 +57,7 @@ body:
       options:
         - Claude Code
         - Codex
+        - T3 Code
         - A manual override (the menu or wns arm)
         - No agent and no override
     validations:

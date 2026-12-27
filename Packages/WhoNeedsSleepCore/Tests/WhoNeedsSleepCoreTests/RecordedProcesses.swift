@@ -2,8 +2,8 @@ import Foundation
 import WhoNeedsSleepCore
 
 /// Process shapes recorded on the dev Macs (#3 tests 7 and 7b, and live
-/// `ps`/`lsof` captures for issues #7 and #22), with home directories replaced
-/// by `/Users/dev` and temporary paths shortened.
+/// `ps`/`lsof` captures for issues #7, #22 and #88), with home directories
+/// replaced by `/Users/dev` and temporary paths shortened.
 enum Recorded {
     static let start = Date(timeIntervalSince1970: 1_800_000_000)
     static let home = "/Users/dev"
@@ -136,6 +136,55 @@ enum Recorded {
     static func bareCommand(parent: ProcessRecord, pid: Int32 = 81030) -> ProcessRecord {
         process(pid, parent: parent.pid, "/bin/sleep", ["120"])
     }
+
+    // MARK: T3 Code (issue #88, T3 Code (Beta) 0.1.17 on macOS 15.7.4)
+
+    static func t3CodeBinary(_ app: String = "T3 Code (Beta)") -> String {
+        "/Applications/\(app).app/Contents/MacOS/\(app)"
+    }
+
+    static let t3CodeApp = process(74000, parent: 1, t3CodeBinary())
+
+    /// The app's server, running the app's own executable. Its agents,
+    /// terminals and keep-awake request are its children.
+    static let t3CodeServer = process(
+        74010, parent: t3CodeApp.pid, t3CodeBinary(),
+        [
+            "--require",
+            "/Applications/T3 Code (Beta).app/Contents/Resources/app.asar/apps/desktop/dist-electron/compileCache.cjs",
+            "/Applications/T3 Code (Beta).app/Contents/Resources/app.asar/apps/server/dist/bin.mjs", "--bootstrap-fd", "3",
+        ])
+
+    /// A tool the server started, running the app's executable too.
+    static let t3CodeServerTool = process(
+        74020, parent: t3CodeServer.pid, t3CodeBinary(),
+        ["\(home)/.t3/tools/expo-device-hub/0.26.1/node_modules/expo-device-hub/dist/server/cli.mjs"])
+
+    /// A helper that outlived the process that started it, running the app's
+    /// executable too.
+    static let t3CodeOrphanedHelper = process(
+        74030, parent: 1, t3CodeBinary(),
+        ["\(home)/.t3/tools/agent-device/0.22.0/node_modules/agent-device/dist/src/internal/daemon.js"])
+
+    static let t3CodeTerminal = process(74040, parent: t3CodeServer.pid, "/bin/zsh")
+
+    /// T3 Code open with no agent working.
+    static let idleT3Code = [
+        t3CodeApp,
+        process(
+            74001, parent: t3CodeApp.pid,
+            "/Applications/T3 Code (Beta).app/Contents/Frameworks/T3 Code (Beta) Helper.app/Contents/MacOS/T3 Code (Beta) Helper"),
+        t3CodeServer,
+        process(
+            74011, parent: t3CodeServer.pid,
+            "/Applications/T3 Code (Beta).app/Contents/Resources/resource-monitor/t3-resource-monitor"),
+        t3CodeServerTool, t3CodeOrphanedHelper, t3CodeTerminal,
+    ]
+
+    /// T3 Code's own request while agents work: `caffeinate -i -w <the
+    /// server's pid>`, a direct child of the server.
+    static let t3CodeRequest = process(
+        74050, parent: t3CodeServer.pid, "/usr/bin/caffeinate", ["-i", "-w", "\(t3CodeServer.pid)"])
 
     // MARK: Desktop agent apps
 

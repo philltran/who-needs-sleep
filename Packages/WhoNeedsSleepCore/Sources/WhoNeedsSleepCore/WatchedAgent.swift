@@ -9,14 +9,28 @@ public struct WatchedAgent: Sendable, Equatable, Codable {
     public var process: ProcessPattern
     /// Which of the agent's processes are tool commands.
     public var commandSignature: CommandSignature
+    /// Which keep-awake request counts, for an agent whose tree holds others
+    /// that don't show it working. Nil, as in every definition stored before
+    /// #88, counts any request held by the agent or anything it launched.
+    public var requestSignature: RequestSignature?
     /// Seconds the agent must show no keep-awake request and no tool command
     /// before it stops being busy.
     public var holdOff: TimeInterval
 
-    public init(name: String, process: ProcessPattern, commandSignature: CommandSignature, holdOff: TimeInterval) {
+    /// Every key a stored full definition can have; WatchedAgentSettings
+    /// refuses any other.
+    enum CodingKeys: String, CodingKey {
+        case name, process, commandSignature, requestSignature, holdOff
+    }
+
+    public init(
+        name: String, process: ProcessPattern, commandSignature: CommandSignature,
+        requestSignature: RequestSignature? = nil, holdOff: TimeInterval
+    ) {
         self.name = name
         self.process = process
         self.commandSignature = commandSignature
+        self.requestSignature = requestSignature
         self.holdOff = holdOff
     }
 }
@@ -32,6 +46,15 @@ public enum CommandSignature: Sendable, Equatable, Codable {
     /// moves under its update loop. A child of a host that ended since the last
     /// snapshot counts too, read from the host's reaped-children time.
     case everyChildExceptHelpers(host: ProcessPattern, helpers: [ProcessPattern])
+}
+
+/// How to tell the one keep-awake request that shows a watched agent working
+/// from the others in its tree.
+public enum RequestSignature: Sendable, Equatable, Codable {
+    /// Only a request held by a `caffeinate` that is the agent process's own
+    /// child and waits on that same process, `caffeinate -w <its pid>`. How
+    /// T3 Code's server says its agents are working.
+    case caffeinateWaitingOnAgent
 }
 
 /// Matches a process by its executable path and arguments, never by a
@@ -76,8 +99,10 @@ public struct ProcessPattern: Sendable, Equatable, Codable {
 
 extension WatchedAgent {
     /// The default watched-agent list: the Claude Code and Codex command-line
-    /// tools. Desktop agent apps are left out.
-    public static let defaults: [WatchedAgent] = [claudeCode, codex]
+    /// tools, and T3 Code. Other desktop agent apps are left out, since their
+    /// requests don't show whether they're working. T3 Code comes last, so
+    /// a built-in agent it runs is named as itself.
+    public static let defaults: [WatchedAgent] = [claudeCode, codex, t3Code]
 
     public static let claudeCode = WatchedAgent(
         name: "Claude Code",
@@ -116,4 +141,19 @@ extension WatchedAgent {
                     executablePaths: ["*/cua_node/bin/node"], requiredArguments: ["*/cua-repl/bin/cua-repl.mjs"]),
             ]),
         holdOff: 300)
+
+    public static let t3Code = WatchedAgent(
+        name: "T3 Code",
+        // The app and its server run the same executable, as do some helpers;
+        // the request signature picks out the server. The bundle can have any
+        // name, since Finder renames a copy it replaces or trashes.
+        process: ProcessPattern(executablePaths: [
+            "*.app/Contents/MacOS/T3 Code", "*.app/Contents/MacOS/T3 Code (Alpha)",
+            "*.app/Contents/MacOS/T3 Code (Beta)", "*.app/Contents/MacOS/T3 Code (Nightly)",
+        ]),
+        // None: its children are terminals, dev servers and agent sessions,
+        // and its request already covers its agents' commands.
+        commandSignature: .namedCommands(commands: []),
+        requestSignature: .caffeinateWaitingOnAgent,
+        holdOff: 90)
 }
